@@ -1,0 +1,97 @@
+name: Build Game Clients
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: self-hosted
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+          clean: false
+
+      - name: Cache Buildozer global directory
+        uses: actions/cache@v4
+        with:
+          path: ~/.buildozer
+          key: ${{ runner.os }}-buildozer-v3-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            ${{ runner.os }}-buildozer-v3-
+
+      - name: Cache Android SDK/NDK
+        uses: actions/cache@v4
+        with:
+          path: ~/.android
+          key: ${{ runner.os }}-android-sdk-v3
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      # System dependencies are pre-installed on the VPS runner
+      # - name: Install system dependencies
+      #   run: |
+      #     sudo apt-get update
+      #     sudo apt-get install -y git zip unzip openjdk-17-jdk python3-pip python3-virtualenv autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 cmake libffi-dev libssl-dev automake autopoint gettext
+
+      - name: Install Python build tools
+        run: |
+          python3 -m pip install --user --upgrade pip setuptools cython buildozer
+
+      - name: Build Android debug APK
+        run: |
+          export PATH=$PATH:~/.local/bin
+          export MAKEFLAGS="-j2"
+          export GRADLE_OPTS="-Xmx2g -XX:MaxMetaspaceSize=512m -Dorg.gradle.daemon=false"
+          buildozer android debug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: zero-hour-assault-apk
+          path: bin/*.apk
+
+  build-windows:
+    name: Build Windows PC Client
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install dependencies
+        run: |
+          uv pip install --system pyinstaller cython setuptools .
+
+      - name: Run packaging script
+        run: |
+          python build_pc.py
+
+      - name: Upload PC Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zero-hour-assault-pc-release
+          path: |
+            update_package.zip
+            update_package.zip.sha256
+            zero_hour_assault.zip

@@ -1,0 +1,15 @@
+New in 22/07/2026:
+- Added visual mode. When enabled, text-to-speech is disabled and the minimap is always visible. A dialog asking whether to enable visual mode now appears on first launch before the rules and privacy screens, so those screens are rendered visually when the option is chosen.
+- Added a high-quality minimap overlay for visual mode. Rendered at double resolution with anti-aliasing and smoothed down for a crisp result. The minimap shows the current map layout, your position, nearby players, and tracked boss position.
+- Added a stats panel to the visual HUD. It appears in the bottom-left corner and always shows health (with a color gradient bar), shield and helmet percentages, primary and secondary weapon names, loaded and reserve ammo for each, and your current X, Y, Z coordinates and facing angle. The server now sends a data packet to each player every 500ms to keep these values current.
+- Added a Telegram admin bot. Supports commands to check server status, list online players, spawn the mega boss, broadcast a message, kick or ban players, unban players, read the current MOTD, and update the MOTD.
+- MOTD updates from the bot now write directly to the web server via a PHP endpoint at spacemangaming.vineyard.haus/zero/motd_update.php, authenticated with a secret key.
+- Fixed a bug where settings were written to a different AppData directory than expected. All paths now use a single centralized variable so saves, settings, and cache all go to the same location.
+- Fixed visual mode toggle not responding to the Enter key in the settings menu.
+
+New in 25/05/2026:
+- Integrated FMOD audio engine with automatic fallback to OpenAL on the client.
+- Fixed a client crash in sound_pool.py caused by a parameter count mismatch in position_sound_custom_3d.
+- Resolved a server directory path resolution issue that occurred on startup.
+- Fixed server key loading path resolution and translated related error messages to English.
+- Excluded third-party files and untracked database files from Git tracking.
