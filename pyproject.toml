@@ -1,0 +1,28 @@
+[project]
+name = "iron-front"
+version = "0.1.0"
+description = "Central Combat Simulator - persistent, accessible, single-server combat sim"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.6.0",
+]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+packages = ["iron_front", "iron_front.server", "iron_front.client", "iron_front.common"]
+
+[build-system]
+requires = ["setuptools>=61.0.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
