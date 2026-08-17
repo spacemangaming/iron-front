@@ -5,3 +5,7 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 .env
+
+# Raw sound assets (§7a): large binary source dir, not shipped raw --
+# packed into sounds.dat by the packer script instead. Not fit for git.
+/sounds/
