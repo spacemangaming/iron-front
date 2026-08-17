@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from iron_front.common import rotation
+
+
+def test_cardinal_constants():
+    assert rotation.NORTH == 0
+    assert rotation.EAST == 90
+    assert rotation.SOUTH == 180
+    assert rotation.WEST == 270
+
+
+@pytest.mark.parametrize(
+    "facing,expected",
+    [
+        (0, rotation.NORTH),
+        (44, rotation.NORTH),
+        (45, rotation.NORTHEAST),
+        (90, rotation.EAST),
+        (314, rotation.WEST),
+        (315, rotation.NORTHWEST),
+        (359, rotation.NORTHWEST),
+        (-1, -1),
+    ],
+)
+def test_getdir(facing, expected):
+    assert rotation.getdir(facing) == expected
+
+
+def test_dir_to_string():
+    assert rotation.dir_to_string(rotation.NORTH) == "north"
+    assert rotation.dir_to_string(rotation.SOUTHWEST) == "southwest"
+
+
+def test_turnleft_turnright_wrap():
+    assert rotation.turnright(350, 45) == pytest.approx(35)
+    assert rotation.turnleft(10, 45) == pytest.approx(325)
+
+
+def test_move_north_increments_y():
+    v = rotation.move(0, 0, 0, rotation.NORTH)
+    assert v.x == pytest.approx(0)
+    assert v.y == pytest.approx(1)
+    assert v.z == 0
+
+
+def test_move_east_increments_x():
+    v = rotation.move(0, 0, 0, rotation.EAST)
+    assert v.x == pytest.approx(1)
+    assert v.y == pytest.approx(0, abs=1e-9)
+
+
+def test_move_applies_turn_offset():
+    # facing north, turning +90 (right) should move like facing east
+    v = rotation.move(0, 0, 0, rotation.NORTH, turn_deg=90)
+    assert v.x == pytest.approx(1)
+    assert v.y == pytest.approx(0, abs=1e-9)
+
+
+def test_distance_helpers():
+    assert rotation.get_1d_distance(3, 7) == 4
+    assert rotation.get_2d_distance(0, 0, 3, 4) == pytest.approx(5)
+    assert rotation.get_3d_distance(0, 0, 0, 1, 2, 2) == pytest.approx(3)
+
+
+def test_calculate_x_y_angle_same_point_is_zero():
+    assert rotation.calculate_x_y_angle(5, 5, 5, 5, 123) == 0
+
+
+def test_calculate_x_y_angle_target_dead_ahead():
+    # facing north (0), target directly north -> bearing 0 relative to facing
+    assert rotation.calculate_x_y_angle(0, 0, 0, 10, rotation.NORTH) == 0
+
+
+def test_calculate_x_y_angle_target_directly_right():
+    # facing north, target due east -> 90 degrees to the right
+    assert rotation.calculate_x_y_angle(0, 0, 10, 0, rotation.NORTH) == 90
+
+
+def test_calculate_theta_matches_radians():
+    assert rotation.calculate_theta(180) == pytest.approx(math.pi)
