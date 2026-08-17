@@ -4,7 +4,11 @@ version = "0.1.0"
 description = "Central Combat Simulator - persistent, accessible, single-server combat sim"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "alembic>=1.19.1",
+    "asyncpg>=0.31.0",
+    "sqlalchemy>=2.0.52",
+]
 
 [dependency-groups]
 dev = [
