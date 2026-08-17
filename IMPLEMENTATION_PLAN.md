@@ -1,0 +1,317 @@
+# Iron Front — Implementation Plan
+
+Companion to `README.md` (the design spec). The README says *what* Iron Front is;
+this file says *how it gets built*, in what order, and **which already-working code
+from the two reference codebases each piece is adapted from**.
+
+**Decisions taken (2026-08-18):**
+
+| Decision | Choice |
+|---|---|
+| Reference usage | **Adapt & port** — lift proven modules into `src/iron_front/`, rewriting to the package/asyncio/typed style as they land |
+| Client audio | **FMOD via `pyfmodex`** (README §6a) |
+| First delivered milestone | **Playable vertical slice** — one map, one weapon, walk/turn/shoot/die/respawn, positional audio + speech, real login |
+| Provenance | Both reference codebases are ours; port freely (third-party *libraries* inside them still carry their own licences — see §7) |
+
+---
+
+## 1. Where the project stands today
+
+`src/iron_front/` is a milestone-1 stub, roughly 200 lines of real code:
+
+| File | State |
+|---|---|
+| `common/protocol.py` | 4-byte length prefix + JSON body. Framing is right; codec is a placeholder |
+| `server/entity.py` | `Entity(id, x, y, hp)` + `World` dict. No z-axis, no facing, no collision, no map |
+| `server/main.py` | One asyncio TCP server, 20 Hz tick, **broadcasts the full world to everyone** (no interest management) |
+| `server/db/models.py` | Postgres schema: `players`, `player_stats`, `inventory`, `staff_actions`, `bans_mutes`, `sessions` — modelled, never queried |
+| `client/main.py` | Connects, sends one hardcoded move, logs received packets. No UI, no audio, no speech |
+| `migrations/` | Alembic wired up, `0001_initial_schema` present |
+
+So: the skeleton matches the README's architecture, and nothing gameplay-facing exists yet.
+Everything gameplay-facing already exists, working, in the two references.
+
+## 2. What the references actually give us
+
+### 2a. Zero Hour Assault (`references/zero_hour_assault_src/`) — the primary donor
+
+A shipped, multiplayer, screen-reader-first audio shooter. Client package under
+`src/zero_hour_assault/{audio,core,net,ui,utils}/`, server under
+`server/modules/{core,net,entities,utils}/`. Directly relevant assets:
+
+- **FMOD audio, already working** — `audio/fmod_audio.py` initialises `pyfmodex` with
+  stereo/HRTF binaural spatialisation, per-sound caching, echo + lowpass DSPs, and
+  `third_party/fmod/{fmod.dll,fmodstudio.dll}` is vendored. This is README §6a, done.
+- **Speech** — `audio/speech.py` drives `SRAL.dll` (multi-screen-reader abstraction) with
+  interrupt/queue control, plus a visual-mode mute. Fills the `accessible_output2` role
+  in README §6 with something already proven; `nvdaControllerClient.dll` also vendored.
+- **Sound pool + positioning** — `audio/sound_pool.py` (28 KB), `sound_positioning.py`,
+  `source.py`: pooled 3D emitters, rolloff, ambience/source lifecycle.
+- **Text map format + parsers** — `server/maps/*.map` with a documented directive syntax
+  (`platform`, `staircase`, `door`, `src`, `amb`, `chest`, `sign`, `zone`, `reverb`,
+  `echo`, wall colliders by tiletype); client parser `utils/map.py` (32 KB, with a
+  10-unit spatial grid) and server parser `server/modules/utils/map.py`. This is the
+  answer to "what is a map in an audio game" — and its zone/grid indexing is the seed of
+  README §4 interest management.
+- **Data-driven weapons** — `server/data/weapons/*.json` (~28 weapons) with exactly the
+  README §7 field set (`fire_interval`, `range`, `min/max_damage`, `spread`, `mag_size`,
+  `ammo_type`, `reload_time`, `bulletfall_*`, `thrown`, `auto`, `bullet`), consumed by
+  `server/modules/entities/weapon.py`. Plus `data/match_modes.json`, `data/ranks/ranks.json`,
+  `data/npc/loadouts.json`, `data/items/loot_table.json`, `data/characters/*.json`.
+- **Asset packing** — `utils/pack_file.py` (`SFPv` container: index of name/offset/length
+  + concatenated bodies), `pack_sounds.py`, `unpack_sounds.py`, `utils/pack_lister.py`.
+  This is README §7a minus the obfuscation layer.
+- **Networking** — `net/network.py` + `server/modules/net/network.py`: WebSocket transport
+  with an ENet-style event API (`event_connect/disconnect/receive`), reliable/unreliable
+  channels, and a **NaCl public-key handshake** with per-session box encryption.
+- **UI shell** — `ui/menu_system.py` + `ui/menu.py` (58 KB combined): spoken menus,
+  `ui/input.py` (wx dialogs + keyboard), `utils/virtualizer.py` (accessible text entry with
+  caps/cursor readout), `ui/joystick.py`, `ui/key_hold.py`, `ui/visual_hud.py` (sighted-player
+  HUD — matters for mixed-audience play).
+- **Ops** — `net/updater.py` (version check → download → relaunch, README §8b),
+  `server/dashboard/app.py` (83 KB web admin dashboard), `server/telegram_bot.py`,
+  `server/modules/utils/performance_monitor.py`, `build_pc.py` (build/packaging),
+  `dev_tool.py`, `server/modules/net/zh_net_data_editor.py` (71 KB in-game data editor —
+  the ancestor of README §8b's weapon/vehicle editor).
+- **Persistence** — `server/modules/utils/db.py`: SQLite with a typed-column registry plus a
+  JSON `extra` catch-all, replacing an older flat-file scheme. The column list is a ready-made
+  inventory of *what a player actually needs persisted*; the storage engine is what we replace.
+- **Entities** — `server/modules/entities/`: `player.py` (115 KB), `weapon.py` (50 KB),
+  `npc.py` (58 KB), `grenade.py`, `mine.py`, `timebomb.py`, `motor.py`/`bike.py` (vehicles!),
+  `zombie.py`, `mega_boss.py`, `flag.py`, `loot.py`.
+- **Support** — `utils/rotation.py` (compass-degree movement/theta math), `utils/vector.py`,
+  `utils/translation.py` + `server/lang/*.lng` (i18n), `utils/inventory.py`,
+  `server/modules/utils/pathfinder.py`, `zh_nav_scanner.py`.
+
+**What must NOT come across:** the "Dual-Binder Namespace System" documented in ZHA's
+`AGENTS.md` §5 — module dicts merged into each other at runtime so every file can see every
+global. It is the reason `player.py` is 115 KB and why `import globals as g` is everywhere.
+Iron Front keeps explicit imports and passed-in state. Same for the 168 KB
+`zh_net_gameplay_2.py`-style splits: port behaviour, not the file layout.
+
+### 2b. City of Division (`references/City of Division source/`) — secondary donor
+
+Older, flatter, mostly single-player-plus-server RPG shooter. Ported for *systems ZHA
+lacks*, not for infrastructure:
+
+- `server/skills.py` — skill tree with level thresholds, unlock levels, cooldowns, permanence.
+- `server/quests.py` — quest/chapter graph with prerequisites, rewards, cutscene hooks.
+- `server/teams.py` — persistent squads: members, invites/requests, leader, shared tokens.
+- `server/weapon_attachment.py` — attachment system with per-weapon-class allowances and
+  crafting resource costs (an ABC-based design, cleaner than most of the file).
+- `server/trap.py`, `server/explosives.py`, `server/shipment.py`, `server/healing.py`,
+  `server/armor.py` — deployables/consumables mechanics (README §7b's deployables tier).
+- `radar.py` — a genuinely good accessibility idea: casts a probe ray outward along the
+  player's facing and plays the wall material's sound where it hits, giving "shape of the
+  room" by echo. Worth stealing for the "where am I" hotkey (README §6).
+- `map.py` (47 KB client / 93 KB server) — a second, independent take on the same text-map
+  concept; useful as a cross-check when finalising Iron Front's map format.
+- `virtual_input.py`, `menus.py`, `square_menu.py`, `mega_menu.py`, `slider.py` — alternate
+  accessible-UI widgets, notably the slider (settings screens).
+
+Its `sound_lib/` (BASS) and `sound_pool/` are **not** ported — we go FMOD.
+
+---
+
+## 3. Target architecture
+
+```
+src/iron_front/
+  common/      protocol.py  vectors.py  rotation.py  constants.py  content/ (schemas)
+  content/     weapons/*.json  vehicles/*.json  maps/*.map  ranks.json  loadouts.json
+  server/
+    net/       gateway.py  session.py  codec.py  crypto.py
+    world/     zone.py  grid.py  entity.py  movement.py  collision.py  interest.py
+    combat/    weapon.py  projectile.py  damage.py  deployable.py
+    vehicles/  vehicle.py  seats.py
+    content/   loader.py  validate.py  hotreload.py
+    db/        models.py  session.py  repo/*.py
+    staff/     roles.py  actions.py  audit.py  spectate.py
+    ops/       metrics.py  console.py
+  client/
+    audio/     engine.py (FMOD)  pool.py  positioning.py  ambience.py  buses.py
+    speech/    tts.py (SRAL/AO2)  verbosity.py
+    ui/        shell.py (wx)  menu.py  virtual_input.py  settings.py  keymap.py
+    net/       connection.py  reconciliation.py
+    game/      session.py  local_map.py  hud.py  radar.py
+    updater/   check.py  apply.py
+tools/         pack_sounds.py  unpack_sounds.py  validate_content.py  mapcheck.py
+               weapon_editor.py  loadtest.py
+```
+
+Rules carried over from README §3: server authoritative for all positions/hits/damage;
+clients send intent only; the zone boundary is designed in from day one even while a single
+zone worker runs the whole world.
+
+---
+
+## 4. Phases
+
+Each phase lists **tasks**, each task naming its donor source where one exists, and closes
+with an **exit test** — the thing that must demonstrably work before moving on.
+
+### Phase 0 — Foundations (prep for the slice)
+
+| # | Task | Donor |
+|---|---|---|
+| 0.1 | Vendor `third_party/fmod/` (fmod.dll, fmodstudio.dll) and `SRAL.dll` into Iron Front; add `pyfmodex`, `msgpack`, `pynacl`, `websockets`, `wxPython` to `pyproject.toml` | ZHA root + `third_party/` |
+| 0.2 | `common/rotation.py`, `common/vectors.py` — compass math (`move`, `calculate_theta`, distance helpers), typed, with unit tests. Everything downstream depends on this being right | ZHA `utils/rotation.py`, `utils/vector.py` |
+| 0.3 | `common/protocol.py` — keep the length prefix, swap JSON for **msgpack**; define typed message envelopes for the three README §5 categories (`intent`, `state_delta`, `announce`) as dataclasses with explicit codecs | ZHA `net/network.py` message conventions |
+| 0.4 | Windows DLL bootstrap: `os.add_dll_directory` at client entry point before any ctypes import | ZHA `AGENTS.md` §2B (a real, hard-won constraint) |
+| 0.5 | `db/repo/` — actually *use* the SQLAlchemy models: async session factory, `PlayerRepo` (create/lookup/auth), `StatsRepo`, `SessionRepo`. Argon2 password hashing | ZHA `modules/utils/db.py` column registry = the field checklist |
+| 0.6 | Test harness: pytest fixtures for an in-process server + scripted client, so every later phase has an end-to-end test path | — |
+
+**Exit test:** `pytest` spins a server, a scripted client registers, logs in against Postgres,
+moves, and receives a msgpack `state_delta`. No audio yet.
+
+### Phase 1 — Playable vertical slice ← **first delivery**
+
+The goal: a blind player can launch the client, log in, walk around one map, hear the world,
+shoot another player, die, and respawn — all eyes-free.
+
+| # | Task | Donor |
+|---|---|---|
+| 1.1 | **Map format + parser.** Adopt ZHA's `.map` directive syntax (documented in its `AGENTS.md` §4B) as Iron Front's format; write a clean typed parser producing a `MapData` with a uniform spatial grid. Support in v1: `mapname`, `maxx/y/z`, `platform` (incl. `wall*` colliders), `staircase`, `zone`, `amb`, `src`, `door`, `sign` | ZHA `utils/map.py` + `server/modules/utils/map.py`; cross-check CoD `map.py` |
+| 1.2 | Author `content/maps/proving_ground.map` — small, deliberately varied: 2 surface types, one building with walls, one ambience zone, two spawn points | ZHA `server/maps/main.map` as the model |
+| 1.3 | **World sim.** Extend `Entity` to `x,y,z,facing,pitch,hp,state`; movement with surface/wall collision, stairs, falling, jump; footstep events tagged with tiletype; server-side speed/rate sanity checks (README §10 anti-cheat) | ZHA `entities/player.py` (behaviour only — do not port its shape) |
+| 1.4 | **Interest management from day one.** Grid-bucket query → per-client visible set; `state_delta` carries only in-range entities. Non-negotiable per README §4: it's an accessibility requirement, not an optimisation | ZHA map grid (`GRID_SIZE=10`) as the starting bucket size |
+| 1.5 | **Combat.** `combat/weapon.py` — hitscan behaviour class first, driven by JSON config (adopt ZHA's field names verbatim so its 28 weapon files are importable as test data); spread, falloff, mag/reload, ammo. Damage → death → respawn at a spawn point | ZHA `entities/weapon.py` + `server/data/weapons/*.json` |
+| 1.6 | **Audio engine.** `client/audio/engine.py` — port `fmod_audio.py`: init at 48 kHz stereo with HRTF binaural, channel groups per README §6 category (movement / combat / ambience / UI / voice), rolloff curves per category, sound cache | ZHA `audio/fmod_audio.py` |
+| 1.7 | **Sound pool + positioning** on top of the engine: pooled 3D emitters, ambience zones, moving sources | ZHA `audio/sound_pool.py`, `sound_positioning.py`, `source.py`, `utils/moving_sound_client_handler.py` |
+| 1.8 | **Speech layer.** `client/speech/tts.py` over SRAL with interrupt/queue policy; `announce` messages routed by priority so combat callouts pre-empt ambient chatter | ZHA `audio/speech.py` |
+| 1.9 | **wx client shell.** Login/settings/server-browser menus as native wx (free screen-reader semantics), plus the spoken in-game menu system and accessible text entry | ZHA `ui/menu_system.py`, `ui/input.py`, `utils/virtualizer.py`; CoD `slider.py` for settings |
+| 1.10 | **Keymap + input loop.** Fully remappable bindings, keyboard-only combat with angle-snap turning and lock-on assist (README §6 — no mouse aiming) | ZHA `ui/input.py`, `ui/key_hold.py`, `ui/joystick.py` |
+| 1.11 | **"Where am I" + radar probe** hotkeys: speak coordinates/zone/facing on demand; ray-probe that sonifies the nearest wall along facing | CoD `radar.py`; ZHA `zone:...:trackable` map directive |
+| 1.12 | Secure transport: NaCl handshake + per-session box over the framed connection. **Generate fresh keys** — do not reuse any key from the reference tree | ZHA `net/network.py` `SecurePeer` |
+
+**Exit test:** two clients on one map, eyes-free, one kills the other, the loser respawns,
+and stats land in Postgres. Playtested with the screen reader on and the monitor off.
+
+### Phase 2 — Content pipeline
+
+| # | Task | Donor |
+|---|---|---|
+| 2.1 | `server/content/loader.py` — JSON content registry (weapons, vehicles, maps, ranks, loadouts, loot) with schema validation on load | ZHA `modules/utils/data_loader.py` + `server/data/` layout |
+| 2.2 | Remaining weapon behaviour classes: projectile, explosive, melee, deployable, throwable | ZHA `entities/{weapon,grenade,mine,timebomb}.py`; CoD `explosives.py`, `trap.py` |
+| 2.3 | Full README §7b roster as config (own-IP names) — a data task once 2.2 lands | ZHA weapon JSONs as stat baselines |
+| 2.4 | Vehicles: movement profiles (ground/air/water), seats, mounted weapons reusing the weapon system | ZHA `entities/motor.py`, `bike.py` |
+| 2.5 | README §7c vehicle roster as config, incl. the hard case — fixed-wing audio design | — |
+| 2.6 | `tools/validate_content.py` — every referenced sound key exists; stat ranges sane; every map's sounds/tiletypes resolve. Runs in CI and pre-pack | ZHA `utils/packchecker.py`, `audio/sound_len_checker.py` |
+| 2.7 | `tools/pack_sounds.py` — `SFPv`-style archive **plus** the README §7a keyed obfuscation layer; FMOD loads from it via custom file callbacks, never unpacking to disk | ZHA `utils/pack_file.py`, `pack_sounds.py`, `unpack_sounds.py` |
+| 2.8 | Sound naming convention enforced by the packer (`weapon_<id>_fire.ogg`, `vehicle_<id>_engine_loop.ogg`, `footstep_<surface>.ogg`) | README §6 |
+
+**Exit test:** adding a weapon means adding one JSON file and its sounds — zero code changes,
+validator green, weapon usable in game.
+
+### Phase 3 — Scale-out
+
+| # | Task | Donor |
+|---|---|---|
+| 3.1 | Gateway process: accept, auth, route to zone worker | README §3 (no donor — ZHA is single-process) |
+| 3.2 | Zone workers: region ownership, per-worker event loop (`uvloop`), own asyncpg pool | — |
+| 3.3 | Seamless cross-boundary handoff (session migration, no visible transition) | — |
+| 3.4 | Inter-worker bus (Redis or ZeroMQ pub/sub) for long-range weapons, chat, staff spectate | — |
+| 3.5 | Batched/throttled delta sends per client, driven by interest radius | ZHA moving-sound handlers show the per-client shaping pattern |
+| 3.6 | `tools/loadtest.py` — thousands of headless bot clients; profile to find the real per-worker ceiling | ZHA `modules/utils/performance_monitor.py` |
+
+**Exit test:** the load target from README §10 (needs a number — see §6 below) sustained across
+N workers with tick time inside budget, and a player walking a boundary notices nothing.
+
+### Phase 4 — Progression & social
+
+Pulled forward from CoD, since these are what make a persistent world worth returning to.
+
+| # | Task | Donor |
+|---|---|---|
+| 4.1 | Ranks/score/currency, persisted | ZHA `data/ranks/ranks.json` |
+| 4.2 | Loadouts + inventory + loot | ZHA `data/npc/loadouts.json`, `data/items/loot_table.json`, `utils/inventory.py` |
+| 4.3 | Squads/teams: invites, leader, shared state | CoD `server/teams.py` |
+| 4.4 | Skill tree (unlock levels, cooldowns) | CoD `server/skills.py` |
+| 4.5 | Weapon attachments + crafting costs | CoD `server/weapon_attachment.py` |
+| 4.6 | Chat channels (proximity / squad / global) with accessible routing and per-channel verbosity | ZHA `modules/net/zh_net_chat.py` |
+| 4.7 | i18n scaffolding — string table + translation lookup, wired before the string count explodes | ZHA `utils/translation.py`, `server/lang/*.lng` |
+
+### Phase 5 — Staff system (README §8a) — before any real playerbase
+
+| # | Task | Donor |
+|---|---|---|
+| 5.1 | **Granular role/permission model** in Postgres: roles table, permission flags, per-user overrides. This is a genuine *upgrade* over both references — ZHA uses flat `developer`/`hidden` booleans in a player row | new; ZHA `modules/core/zh_auth.py` for the ban/compban flows |
+| 5.2 | Moderation actions: kick, timed mute, warn, temp/perm ban, freeze, hardware-ID ban escalation | ZHA `modules/core/compban.py`, `zh_auth.py` |
+| 5.3 | Mandatory-reason audit log into `staff_actions` (already modelled) | README §8a |
+| 5.4 | Audio-accessible spectate: follow a player's audio perspective, or an omniscient staff mix | ZHA spectate paths in `zh_net_gameplay_*` |
+| 5.5 | Invisible staff mode, teleport-to/bring, staff-only chat channel | ZHA `hidden` flag + chat channels |
+| 5.6 | Player report queue with auto-attached recent context (last N kills/deaths/chat lines) | ZHA `ui/ticket_dialogs.py`, `net/telegram_ticket.py`, `server/tickets.dat` |
+| 5.7 | Ban appeals table + Admin+ review flow; rate-limits and confirmations on destructive actions | README §8a |
+
+### Phase 6 — Live-ops (README §8b)
+
+| # | Task | Donor |
+|---|---|---|
+| 6.1 | Client updater: version check, delta download, apply, relaunch — **every step narrated via TTS** | ZHA `net/updater.py`, `utils/downloader.py` |
+| 6.2 | Signed release manifest (version, checksum, changelog) verified before applying | ZHA `utils/sign.py`, `utils/security.py` |
+| 6.3 | Server updater with rolling per-zone-worker restart | — |
+| 6.4 | Sound-archive live update: repack + reship through the same channel, validator run automatically | ZHA `pack_sounds.py` + `sndversion.txt` scheme |
+| 6.5 | wx weapon editor: stats, behaviour class, sound-key picker searching the live `sounds.dat` index, sandbox test-fire, validate, publish (hot-reload or staged), versioned into the audit log | ZHA `modules/net/zh_net_data_editor.py`, `dev_tool.py` |
+| 6.6 | Vehicle editor on the same pattern, incl. seat layout + mounted-weapon assignment | as above |
+| 6.7 | Ops dashboard: live metrics, player list, remote console | ZHA `server/dashboard/app.py` |
+
+### Phase 7 — Packaging
+
+Nuitka compile pipeline, `sounds.dat` packing in the build, DLL bundling
+(FMOD, SRAL, nvdaControllerClient), installer, updater wiring, FMOD attribution splash.
+Donor: ZHA `build_pc.py`.
+
+### Phase 8 — Accessibility polish
+
+Per-category verbosity toggles bound to FMOD buses; full remapping UI; screen-reader-friendly
+onboarding/tutorial; optional `visual_hud` for sighted players (donor: ZHA `ui/visual_hud.py`);
+structured playtesting with screen-reader users before wider release.
+
+---
+
+## 5. Porting rules
+
+1. **Port behaviour, not structure.** No dual-binder namespace merging, no `import globals as g`,
+   no 100 KB modules. State is passed or injected; imports are explicit.
+2. **Type everything new.** `from __future__ import annotations`, ruff clean at line-length 100.
+3. **Server authoritative, always.** A ported client-side behaviour that decided a hit or a
+   position gets re-homed to the server.
+4. **Each ported module lands with tests.** Especially rotation/collision/damage math — these
+   are the pieces every later system trusts.
+5. **Every mechanic is data-driven if it will ever have a second instance** (weapons, vehicles,
+   ranks, loadouts, roles, surfaces).
+6. **Accessibility is an exit criterion, not a phase.** A feature that ships without its audio
+   and speech representation is not shipped.
+7. **Reference tree stays read-only.** `references/` is never imported at runtime and never
+   edited; code moves by deliberate rewrite into `src/iron_front/`.
+
+## 6. Open questions (blocking the phase they touch)
+
+- **Target concurrent player count** — 2,000? 5,000? Sets worker count and grid sizing. Needed
+  before Phase 3.
+- **Progression gating** — is the full roster available immediately, or unlocked by rank?
+  Shapes `inventory` usage and Phase 4.1/4.2.
+- **Map scale/coordinate units** — ZHA maps are ~500×500 with 1 unit ≈ 1 metre. Keep that, or
+  go larger for vehicles (a jet crosses 500 units in seconds)? Affects Phase 1.2 and 2.5.
+- **Sound archive obfuscation** — XOR (fast) vs AES (stronger). Needed at Phase 2.7.
+- **NPCs/bots in the persistent world?** ZHA has a large `npc.py` and bot spawner; the README
+  doesn't mention them. If yes, that's a Phase 4-sized addition.
+
+## 7. Risks
+
+| Risk | Mitigation |
+|---|---|
+| **A private key from the reference tree is now in a public repo** — `references/zero_hour_assault_src/server/server.private.key` was committed in `64a27bc` and pushed. If ZHA's live server still uses it, rotate it, and consider purging the blob from history | Rotate now; generate fresh keys for Iron Front (Phase 1.12) |
+| FMOD licensing above the indie revenue threshold | Verify current terms before any paid release; keep attribution splash (Phase 7) |
+| Porting drags because ZHA modules are huge and globals-coupled | Port by *behaviour slice* (one system at a time, tests first), never by file copy |
+| Audio realism for fixed-wing aircraft is genuinely hard eyes-free | Prototype in Phase 2.5 with real screen-reader playtesters before committing to the roster entry |
+| Python per-worker throughput ceiling | Phase 3.6 load test *before* Phase 4's content breadth balloons the surface area |
+| Reference tree adds ~2,700 files to greps and tooling | Exclude `references/` in ruff/pytest config and search defaults |
+
+## 8. Immediate next actions
+
+1. Phase 0.1–0.2: vendor FMOD/SRAL, add deps, port and test `rotation`/`vectors`.
+2. Phase 0.3: msgpack protocol with typed `intent`/`state_delta`/`announce` envelopes.
+3. Phase 0.5: make the Postgres models real — registration + login path.
+4. Rotate the leaked ZHA server key (§7, first row).
+5. Answer the two questions blocking early work: map scale, and NPCs in scope.
