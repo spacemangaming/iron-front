@@ -32,3 +32,24 @@ async def db_session():
         # Roll back anything not committed by the test itself.
         await session.rollback()
     await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def running_server(db_session):
+    """An in-process Server bound to an ephemeral port on 127.0.0.1."""
+    from iron_front.server.db import session as server_db_session
+    from iron_front.server.main import Server
+
+    server_obj = Server()
+    asyncio_server = await server_obj.start(host="127.0.0.1", port=0)
+    port = asyncio_server.sockets[0].getsockname()[1]
+    try:
+        yield server_obj, port
+    finally:
+        await server_obj.stop(asyncio_server)
+        # Server.handle_client opens sessions from the module-level engine in
+        # iron_front.server.db.session, which pools asyncpg connections tied
+        # to *this* test's event loop. pytest-asyncio gives each test its own
+        # loop, so a pooled connection reused by a later test's loop blows up
+        # with "another operation is in progress" -- dispose it every time.
+        await server_db_session.engine.dispose()

@@ -1,15 +1,16 @@
-"""Bare client stub (§9 milestone 1): connect, move, print server state as text.
+"""Bare client stub (§9 milestone 1): register, move, print server state as text.
 
-No wx/accessible_output2/FMOD yet -- those land in milestone 2 once this
-loop is proven.
+No wx/accessible_output2/FMOD yet -- those land in Phase 1 once this loop
+is proven.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
 import logging
+import uuid
 
-from iron_front.common.protocol import Intent, encode, read_message
+from iron_front.common.protocol import Announce, Intent, encode, read_message
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("iron_front.client")
@@ -22,11 +23,26 @@ async def listen(reader: asyncio.StreamReader) -> None:
             log.info("server closed connection")
             return
         log.info("recv: %s", message)
+        if isinstance(message, Announce) and message.kind == "auth_error":
+            log.error("auth failed: %s", message.text)
+            return
 
 
-async def run(host: str, port: int) -> None:
+async def run(host: str, port: int, username: str | None, password: str) -> None:
     reader, writer = await asyncio.open_connection(host, port)
     log.info("connected to %s:%d", host, port)
+
+    username = username or f"guest_{uuid.uuid4().hex[:8]}"
+    writer.write(
+        encode(
+            Intent(
+                kind="register",
+                data={"username": username, "email": f"{username}@example.com", "password": password},
+            )
+        )
+    )
+    await writer.drain()
+
     listen_task = asyncio.create_task(listen(reader))
 
     # Demo: nudge position once so the tick loop has something to broadcast.
@@ -42,8 +58,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Iron Front bare client stub")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--username", default=None, help="defaults to a random guest name")
+    parser.add_argument("--password", default="password")
     args = parser.parse_args()
-    asyncio.run(run(args.host, args.port))
+    asyncio.run(run(args.host, args.port, args.username, args.password))
 
 
 if __name__ == "__main__":
