@@ -1,23 +1,79 @@
-"""Wire protocol: length-prefixed JSON messages over TCP.
+"""Wire protocol: length-prefixed msgpack messages over TCP (README §5).
 
-Placeholder codec for milestone 1 (§5 of the project plan). Swap the JSON
-body for msgpack later without changing the framing.
+Three envelope categories:
+  - Intent (client -> server): move, fire, reload, switch weapon, enter/exit
+    vehicle, use item, chat -- `kind` distinguishes which, `data` carries
+    its fields.
+  - StateDelta (server -> client): entity spawn/move/despawn snapshots plus
+    discrete events (damage, audio triggers).
+  - Announce (server -> client): speech-priority events (kill feed,
+    objective changes, low-health) -- kept separate from StateDelta so the
+    client can decide what interrupts speech vs. what's just ambient.
 """
 from __future__ import annotations
 
 import asyncio
-import json
 import struct
+from dataclasses import asdict, dataclass, field
+from enum import StrEnum
+from typing import Any
+
+import msgpack
 
 HEADER = struct.Struct(">I")  # 4-byte big-endian length prefix
 
 
-def encode(message: dict) -> bytes:
-    body = json.dumps(message).encode("utf-8")
+class Category(StrEnum):
+    INTENT = "intent"
+    STATE_DELTA = "state_delta"
+    ANNOUNCE = "announce"
+
+
+@dataclass(slots=True)
+class Intent:
+    kind: str
+    data: dict[str, Any] = field(default_factory=dict)
+    category: Category = field(default=Category.INTENT, init=False)
+
+
+@dataclass(slots=True)
+class StateDelta:
+    entities: list[dict[str, Any]] = field(default_factory=list)
+    events: list[dict[str, Any]] = field(default_factory=list)
+    category: Category = field(default=Category.STATE_DELTA, init=False)
+
+
+@dataclass(slots=True)
+class Announce:
+    kind: str
+    text: str = ""
+    priority: str = "normal"
+    data: dict[str, Any] = field(default_factory=dict)
+    category: Category = field(default=Category.ANNOUNCE, init=False)
+
+
+Message = Intent | StateDelta | Announce
+
+_CATEGORY_TYPES: dict[str, type[Message]] = {
+    Category.INTENT: Intent,
+    Category.STATE_DELTA: StateDelta,
+    Category.ANNOUNCE: Announce,
+}
+
+
+def encode(message: Message) -> bytes:
+    body = msgpack.packb(asdict(message), use_bin_type=True)
     return HEADER.pack(len(body)) + body
 
 
-async def read_message(reader: asyncio.StreamReader) -> dict | None:
+def decode(body: bytes) -> Message:
+    data = msgpack.unpackb(body, raw=False)
+    category = data.pop("category")
+    cls = _CATEGORY_TYPES[category]
+    return cls(**data)
+
+
+async def read_message(reader: asyncio.StreamReader) -> Message | None:
     """Read one framed message from an asyncio StreamReader, or None on EOF."""
     try:
         header = await reader.readexactly(HEADER.size)
@@ -25,4 +81,4 @@ async def read_message(reader: asyncio.StreamReader) -> dict | None:
         body = await reader.readexactly(length)
     except asyncio.IncompleteReadError:
         return None
-    return json.loads(body.decode("utf-8"))
+    return decode(body)

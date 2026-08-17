@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from iron_front.common.protocol import encode, read_message
+from iron_front.common.protocol import Announce, Intent, StateDelta, encode, read_message
 from iron_front.server.entity import World
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -32,7 +32,7 @@ class Server:
         self.clients[entity.entity_id] = writer
         peer = writer.get_extra_info("peername")
         log.info("client connected from %s as entity %d", peer, entity.entity_id)
-        writer.write(encode({"type": "welcome", "entity_id": entity.entity_id}))
+        writer.write(encode(Announce(kind="welcome", data={"entity_id": entity.entity_id})))
         await writer.drain()
 
         try:
@@ -40,7 +40,8 @@ class Server:
                 message = await read_message(reader)
                 if message is None:
                     break
-                self.handle_intent(entity.entity_id, message)
+                if isinstance(message, Intent):
+                    self.handle_intent(entity.entity_id, message)
         except (ConnectionResetError, asyncio.IncompleteReadError):
             pass
         finally:
@@ -49,9 +50,11 @@ class Server:
             del self.clients[entity.entity_id]
             writer.close()
 
-    def handle_intent(self, entity_id: int, message: dict) -> None:
-        if message.get("type") == "move":
-            self.world.apply_move(entity_id, message.get("dx", 0.0), message.get("dy", 0.0))
+    def handle_intent(self, entity_id: int, intent: Intent) -> None:
+        if intent.kind == "move":
+            self.world.apply_move(
+                entity_id, intent.data.get("dx", 0.0), intent.data.get("dy", 0.0)
+            )
 
     async def tick_loop(self) -> None:
         interval = 1 / TICK_HZ
@@ -59,7 +62,7 @@ class Server:
             await asyncio.sleep(interval)
             if not self.clients:
                 continue
-            state = encode({"type": "state_delta", "entities": self.world.snapshot()})
+            state = encode(StateDelta(entities=self.world.snapshot()))
             for writer in list(self.clients.values()):
                 writer.write(state)
                 await writer.drain()

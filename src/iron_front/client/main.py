@@ -9,7 +9,7 @@ import argparse
 import asyncio
 import logging
 
-from iron_front.common.protocol import encode, read_message
+from iron_front.common.protocol import Intent, encode, read_message
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("iron_front.client")
@@ -30,7 +30,7 @@ async def run(host: str, port: int) -> None:
     listen_task = asyncio.create_task(listen(reader))
 
     # Demo: nudge position once so the tick loop has something to broadcast.
-    writer.write(encode({"type": "move", "dx": 1.0, "dy": 0.0}))
+    writer.write(encode(Intent(kind="move", data={"dx": 1.0, "dy": 0.0})))
     await writer.drain()
 
     await listen_task
