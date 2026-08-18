@@ -10,6 +10,10 @@ import asyncio
 import logging
 import uuid
 
+from iron_front.client.dll_bootstrap import bootstrap
+
+bootstrap()  # must run before any ctypes-backed import (pyfmodex, SRAL) lands here in Phase 1
+
 from iron_front.common.protocol import Announce, Intent, encode, read_message
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
