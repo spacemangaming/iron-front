@@ -36,3 +36,13 @@ pyfmodex version, fixed in the port:
 
 Still not exercised: streamed sounds, packed/in-memory loading (Phase 2.7),
 DSP bypass toggling in practice, multi-listener setups.
+
+**Update 2:** initial listen test caught a real stereo-panning bug -- a
+source placed at +x (our "east/right" convention) came out of the *left*
+headphone speaker. Cause: FMOD defaults to a left-handed 3D coordinate
+system, but our world convention (`common/rotation.py`: +x right, +y
+forward, +z up) is right-handed, so FMOD's internal forward/up -> right
+cross product came out inverted. Fixed by passing
+`INIT_FLAGS.THREED_RIGHTHANDED` to `System.init()`. Re-verified by ear on
+real hardware: a source at x=+10 now plays in the right speaker, x=-10 in
+the left.

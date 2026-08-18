@@ -21,7 +21,7 @@ from typing import Any
 try:
     import pyfmodex
     from pyfmodex.enums import DSP_TYPE, SPEAKERMODE
-    from pyfmodex.flags import MODE
+    from pyfmodex.flags import INIT_FLAGS, MODE
     from pyfmodex.structobject import Structobject
 
     FMOD_AVAILABLE = True
@@ -94,7 +94,13 @@ class AudioEngine:
         self.system.software_format = Structobject(
             sample_rate=48000, speaker_mode=SPEAKERMODE.STEREO, raw_speakers=0
         )
-        self.system.init(maxchannels=max_channels)
+        # FMOD defaults to a left-handed 3D coordinate system. Our world
+        # convention (common/rotation.py: +x east/right, +y north/forward,
+        # +z up) is right-handed -- without this flag FMOD's forward/up ->
+        # right cross product comes out backwards and pans sources to the
+        # wrong ear (verified: a source at +x panned to the *left* speaker
+        # instead of the right one until this was added).
+        self.system.init(maxchannels=max_channels, flags=INIT_FLAGS.THREED_RIGHTHANDED)
 
         self.system.threed_settings.doppler_scale = 1.0
         self.system.threed_settings.distance_factor = 1.0
