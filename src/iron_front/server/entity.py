@@ -42,6 +42,8 @@ class Entity:
     vz: float = 0.0
     airborne: bool = False
     moved_this_tick: float = field(default=0.0, repr=False)
+    respawn_at: float | None = field(default=None, repr=False)
+    """time.monotonic() timestamp when a dead entity should auto-respawn."""
 
     def to_state(self) -> dict:
         return {
@@ -85,13 +87,13 @@ class World:
     _next_spawn_index: int = 0
 
     def spawn(self, player_id: str | None = None) -> Entity:
-        x, y, z = self._next_spawn_point()
+        x, y, z = self.next_spawn_point()
         entity = Entity(entity_id=self._next_id, x=x, y=y, z=z, player_id=player_id)
         self.entities[entity.entity_id] = entity
         self._next_id += 1
         return entity
 
-    def _next_spawn_point(self) -> tuple[float, float, float]:
+    def next_spawn_point(self) -> tuple[float, float, float]:
         if not self.map_data.spawns:
             return (0.0, 0.0, 0.0)
         spawn = self.map_data.spawns[self._next_spawn_index % len(self.map_data.spawns)]

@@ -1,0 +1,110 @@
+"""Phase 1 exit test (IMPLEMENTATION_PLAN.md): two clients on one map,
+one kills the other, the loser respawns, and stats land in Postgres.
+"""
+from __future__ import annotations
+
+import asyncio
+import uuid
+
+from iron_front.common.protocol import Intent, StateDelta, encode, read_message
+from iron_front.server.db.repo.players import PlayerRepo
+from iron_front.server.db.repo.stats import StatsRepo
+from iron_front.server.entity import EntityState
+from tests.server.test_end_to_end import _register
+
+
+async def _drain_events(reader, duration: float = 0.4) -> list[dict]:
+    """Read StateDeltas for a fixed wall-clock window, returning the union
+    of their events. The tick loop broadcasts at 20Hz *unconditionally*
+    (even with nothing to report), so a "wait until quiet" strategy would
+    never time out -- there's always another message within any short gap.
+    A fixed deadline is the only thing that reliably terminates. Reading
+    only one message per check was tried first and falls behind (the
+    reader accumulates a backlog faster than one-at-a-time draining can
+    keep up), so this always fully drains up to the deadline."""
+    events: list[dict] = []
+    loop = asyncio.get_event_loop()
+    deadline = loop.time() + duration
+    while True:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return events
+        try:
+            message = await asyncio.wait_for(read_message(reader), timeout=remaining)
+        except TimeoutError:
+            return events
+        assert isinstance(message, StateDelta)
+        events.extend(message.events)
+
+
+async def test_one_player_kills_another_and_respawns_with_stats(
+    running_server_fast_respawn, db_session
+):
+    server_obj, port = running_server_fast_respawn
+    name_a = f"e2e_{uuid.uuid4().hex[:12]}"
+    name_b = f"e2e_{uuid.uuid4().hex[:12]}"
+
+    reader_a, writer_a, welcome_a = await _register(port, name_a)
+    reader_b, writer_b, welcome_b = await _register(port, name_b)
+    id_a, id_b = welcome_a.data["entity_id"], welcome_b.data["entity_id"]
+
+    try:
+        entity_a = server_obj.world.entities[id_a]
+        entity_b = server_obj.world.entities[id_b]
+        # Put b directly north of a, in range and dead ahead of a's facing.
+        entity_b.x, entity_b.y = entity_a.x, entity_a.y + 5.0
+        entity_a.facing = 0.0  # north
+
+        # respawn_delay on this fixture's server is only 0.3s -- shorter
+        # than one drain window -- so death and respawn are usually seen in
+        # the same batch. Accumulate events across iterations and check for
+        # both, rather than trying to catch entity_b in the DEAD state at a
+        # paused instant (racy: it can respawn before the next line runs).
+        died = False
+        respawned = False
+        for _ in range(15):
+            writer_a.write(encode(Intent(kind="fire")))
+            await writer_a.drain()
+            # both readers drain concurrently so b's buffer doesn't fall
+            # behind and create write backpressure on the server side.
+            events, _ = await asyncio.gather(
+                _drain_events(reader_a, duration=0.4), _drain_events(reader_b, duration=0.4)
+            )
+            if any(ev["type"] == "death" and ev["entity_id"] == id_b for ev in events):
+                died = True
+            if any(ev["type"] == "respawn" and ev["entity_id"] == id_b for ev in events):
+                respawned = True
+            if died and respawned:
+                break
+        assert died, "b was never killed within the attempt budget"
+        assert respawned, "b never respawned"
+        assert entity_b.state is EntityState.ALIVE
+        assert entity_b.hp == 100
+
+        # Stats: confirm the kill/death actually landed in Postgres, not
+        # just in-memory (the async stat write races the test slightly, so
+        # poll briefly rather than asserting immediately).
+        stats_repo = StatsRepo(db_session)
+        killer_player_id = uuid.UUID(entity_a.player_id)
+        victim_player_id = uuid.UUID(entity_b.player_id)
+        for _ in range(20):
+            # The kill/death write lands via a *different* session
+            # (Server._record_kill_stats' own async_session()); without
+            # expiring, db_session's identity map would keep serving the
+            # PlayerStats object as it looked on the first SELECT.
+            db_session.expire_all()
+            killer_stats = await stats_repo.get(killer_player_id)
+            victim_stats = await stats_repo.get(victim_player_id)
+            if killer_stats.kills >= 1 and victim_stats.deaths >= 1:
+                break
+            await asyncio.sleep(0.1)
+        assert killer_stats.kills >= 1
+        assert victim_stats.deaths >= 1
+    finally:
+        writer_a.close()
+        writer_b.close()
+        for name in (name_a, name_b):
+            player = await PlayerRepo(db_session).get_by_username(name)
+            if player is not None:
+                await db_session.delete(player)
+        await db_session.commit()

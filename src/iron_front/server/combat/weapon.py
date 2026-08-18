@@ -1,0 +1,172 @@
+"""Hitscan weapon behavior (Phase 1.5), config-driven per README §7.
+
+Field names are adopted verbatim from ZHA's server/data/weapons/*.json so
+those 28 files (and any authored the same way) load directly as config --
+only the resolution logic is reimplemented (ZHA's weaponloop() is a
+globals-driven per-tick projectile scan; this is a stateless hitscan
+resolve called on a "fire" intent instead).
+
+Only the hitscan (`bullet: true`, no `thrown`) path is implemented here;
+thrown/melee/explosive/deployable behavior classes are Phase 2.2.
+"""
+from __future__ import annotations
+
+import json
+import random
+import time
+from dataclasses import dataclass, field
+
+from iron_front.common.mapformat import MapData
+from iron_front.common.rotation import calculate_x_y_angle, get_2d_distance
+from iron_front.server.entity import Entity, EntityState
+
+LOS_SAMPLE_COUNT = 8
+"""Points sampled along the shooter->target line to check for wall
+occlusion -- not a full raycast, but enough to stop "shooting through a
+building" for map geometry at this scale."""
+
+
+@dataclass(frozen=True, slots=True)
+class WeaponConfig:
+    bullet: bool
+    fire_interval: float  # milliseconds between shots
+    auto: bool
+    range: float
+    min_damage: float
+    max_damage: float
+    spread: float  # degrees, cone half-angle for hit resolution
+    mag_size: int | None
+    ammo_type: str | None
+    reload_time: float | None  # milliseconds
+    npc_priority: int = 0
+    bulletfall_min: int | None = None
+    bulletfall_max: int | None = None
+
+
+def load_weapon_config(path: str) -> WeaponConfig:
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    return WeaponConfig(
+        bullet=data["bullet"],
+        fire_interval=data["fire_interval"],
+        auto=data["auto"],
+        range=data["range"],
+        min_damage=data["min_damage"],
+        max_damage=data["max_damage"],
+        spread=data["spread"],
+        mag_size=data.get("mag_size"),
+        ammo_type=data.get("ammo_type"),
+        reload_time=data.get("reload_time"),
+        npc_priority=data.get("npc_priority", 0),
+        bulletfall_min=data.get("bulletfall_min"),
+        bulletfall_max=data.get("bulletfall_max"),
+    )
+
+
+@dataclass
+class WeaponState:
+    """Per-entity ammo/cooldown/reload tracking. Times are
+    time.monotonic() seconds unless noted."""
+
+    config: WeaponConfig
+    ammo: int = field(init=False)
+    last_fire_time: float | None = field(default=None, repr=False)
+    reload_ends_at: float | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        self.ammo = self.config.mag_size if self.config.mag_size is not None else -1
+
+    @property
+    def infinite_ammo(self) -> bool:
+        return self.config.mag_size is None
+
+    @property
+    def reloading(self) -> bool:
+        return self.reload_ends_at is not None
+
+    def update(self, now: float | None = None) -> None:
+        now = now if now is not None else time.monotonic()
+        if self.reload_ends_at is not None and now >= self.reload_ends_at:
+            self.ammo = self.config.mag_size or 0
+            self.reload_ends_at = None
+
+    def start_reload(self, now: float | None = None) -> bool:
+        if self.infinite_ammo or self.reloading:
+            return False
+        now = now if now is not None else time.monotonic()
+        reload_time = self.config.reload_time or 0
+        self.reload_ends_at = now + reload_time / 1000.0
+        return True
+
+    def can_fire(self, now: float | None = None) -> bool:
+        now = now if now is not None else time.monotonic()
+        self.update(now)
+        if self.reloading:
+            return False
+        if (
+            self.last_fire_time is not None
+            and now - self.last_fire_time < self.config.fire_interval / 1000.0
+        ):
+            return False
+        return self.infinite_ammo or self.ammo > 0
+
+    def consume_shot(self, now: float | None = None) -> None:
+        now = now if now is not None else time.monotonic()
+        self.last_fire_time = now
+        if not self.infinite_ammo:
+            self.ammo -= 1
+
+
+@dataclass
+class HitResult:
+    fired: bool
+    hit_entity_id: int | None = None
+    damage: float = 0.0
+    reason: str | None = None  # "cooldown" | "no_ammo" | "reloading" | "no_target"
+
+
+def _line_of_sight_clear(map_data: MapData, x1: float, y1: float, x2: float, y2: float) -> bool:
+    for i in range(1, LOS_SAMPLE_COUNT):
+        t = i / LOS_SAMPLE_COUNT
+        x = x1 + (x2 - x1) * t
+        y = y1 + (y2 - y1) * t
+        if map_data.is_blocked(x, y, 1.0):  # sampled at roughly chest height
+            return False
+    return True
+
+
+def resolve_hitscan(
+    shooter: Entity,
+    targets: list[Entity],
+    config: WeaponConfig,
+    map_data: MapData,
+    rng: random.Random | None = None,
+) -> tuple[Entity | None, float]:
+    """Nearest alive target within the weapon's range/spread cone and with
+    clear line of sight, or (None, 0.0) if nothing qualifies."""
+    rng = rng or random.Random()
+    candidates = []
+    for target in targets:
+        if target is shooter or target.state is not EntityState.ALIVE:
+            continue
+        distance = get_2d_distance(shooter.x, shooter.y, target.x, target.y)
+        if distance > config.range:
+            continue
+        bearing_offset = calculate_x_y_angle(
+            shooter.x, shooter.y, target.x, target.y, shooter.facing
+        )
+        # bearing_offset is in [0, 360); within the cone means close to 0
+        # (dead ahead) in either turn direction.
+        angular_offset = bearing_offset if bearing_offset <= 180 else 360 - bearing_offset
+        if angular_offset > config.spread:
+            continue
+        if not _line_of_sight_clear(map_data, shooter.x, shooter.y, target.x, target.y):
+            continue
+        candidates.append((distance, target))
+
+    if not candidates:
+        return None, 0.0
+
+    _, nearest = min(candidates, key=lambda c: c[0])
+    damage = rng.uniform(config.min_damage, config.max_damage)
+    return nearest, damage

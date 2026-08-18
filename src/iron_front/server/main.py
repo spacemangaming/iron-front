@@ -13,15 +13,19 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 import uuid
 from pathlib import Path
 
 from iron_front.common.mapformat import parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta, encode, read_message
+from iron_front.server.combat.damage import apply_damage, respawn
+from iron_front.server.combat.weapon import WeaponState, load_weapon_config, resolve_hitscan
 from iron_front.server.db.repo.players import PlayerRepo, UsernameTakenError
 from iron_front.server.db.repo.sessions import SessionRepo
+from iron_front.server.db.repo.stats import StatsRepo
 from iron_front.server.db.session import async_session
-from iron_front.server.entity import World
+from iron_front.server.entity import EntityState, World
 from iron_front.server.interest import InterestGrid
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -30,15 +34,26 @@ log = logging.getLogger("iron_front.server")
 TICK_HZ = 20
 HOST = "0.0.0.0"
 PORT = 8765
+RESPAWN_DELAY_SECONDS = 3.0
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_MAP_PATH = REPO_ROOT / "content" / "maps" / "proving_ground.map"
 MAP_PATH = Path(os.environ.get("IRON_FRONT_MAP_PATH", DEFAULT_MAP_PATH))
+DEFAULT_WEAPON_PATH = REPO_ROOT / "content" / "weapons" / "grenner_p9.json"
+WEAPON_PATH = Path(os.environ.get("IRON_FRONT_WEAPON_PATH", DEFAULT_WEAPON_PATH))
 
 
 class Server:
-    def __init__(self, map_path: Path = MAP_PATH) -> None:
+    def __init__(
+        self,
+        map_path: Path = MAP_PATH,
+        weapon_path: Path = WEAPON_PATH,
+        respawn_delay: float = RESPAWN_DELAY_SECONDS,
+    ) -> None:
+        self.respawn_delay = respawn_delay
         self.world = World(map_data=parse_map_file(str(map_path)))
+        self.default_weapon = load_weapon_config(str(weapon_path))
+        self.weapon_states: dict[int, WeaponState] = {}
         self.clients: dict[int, asyncio.StreamWriter] = {}
         self.interest = InterestGrid()
         self._pending_events: list[dict] = []
@@ -88,6 +103,7 @@ class Server:
             return
 
         entity = self.world.spawn(player_id=str(player_id))
+        self.weapon_states[entity.entity_id] = WeaponState(config=self.default_weapon)
         self.clients[entity.entity_id] = writer
         log.info("player %s connected from %s as entity %d", player_id, peer, entity.entity_id)
         writer.write(
@@ -117,6 +133,7 @@ class Server:
         finally:
             log.info("client disconnected: entity %d", entity.entity_id)
             self.world.despawn(entity.entity_id)
+            self.weapon_states.pop(entity.entity_id, None)
             del self.clients[entity.entity_id]
             writer.close()
 
@@ -135,6 +152,63 @@ class Server:
                 entity.facing = float(intent.data.get("facing", entity.facing)) % 360
         elif intent.kind == "jump":
             self.world.start_jump(entity_id)
+        elif intent.kind == "fire":
+            self._handle_fire(entity_id)
+
+    def _handle_fire(self, entity_id: int) -> None:
+        shooter = self.world.entities.get(entity_id)
+        weapon_state = self.weapon_states.get(entity_id)
+        if shooter is None or weapon_state is None or shooter.state is not EntityState.ALIVE:
+            return
+        now = time.monotonic()
+        if not weapon_state.can_fire(now):
+            return
+        weapon_state.consume_shot(now)
+
+        target, damage = resolve_hitscan(
+            shooter, list(self.world.entities.values()), self.default_weapon, self.world.map_data
+        )
+        if target is None:
+            self._pending_events.append({"type": "shot_fired", "entity_id": entity_id})
+            return
+
+        result = apply_damage(target, damage)
+        self._pending_events.append(
+            {
+                "type": "damage",
+                "entity_id": target.entity_id,
+                "shooter_id": entity_id,
+                "damage": damage,
+                "hp": target.hp,
+            }
+        )
+        if result.killed:
+            target.respawn_at = time.monotonic() + self.respawn_delay
+            self._pending_events.append(
+                {"type": "death", "entity_id": target.entity_id, "killer_id": entity_id}
+            )
+            if shooter.player_id and target.player_id:
+                asyncio.create_task(
+                    self._record_kill_stats(shooter.player_id, target.player_id)
+                )
+
+    async def _record_kill_stats(self, killer_player_id: str, victim_player_id: str) -> None:
+        async with async_session() as session:
+            stats = StatsRepo(session)
+            await stats.record_kill(uuid.UUID(killer_player_id))
+            await stats.record_death(uuid.UUID(victim_player_id))
+
+    def _process_respawns(self) -> None:
+        now = time.monotonic()
+        for entity in self.world.entities.values():
+            if (
+                entity.state is EntityState.DEAD
+                and entity.respawn_at is not None
+                and now >= entity.respawn_at
+            ):
+                respawn(self.world, entity)
+                entity.respawn_at = None
+                self._pending_events.append({"type": "respawn", "entity_id": entity.entity_id})
 
     async def tick_loop(self) -> None:
         interval = 1 / TICK_HZ
@@ -142,6 +216,7 @@ class Server:
             await asyncio.sleep(interval)
             self.world.gravity_tick(interval)
             self.world.reset_tick_budgets()
+            self._process_respawns()
             events, self._pending_events = self._pending_events, []
             if not self.clients:
                 continue

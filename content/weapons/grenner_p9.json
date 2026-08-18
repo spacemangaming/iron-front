@@ -1,0 +1,16 @@
+{
+  "bullet": true,
+  "fire_interval": 350,
+  "auto": false,
+  "range": 40,
+  "min_damage": 18,
+  "max_damage": 26,
+  "spread": 4,
+  "mag_size": 12,
+  "ammo_type": "9mm",
+  "reload_time": 1800,
+  "npc_priority": 5,
+  "bulletfall_min": 1,
+  "bulletfall_max": 2,
+  "thrown": null
+}
