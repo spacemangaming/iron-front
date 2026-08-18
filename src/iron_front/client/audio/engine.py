@@ -1,0 +1,166 @@
+"""FMOD-backed audio engine (Phase 1.6), ported from ZHA's audio/fmod_audio.py.
+
+FMOD only ships here as Windows DLLs (see client/third_party/), so
+importing this module is safe on any platform, but constructing an
+AudioEngine requires Windows + a working pyfmodex/fmod.dll pairing.
+
+Note on "HRTF": the reference comment claims binaural HRTF spatialization,
+but what it (and this port) actually configures is FMOD's standard stereo
+speaker mode + 3D panning -- real HRTF needs an explicit spatializer
+plugin, which isn't wired up yet. Panning/distance attenuation works;
+true binaural filtering doesn't yet.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+try:
+    import pyfmodex
+    from pyfmodex.enums import DSP_TYPE, SPEAKERMODE
+    from pyfmodex.flags import MODE
+    from pyfmodex.structobject import Structobject
+
+    FMOD_AVAILABLE = True
+except (OSError, RuntimeError):
+    # DLL not loadable: OSError on Linux (no libfmod.so), RuntimeError on
+    # Windows (pyfmodex wraps its own lookup failure) -- e.g. when the
+    # third_party/ DLL directory hasn't been registered yet via
+    # dll_bootstrap.bootstrap(), or FMOD just isn't available on this box.
+    FMOD_AVAILABLE = False
+
+# Pinned to the vendored fmod.dll (2.3.14) -- see client/third_party/README.md.
+# pyfmodex's own default targets FMOD 2.02.30 and fails HEADER MISMATCH here.
+FMOD_HEADER_VERSION = 0x0002030E
+
+
+class SoundCategory(StrEnum):
+    """README §6 audio categories -- each gets its own FMOD channel group
+    and rolloff curve, so a per-category verbosity toggle just mutes/adjusts
+    a bus rather than needing per-sound logic."""
+
+    MOVEMENT = "movement"
+    COMBAT = "combat"
+    AMBIENCE = "ambience"
+    UI = "ui"
+    VOICE = "voice"
+
+
+@dataclass(frozen=True, slots=True)
+class Rolloff:
+    """3D min/max distance in world units (README §6a: footsteps roll off
+    fast/short range, explosions/vehicles carry much further)."""
+
+    min_distance: float
+    max_distance: float
+
+
+DEFAULT_ROLLOFF: dict[SoundCategory, Rolloff] = {
+    SoundCategory.MOVEMENT: Rolloff(min_distance=1.0, max_distance=15.0),
+    SoundCategory.COMBAT: Rolloff(min_distance=2.0, max_distance=120.0),
+    SoundCategory.AMBIENCE: Rolloff(min_distance=5.0, max_distance=60.0),
+    SoundCategory.UI: Rolloff(min_distance=1.0, max_distance=1.0),  # non-positional
+    SoundCategory.VOICE: Rolloff(min_distance=1.0, max_distance=40.0),
+}
+
+
+def listener_forward_vector(facing_deg: float) -> tuple[float, float, float]:
+    """Compass facing to an FMOD forward vector -- matches common/rotation's
+    bearing convention (0=north/+y, 90=east/+x)."""
+    theta = math.radians(facing_deg)
+    return (math.sin(theta), math.cos(theta), 0.0)
+
+
+class AudioEngine:
+    def __init__(self, header_version: int = FMOD_HEADER_VERSION) -> None:
+        if not FMOD_AVAILABLE:
+            raise RuntimeError(
+                "pyfmodex/fmod.dll not available on this platform -- the audio "
+                "engine requires Windows with the vendored FMOD DLLs "
+                "(see client/third_party/README.md)"
+            )
+        self._header_version = header_version
+        self.system: Any = None
+        self.groups: dict[SoundCategory, Any] = {}
+        self.echo_dsp: Any = None
+        self.lowpass_dsp: Any = None
+        self._sound_cache: dict[str, Any] = {}
+
+    def init(self, max_channels: int = 1024) -> None:
+        self.system = pyfmodex.System(header_version=self._header_version)
+        self.system.software_format = Structobject(
+            sample_rate=48000, speaker_mode=SPEAKERMODE.STEREO, raw_speakers=0
+        )
+        self.system.init(maxchannels=max_channels)
+
+        self.system.threed_settings.doppler_scale = 1.0
+        self.system.threed_settings.distance_factor = 1.0
+        self.system.threed_settings.rolloff_scale = 1.0
+
+        self.echo_dsp = self.system.create_dsp_by_type(DSP_TYPE.ECHO)
+        self.echo_dsp.bypass = True
+        self.system.master_channel_group.add_dsp(0, self.echo_dsp)
+
+        self.lowpass_dsp = self.system.create_dsp_by_type(DSP_TYPE.LOWPASS)
+        self.lowpass_dsp.bypass = True
+        self.system.master_channel_group.add_dsp(1, self.lowpass_dsp)
+
+        for category in SoundCategory:
+            self.groups[category] = self.system.create_channel_group(category.value)
+
+    def update(self) -> None:
+        self.system.update()
+
+    def set_listener_position(
+        self, x: float, y: float, z: float, facing_deg: float = 0.0
+    ) -> None:
+        forward = listener_forward_vector(facing_deg)
+        listener = self.system.listener(0)
+        listener.position = [x, y, z]
+        listener.set_orientation(forward=list(forward), up=[0.0, 0.0, 1.0])
+
+    def load_sound(self, path: str | Path, stream: bool = False) -> Any:
+        key = str(path)
+        if not stream and key in self._sound_cache:
+            return self._sound_cache[key]
+        sound = self.system.create_stream(key) if stream else self.system.create_sound(key)
+        if not stream:
+            self._sound_cache[key] = sound
+        return sound
+
+    def play(
+        self,
+        path: str | Path,
+        category: SoundCategory,
+        position: tuple[float, float, float] | None = None,
+        loop: bool = False,
+        stream: bool = False,
+    ) -> Any:
+        sound = self.load_sound(path, stream=stream)
+        if loop:
+            sound.mode = MODE.LOOP_NORMAL
+            sound.loop_count = -1
+
+        channel = self.system.play_sound(sound, channel_group=self.groups[category], paused=True)
+        if position is not None:
+            channel.mode = MODE.THREED
+            channel.position = list(position)
+            rolloff = DEFAULT_ROLLOFF[category]
+            channel.min_distance = rolloff.min_distance
+            channel.max_distance = rolloff.max_distance
+        channel.paused = False
+        return channel
+
+    def clear_sound_cache(self) -> None:
+        for sound in self._sound_cache.values():
+            sound.release()
+        self._sound_cache.clear()
+
+    def close(self) -> None:
+        self.clear_sound_cache()
+        if self.system is not None:
+            self.system.close()
+            self.system = None

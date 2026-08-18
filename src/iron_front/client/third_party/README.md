@@ -21,9 +21,18 @@ Verified working end-to-end on a real Windows Python 3.12 venv: DLL loads via
 `dll_bootstrap.bootstrap()`, `System.init()` succeeds, reports
 `system.version == 0x20314`.
 
-Not yet verified: whether `pyfmodex`'s ctypes struct layouts (built against
-the 2.02.x API) are fully binary-compatible with 2.03.x beyond `System`
-creation/init -- exercise the rest of the API surface (sound loading, 3D
-positioning, channel groups) before relying on this pairing for real content.
-If issues turn up, replacing this `fmod.dll` with an actual FMOD 2.02.x
-build (matching what `pyfmodex` was written against) is the safer fix.
+**Update:** the rest of the API surface has now been exercised too --
+`client/audio/engine.py`'s `AudioEngine` was run end-to-end on real Windows
+Python (init, 5 channel groups, echo/lowpass DSPs, listener positioning,
+loading and 3D-playing a real `.wav` from disk with per-category rolloff,
+clean shutdown). All worked. Two API differences from the reference's older
+pyfmodex version, fixed in the port:
+
+- No `System.set_3d_listener_attributes()` in 0.7.2 -- use
+  `system.listener(0)`, then set `.position` and call `.set_orientation()`.
+- The `import pyfmodex` failure mode differs by platform: `OSError` on Linux
+  (`libfmod.so` missing), `RuntimeError` on Windows (pyfmodex wraps its own
+  lookup failure) -- `engine.py` catches both to set `FMOD_AVAILABLE`.
+
+Still not exercised: streamed sounds, packed/in-memory loading (Phase 2.7),
+DSP bypass toggling in practice, multi-listener setups.
