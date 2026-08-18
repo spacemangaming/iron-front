@@ -1,0 +1,129 @@
+"""Remappable keybindings + keyboard-only combat aiming (Phase 1.10).
+
+README §6: all keybinds remappable, combat fully playable via keyboard
+only -- no mouse-required aiming. Angle-snap turning (common/rotation's
+turnleft/turnright, already built in Phase 0.2) plus a soft lock-on
+assist here are what make that actually playable without a mouse.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+from iron_front.common.rotation import calculate_x_y_angle, get_2d_distance, turnleft, turnright
+
+
+class Action(StrEnum):
+    MOVE_FORWARD = "move_forward"
+    MOVE_BACKWARD = "move_backward"
+    STRAFE_LEFT = "strafe_left"
+    STRAFE_RIGHT = "strafe_right"
+    TURN_LEFT = "turn_left"
+    TURN_RIGHT = "turn_right"
+    FIRE = "fire"
+    RELOAD = "reload"
+    JUMP = "jump"
+    WHERE_AM_I = "where_am_i"
+    RADAR_PROBE = "radar_probe"
+    MENU = "menu"
+    CHAT = "chat"
+
+
+DEFAULT_BINDINGS: dict[Action, str] = {
+    Action.MOVE_FORWARD: "w",
+    Action.MOVE_BACKWARD: "s",
+    Action.STRAFE_LEFT: "a",
+    Action.STRAFE_RIGHT: "d",
+    Action.TURN_LEFT: "left",
+    Action.TURN_RIGHT: "right",
+    Action.FIRE: "space",
+    Action.RELOAD: "r",
+    Action.JUMP: "c",
+    Action.WHERE_AM_I: "q",
+    Action.RADAR_PROBE: "e",
+    Action.MENU: "escape",
+    Action.CHAT: "t",
+}
+
+TURN_SNAP_DEGREES = 45.0
+LOCK_ON_ASSIST_CONE_DEGREES = 15.0
+"""Wider than any weapon's actual firing spread (README §7's roster is
+narrower than this) -- the point is forgiving pre-aim, not free damage."""
+
+
+@dataclass
+class KeyMap:
+    bindings: dict[Action, str] = field(default_factory=lambda: dict(DEFAULT_BINDINGS))
+
+    def remap(self, action: Action, key: str) -> Action | None:
+        """Bind `key` to `action`. If another action already owned that
+        key, it's unbound (returned) -- two actions can't share one key in
+        a keyboard-only scheme with no modifiers."""
+        previous_owner = self.action_for_key(key)
+        if previous_owner is not None and previous_owner is not action:
+            del self.bindings[previous_owner]
+        self.bindings[action] = key
+        return previous_owner if previous_owner is not action else None
+
+    def action_for_key(self, key: str) -> Action | None:
+        for action, bound_key in self.bindings.items():
+            if bound_key == key:
+                return action
+        return None
+
+    def key_for_action(self, action: Action) -> str | None:
+        return self.bindings.get(action)
+
+    def reset_to_defaults(self) -> None:
+        self.bindings = dict(DEFAULT_BINDINGS)
+
+    def to_dict(self) -> dict[str, str]:
+        return {action.value: key for action, key in self.bindings.items()}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, str]) -> KeyMap:
+        keymap = cls(bindings={})
+        for action_value, key in data.items():
+            keymap.bindings[Action(action_value)] = key
+        return keymap
+
+
+def snap_turn_left(facing: float, increment: float = TURN_SNAP_DEGREES) -> float:
+    return turnleft(facing, increment)
+
+
+def snap_turn_right(facing: float, increment: float = TURN_SNAP_DEGREES) -> float:
+    return turnright(facing, increment)
+
+
+def compute_lock_on_facing(
+    shooter_x: float,
+    shooter_y: float,
+    shooter_facing: float,
+    targets: list[dict],
+    assist_cone: float = LOCK_ON_ASSIST_CONE_DEGREES,
+    max_range: float | None = None,
+) -> float | None:
+    """Nearest alive target within `assist_cone` degrees of current
+    facing, as an absolute facing angle to snap onto -- or None if nothing
+    qualifies (caller keeps their own facing). Client-side aim assist
+    only; the server's hitscan resolution is authoritative regardless."""
+    best_distance = None
+    best_facing = None
+    for target in targets:
+        if target.get("state") not in (None, "alive"):
+            continue
+        distance = get_2d_distance(shooter_x, shooter_y, target["x"], target["y"])
+        if max_range is not None and distance > max_range:
+            continue
+        bearing_offset = calculate_x_y_angle(
+            shooter_x, shooter_y, target["x"], target["y"], shooter_facing
+        )
+        angular_offset = bearing_offset if bearing_offset <= 180 else 360 - bearing_offset
+        if angular_offset > assist_cone:
+            continue
+        if best_distance is None or distance < best_distance:
+            best_distance = distance
+            best_facing = (shooter_facing + bearing_offset) % 360
+
+    return best_facing
