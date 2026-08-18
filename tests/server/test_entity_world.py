@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import pytest
+
+from iron_front.common.mapformat import parse_map
+from iron_front.server.entity import EntityState, World
+
+SYNTHETIC_MAP_TEXT = """\
+mapname:synthetic
+maxx:50
+maxy:50
+maxz:20
+platform:0:50:0:50:0:grass
+platform:20:22:0:50:0:8:wallbrick
+platform:30:40:30:40:5:5:roof
+staircase:10:20:0:0:0:5:metal:x:0
+spawn:5:5:0
+spawn:45:45:0
+"""
+# `roof` sits at (30-40, 30-40) -- well away from the spawn points and the
+# x=20-22 wall's approach path -- since platform_at() resolves overlapping
+# footprints by topmost z regardless of the entity's current height (a
+# documented single-story simplification), placing it near the spawn made
+# ordinary ground movement near (5,5) spuriously resolve to the roof's
+# height instead of grass.
+
+
+def synthetic_map():
+    return parse_map(SYNTHETIC_MAP_TEXT)
+
+
+@pytest.fixture
+def world():
+    return World(map_data=synthetic_map())
+
+
+def test_spawn_alternates_between_configured_points(world):
+    e1 = world.spawn()
+    e2 = world.spawn()
+    e3 = world.spawn()
+    assert (e1.x, e1.y) == (5, 5)
+    assert (e2.x, e2.y) == (45, 45)
+    assert (e3.x, e3.y) == (5, 5)
+
+
+def test_apply_move_on_open_ground_succeeds(world):
+    e = world.spawn()
+    result = world.apply_move(e.entity_id, 1.0, 0.0)
+    assert result.moved is True
+    assert result.tiletype == "grass"
+    assert e.x == pytest.approx(6.0)
+
+
+def test_apply_move_into_wall_is_blocked(world):
+    e = world.spawn()  # at (5, 5)
+    # walk toward the wall at x=20-22
+    for _ in range(20):
+        world.reset_tick_budgets()
+        world.apply_move(e.entity_id, 1.0, 0.0)
+    result = world.apply_move(e.entity_id, 1.0, 0.0)
+    assert result.blocked is True
+    assert e.x < 20
+
+
+def test_apply_move_respects_per_tick_budget(world):
+    e = world.spawn()
+    r1 = world.apply_move(e.entity_id, 1.5, 0.0)
+    assert r1.moved is True
+    r2 = world.apply_move(e.entity_id, 1.0, 0.0)  # would exceed MAX_MOVE_PER_TICK (2.0)
+    assert r2.rate_limited is True
+    assert e.x == pytest.approx(6.5)  # only the first move applied
+
+
+def test_reset_tick_budgets_allows_movement_again(world):
+    e = world.spawn()
+    world.apply_move(e.entity_id, 1.5, 0.0)
+    world.reset_tick_budgets()
+    r = world.apply_move(e.entity_id, 1.5, 0.0)
+    assert r.moved is True
+
+
+def test_dead_entity_cannot_move(world):
+    e = world.spawn()
+    e.state = EntityState.DEAD
+    result = world.apply_move(e.entity_id, 1.0, 0.0)
+    assert result.moved is False
+
+
+def test_step_up_too_high_is_blocked(world):
+    e = world.spawn()
+    e.x, e.y, e.z = 29.0, 35.0, 0.0
+    result = world.apply_move(e.entity_id, 1.0, 0.0)  # into the raised roof platform (z=5)
+    assert result.blocked is True
+
+
+def test_stepping_off_a_ledge_starts_falling(world):
+    e = world.spawn()
+    e.x, e.y, e.z = 39.0, 35.0, 5.0  # near the edge of the raised roof platform
+    result = world.apply_move(e.entity_id, 2.0, 0.0)  # step off onto ground-level grass
+    assert result.moved is True
+    assert e.airborne is True
+    assert e.z == pytest.approx(5.0)  # gravity_tick carries it down, not an instant snap
+
+
+def test_gravity_tick_brings_falling_entity_to_ground(world):
+    e = world.spawn()
+    e.x, e.y, e.z = 25.0, 25.0, 5.0
+    e.airborne = True
+    for _ in range(60):  # plenty of ticks at 1/20s to fall 5 units
+        world.gravity_tick(1 / 20)
+    assert e.airborne is False
+    assert e.z == pytest.approx(0.0, abs=0.01)
+
+
+def test_jump_arcs_up_then_lands(world):
+    e = world.spawn()
+    assert world.start_jump(e.entity_id) is True
+    heights = []
+    for _ in range(80):
+        world.gravity_tick(1 / 20)
+        heights.append(e.z)
+    assert max(heights) > 0.5  # actually went up
+    assert e.airborne is False  # landed by the end
+    assert e.z == pytest.approx(0.0, abs=0.01)
+
+
+def test_cannot_jump_while_airborne(world):
+    e = world.spawn()
+    world.start_jump(e.entity_id)
+    assert world.start_jump(e.entity_id) is False
+
+
+def test_staircase_auto_climbs(world):
+    e = world.spawn()
+    e.x, e.y, e.z = 10.0, 0.0, 0.0
+    # walk along the staircase's x-axis from x=10 (z=0) toward x=20 (z=5)
+    for _ in range(9):
+        world.reset_tick_budgets()
+        world.apply_move(e.entity_id, 1.0, 0.0)
+    assert e.z == pytest.approx(9.0 / 10.0 * 5.0, abs=0.6)
+    assert e.airborne is False
+
+
+def test_snapshot_includes_state_and_facing():
+    world = World(map_data=synthetic_map())
+    e = world.spawn()
+    e.facing = 90.0
+    snap = world.snapshot()
+    assert snap[0]["facing"] == 90.0
+    assert snap[0]["state"] == "alive"

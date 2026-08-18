@@ -36,6 +36,7 @@ async def test_register_move_receive_state_delta(running_server, db_session):
         assert isinstance(welcome, Announce)
         assert welcome.kind == "welcome"
         assert "entity_id" in welcome.data
+        start_x = welcome.data["x"]
 
         writer.write(encode(Intent(kind="move", data={"dx": 1.0, "dy": 0.0})))
         await writer.drain()
@@ -44,15 +45,21 @@ async def test_register_move_receive_state_delta(running_server, db_session):
         assert isinstance(state, StateDelta)
         entity_id = welcome.data["entity_id"]
         moved = next(e for e in state.entities if e["id"] == entity_id)
-        assert moved["x"] == pytest.approx(1.0)
+        assert moved["x"] == pytest.approx(start_x + 1.0)
+
+        assert any(
+            ev["type"] == "footstep" and ev["entity_id"] == entity_id and ev["tiletype"]
+            for ev in state.events
+        )
     finally:
         writer.close()
-
-    # confirm the player actually landed in Postgres, not just in-memory
-    player = await PlayerRepo(db_session).get_by_username(username)
+        # confirm the player actually landed in Postgres, not just in-memory
+        # -- in a finally so a failed assertion above doesn't leak the row
+        player = await PlayerRepo(db_session).get_by_username(username)
+        if player is not None:
+            await db_session.delete(player)
+            await db_session.commit()
     assert player is not None
-    await db_session.delete(player)
-    await db_session.commit()
 
 
 async def test_login_with_wrong_password_gets_auth_error(running_server, db_session):
