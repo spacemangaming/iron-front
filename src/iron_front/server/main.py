@@ -22,6 +22,7 @@ from iron_front.server.db.repo.players import PlayerRepo, UsernameTakenError
 from iron_front.server.db.repo.sessions import SessionRepo
 from iron_front.server.db.session import async_session
 from iron_front.server.entity import World
+from iron_front.server.interest import InterestGrid
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("iron_front.server")
@@ -39,6 +40,7 @@ class Server:
     def __init__(self, map_path: Path = MAP_PATH) -> None:
         self.world = World(map_data=parse_map_file(str(map_path)))
         self.clients: dict[int, asyncio.StreamWriter] = {}
+        self.interest = InterestGrid()
         self._pending_events: list[dict] = []
         self._tick_task: asyncio.Task | None = None
 
@@ -140,15 +142,22 @@ class Server:
             await asyncio.sleep(interval)
             self.world.gravity_tick(interval)
             self.world.reset_tick_budgets()
+            events, self._pending_events = self._pending_events, []
             if not self.clients:
-                self._pending_events.clear()
                 continue
-            state = encode(
-                StateDelta(entities=self.world.snapshot(), events=self._pending_events)
-            )
-            self._pending_events = []
-            for writer in list(self.clients.values()):
-                writer.write(state)
+
+            self.interest.rebuild(self.world.entities.values())
+            for viewer_id, writer in list(self.clients.items()):
+                viewer = self.world.entities.get(viewer_id)
+                if viewer is None:
+                    continue
+                visible = self.interest.visible_to(viewer)
+                visible_ids = {e.entity_id for e in visible}
+                state = StateDelta(
+                    entities=[e.to_state() for e in visible],
+                    events=[ev for ev in events if ev.get("entity_id") in visible_ids],
+                )
+                writer.write(encode(state))
                 await writer.drain()
 
     async def start(self, host: str = HOST, port: int = PORT) -> asyncio.Server:
