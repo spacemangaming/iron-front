@@ -186,7 +186,7 @@ shoot another player, die, and respawn — all eyes-free.
 | 1.9 | **wx client shell.** Login/settings/server-browser menus as native wx (free screen-reader semantics), plus the spoken in-game menu system and accessible text entry | ZHA `ui/menu_system.py`, `ui/input.py`, `utils/virtualizer.py`; CoD `slider.py` for settings |
 | 1.10 | **Keymap + input loop.** Fully remappable bindings, keyboard-only combat with angle-snap turning and lock-on assist (README §6 — no mouse aiming) | ZHA `ui/input.py`, `ui/key_hold.py`, `ui/joystick.py` |
 | 1.11 | **"Where am I" + radar probe** hotkeys: speak coordinates/zone/facing on demand; ray-probe that sonifies the nearest wall along facing | CoD `radar.py`; ZHA `zone:...:trackable` map directive |
-| 1.12 | Secure transport: NaCl handshake + per-session box over the framed connection. **Generate fresh keys** — do not reuse any key from the reference tree | ZHA `net/network.py` `SecurePeer` |
+| 1.12 | Secure transport: NaCl handshake + per-session box over the framed connection. **Generate fresh keys** — do not reuse any key from the reference tree. **Partially done:** `common/crypto.py` (fresh-keypair handshake, per-session Box seal/unseal, tamper rejection) is built and tested, incl. over a real loopback socket -- **not yet wired in** as the server/client's default transport, since that touches every message call-site across the e2e test suite; deliberately deferred to a follow-up pass rather than risk a late, under-verified breaking change | ZHA `net/network.py` `SecurePeer` |
 
 **Exit test:** two clients on one map, eyes-free, one kills the other, the loser respawns,
 and stats land in Postgres. Playtested with the screen reader on and the monitor off.
