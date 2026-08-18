@@ -4,15 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from iron_front.common.mapformat import MapParseError, parse_map
+from iron_front.common.mapformat import MapParseError, parse_map, parse_map_file
 
-REFERENCE_MAPS_DIR = (
-    Path(__file__).resolve().parents[2]
-    / "references"
-    / "zero_hour_assault_src"
-    / "server"
-    / "maps"
-)
+REPO_ROOT = Path(__file__).resolve().parents[2]
+REFERENCE_MAPS_DIR = REPO_ROOT / "references" / "zero_hour_assault_src" / "server" / "maps"
+PROVING_GROUND = REPO_ROOT / "content" / "maps" / "proving_ground.map"
 
 
 def test_basic_metadata():
@@ -90,6 +86,12 @@ def test_sign_message():
     assert s.message == "Welcome to the base!"
 
 
+def test_spawn():
+    data = parse_map("spawn:5:5:0\nspawn:90:90:0")
+    assert len(data.spawns) == 2
+    assert (data.spawns[0].x, data.spawns[0].y, data.spawns[0].z) == (5, 5, 0)
+
+
 def test_unknown_directive_is_skipped_not_fatal():
     data = parse_map("mapname:ok\nfrobnicate:1:2:3\nreverb:0:1:0:1:0:1:1.1:1.1")
     assert data.name == "ok"
@@ -107,6 +109,13 @@ def test_platform_at_returns_topmost():
     )
     top = data.platform_at(5, 5)
     assert top.tiletype == "roof"
+
+
+def test_platform_at_tie_break_prefers_later_authored():
+    data = parse_map(
+        "platform:0:10:0:10:0:0:grass\nplatform:0:10:0:10:0:0:hardwood"
+    )
+    assert data.platform_at(5, 5).tiletype == "hardwood"
 
 
 def test_platform_at_outside_bounds_returns_none():
@@ -145,3 +154,38 @@ def test_parses_real_reference_maps_without_error(filename):
         pytest.skip(f"{filename} not in reference tree")
     data = parse_map(path.read_text(encoding="utf-8", errors="replace"))
     assert data.name  # every real map declares mapname
+
+
+@pytest.fixture(scope="module")
+def proving_ground_data():
+    return parse_map_file(str(PROVING_GROUND))
+
+
+class TestProvingGround:
+    """Regression coverage for content/maps/proving_ground.map (1.2)."""
+
+    @pytest.fixture
+    def data(self, proving_ground_data):
+        return proving_ground_data
+
+    def test_has_two_spawns(self, data):
+        assert len(data.spawns) == 2
+
+    def test_has_two_surface_types(self, data):
+        assert data.platform_at(10, 10).tiletype == "grass"
+        assert data.platform_at(30, 30).tiletype == "concrete"
+
+    def test_building_interior_is_hardwood(self, data):
+        assert data.platform_at(45, 45).tiletype == "hardwood"
+
+    def test_building_walls_block(self, data):
+        assert data.is_blocked(40, 45, 2) is True
+
+    def test_doorway_gap_is_walkable(self, data):
+        assert data.is_blocked(45, 40, 2) is False
+
+    def test_has_ambience_zone(self, data):
+        assert any(not s.positional for s in data.sounds)
+
+    def test_no_skipped_directives(self, data):
+        assert data.skipped_directives == []

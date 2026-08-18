@@ -1,0 +1,32 @@
+// Proving Ground -- small Phase 1 test map (1.2).
+// 60x60 field: open grass field, one paved courtyard path, one small
+// walled building with a doorway gap, one ambience zone, two spawns.
+
+mapname:proving_ground
+maxx:60
+maxy:60
+maxz:10
+
+// Base terrain: open grass field.
+platform:0:60:0:60:0:grass
+
+// Paved courtyard path running through the middle (surface type 2).
+platform:0:60:28:32:0:concrete
+
+// Building: 10x10 room in the northeast corner, walls with a 2-unit
+// doorway gap in the south wall, hardwood floor layered over the grass.
+platform:40:50:40:50:0:hardwood
+platform:40:44:40:40:0:8:wallbrick
+platform:46:50:40:40:0:8:wallbrick
+platform:40:40:40:50:0:8:wallbrick
+platform:50:50:40:50:0:8:wallbrick
+platform:40:50:50:50:0:8:wallbrick
+
+// Ambience: wind loop over the whole field.
+amb:0:60:0:60:0:10:wind_ambient.ogg:0.4
+
+zone:0:60:0:60:0:10:the proving ground
+zone:40:50:40:50:0:8:the storage building
+
+spawn:5:5:0
+spawn:55:5:0

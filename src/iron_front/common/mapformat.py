@@ -85,6 +85,13 @@ class Sign:
     message: str
 
 
+@dataclass(frozen=True, slots=True)
+class Spawn:
+    x: float
+    y: float
+    z: float
+
+
 @dataclass(slots=True)
 class MapData:
     name: str = ""
@@ -97,18 +104,29 @@ class MapData:
     sounds: list[SoundSource] = field(default_factory=list)
     zones: list[Zone] = field(default_factory=list)
     signs: list[Sign] = field(default_factory=list)
+    spawns: list[Spawn] = field(default_factory=list)
+    """Not part of ZHA's original .map syntax (it hardcodes spawns
+    elsewhere) -- added here since the world sim needs real coordinates
+    and the map file is the natural single source of truth for them."""
     skipped_directives: list[str] = field(default_factory=list)
     """Directives outside v1 scope (e.g. reverb/echo/chest) or otherwise
     unrecognized -- recorded, not fatal, so maps authored with future/extra
     directives still load."""
 
     def platform_at(self, x: float, y: float) -> Platform | None:
-        """Topmost platform under (x, y), by max z -- used for footstep
-        tiletype and stand height."""
+        """Topmost platform under (x, y), by max z; among platforms tied
+        for the highest z, the one authored later in the file wins (lets a
+        map author layer a floor tile over base terrain at the same
+        height, painter's-algorithm style) -- used for footstep tiletype
+        and stand height."""
         candidates = [p for p in self.platforms if p.bounds.contains_xy(x, y)]
         if not candidates:
             return None
-        return max(candidates, key=lambda p: p.bounds.maxz)
+        max_z = max(p.bounds.maxz for p in candidates)
+        for p in reversed(candidates):
+            if p.bounds.maxz == max_z:
+                return p
+        return None
 
     def is_blocked(self, x: float, y: float, z: float) -> bool:
         """Whether (x, y, z) intersects a wall-tiletype platform."""
@@ -211,6 +229,11 @@ def _parse_sign(parts: list[str]) -> Sign:
     return Sign(x=x, y=y, z=z, message=message)
 
 
+def _parse_spawn(parts: list[str]) -> Spawn:
+    x, y, z = _floats(parts, 3, "spawn")
+    return Spawn(x=x, y=y, z=z)
+
+
 def parse_map(text: str) -> MapData:
     data = MapData()
     for lineno, raw_line in enumerate(text.splitlines(), start=1):
@@ -243,6 +266,8 @@ def parse_map(text: str) -> MapData:
                     data.zones.append(_parse_zone(args))
                 case "sign":
                     data.signs.append(_parse_sign(args))
+                case "spawn":
+                    data.spawns.append(_parse_spawn(args))
                 case _:
                     data.skipped_directives.append(directive)
         except MapParseError as exc:
