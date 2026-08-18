@@ -64,7 +64,15 @@ async def authenticate(
 
 if WX_AVAILABLE:
 
-    class LoginFrame(wx.Frame):
+    MAIN_MENU_ITEMS = ["Log In", "Register", "Settings", "Quit"]
+
+    class MainMenuFrame(wx.Frame):
+        """First screen shown -- no connection is made until the player
+        picks Log In or Register. Buttons are native wx controls added in
+        order, so Tab/Shift+Tab traversal between them is wx's default
+        behavior, not anything custom -- and each has a proper accessible
+        name for free, same as every other native-widget screen here."""
+
         def __init__(
             self,
             network: NetworkThread,
@@ -72,11 +80,73 @@ if WX_AVAILABLE:
             host: str = "127.0.0.1",
             port: int = 8765,
         ) -> None:
-            super().__init__(None, title="Iron Front - Login")
+            super().__init__(None, title="Iron Front")
             self.network = network
             self.speech = speech
             self.host = host
             self.port = port
+            self.login_frame: LoginFrame | None = None
+
+            panel = wx.Panel(self)
+            sizer = wx.BoxSizer(wx.VERTICAL)
+
+            title = wx.StaticText(panel, label="Iron Front")
+            sizer.Add(title, 0, wx.ALL, 5)
+
+            self.buttons: list[wx.Button] = []
+            for label in MAIN_MENU_ITEMS:
+                button = wx.Button(panel, label=label)
+                button.Bind(wx.EVT_BUTTON, self._on_button(label))
+                sizer.Add(button, 0, wx.ALL | wx.EXPAND, 5)
+                self.buttons.append(button)
+
+            panel.SetSizer(sizer)
+            self.Fit()
+            self.buttons[0].SetFocus()
+            self._speak("Main menu. " + ", ".join(MAIN_MENU_ITEMS))
+
+        def _on_button(self, label: str):
+            def handler(_event: wx.CommandEvent) -> None:
+                self._on_select(label)
+
+            return handler
+
+        def _on_select(self, label: str) -> None:
+            if label in ("Log In", "Register"):
+                self._open_login("login" if label == "Log In" else "register")
+            elif label == "Settings":
+                self._speak("Settings are not implemented yet.")
+            elif label == "Quit":
+                self.Close()
+
+        def _open_login(self, mode: str) -> None:
+            self.login_frame = LoginFrame(
+                self.network, self.speech, self.host, self.port, initial_mode=mode, main_menu=self
+            )
+            self.login_frame.Show()
+            self.Hide()
+
+        def _speak(self, text: str) -> None:
+            if self.speech is not None:
+                self.speech.output(text, priority=Priority.NORMAL)
+
+    class LoginFrame(wx.Frame):
+        def __init__(
+            self,
+            network: NetworkThread,
+            speech: SpeechEngine | None,
+            host: str = "127.0.0.1",
+            port: int = 8765,
+            initial_mode: str = "login",
+            main_menu: MainMenuFrame | None = None,
+        ) -> None:
+            title = "Iron Front - Register" if initial_mode == "register" else "Iron Front - Log In"
+            super().__init__(None, title=title)
+            self.network = network
+            self.speech = speech
+            self.host = host
+            self.port = port
+            self.main_menu = main_menu
             self.reader = None
             self.writer = None
 
@@ -90,6 +160,7 @@ if WX_AVAILABLE:
             self.status_ctrl = wx.StaticText(panel, label="")
             login_button = wx.Button(panel, label="&Log In")
             register_button = wx.Button(panel, label="&Register")
+            back_button = wx.Button(panel, label="&Back to Main Menu")
 
             for widget in (
                 username_label,
@@ -98,6 +169,7 @@ if WX_AVAILABLE:
                 self.password_ctrl,
                 login_button,
                 register_button,
+                back_button,
                 self.status_ctrl,
             ):
                 sizer.Add(widget, 0, wx.ALL | wx.EXPAND, 5)
@@ -106,8 +178,15 @@ if WX_AVAILABLE:
 
             login_button.Bind(wx.EVT_BUTTON, lambda evt: self._submit("login"))
             register_button.Bind(wx.EVT_BUTTON, lambda evt: self._submit("register"))
+            back_button.Bind(wx.EVT_BUTTON, lambda evt: self._back_to_main_menu())
 
             self.username_ctrl.SetFocus()
+
+        def _back_to_main_menu(self) -> None:
+            if self.main_menu is not None:
+                self.main_menu.Show()
+                self.main_menu.buttons[0].SetFocus()
+            self.Close()
 
         def _submit(self, kind: str) -> None:
             username = self.username_ctrl.GetValue().strip()
@@ -166,7 +245,7 @@ def main(host: str = "127.0.0.1", port: int = 8765) -> None:
     except RuntimeError:
         speech = None
 
-    frame = LoginFrame(network, speech, host, port)
+    frame = MainMenuFrame(network, speech, host, port)
     frame.Show()
     app.MainLoop()
     network.stop()
