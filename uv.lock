@@ -131,6 +131,7 @@ dependencies = [
     { name = "argon2-cffi" },
     { name = "asyncpg" },
     { name = "msgpack" },
+    { name = "prismatoid" },
     { name = "pyfmodex" },
     { name = "pynacl" },
     { name = "sqlalchemy" },
@@ -151,6 +152,7 @@ requires-dist = [
     { name = "argon2-cffi", specifier = ">=25.1.0" },
     { name = "asyncpg", specifier = ">=0.31.0" },
     { name = "msgpack", specifier = ">=1.2.1" },
+    { name = "prismatoid", specifier = ">=0.17.3" },
     { name = "pyfmodex", specifier = ">=0.7.2" },
     { name = "pynacl", specifier = ">=1.6.2" },
     { name = "sqlalchemy", specifier = ">=2.0.52" },
@@ -231,6 +233,25 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/f9/e2/3e91f31a7d2b083fe6ef3fa267035b518369d9511ffab804f839851d2779/pluggy-1.6.0.tar.gz", hash = "sha256:7dcc130b76258d33b90f61b658791dede3486c3e6bfb003ee5c9bfb396dd22f3", size = 69412, upload-time = "2025-05-15T12:30:07.975Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/54/20/4d324d65cc6d9205fabedc306948156824eb9f0ee1633355a8f7ec5c66bf/pluggy-1.6.0-py3-none-any.whl", hash = "sha256:e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746", size = 20538, upload-time = "2025-05-15T12:30:06.134Z" },
+]
+
+[[package]]
+name = "prismatoid"
+version = "0.17.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cffi" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/06/e0/6c2d6153291f8e4b5e790a741d906a2a61ba28eb2a134e2c834cb52f4d02/prismatoid-0.17.3.tar.gz", hash = "sha256:467c5ad31341b8a561fc02da245a139dc71bd870de043af64e487739bab0608f", size = 1362377, upload-time = "2026-07-17T06:28:19.235Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2d/1f/fc59a7697b594b2c2b904de86c4a6ec7863fe54b086b82b9a22c3b10eca0/prismatoid-0.17.3-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:c5c1c9428cb208fed83d38c395c51b0300f5741d726538b7c9ddcd1de1bfea2d", size = 247260, upload-time = "2026-07-17T06:27:44.166Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/86/7ba2b10ca035e62cdcdf67f81bf86ae15c9e6d90060b46c384db0c5be8f3/prismatoid-0.17.3-cp310-abi3-macosx_11_0_x86_64.whl", hash = "sha256:db15fc83e310a569ff3107c5ff0a193d5cbe1964bae1778ad990bd3d263283bb", size = 353517, upload-time = "2026-07-17T06:27:45.892Z" },
+    { url = "https://files.pythonhosted.org/packages/36/12/da7b0f4455bcf0cba82ab87b80dfa37e8419878496aa0b57e370630fe350/prismatoid-0.17.3-cp310-abi3-manylinux_2_34_aarch64.whl", hash = "sha256:0ec7c435e3a7a8e564b6d348162c1827e926662acb7116eb44f578197c96f067", size = 3692556, upload-time = "2026-07-17T06:27:47.787Z" },
+    { url = "https://files.pythonhosted.org/packages/05/59/1ed0ad6e503df30b1e3dc4e841c20e758aac87d8794ab851f9371307a1d9/prismatoid-0.17.3-cp310-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:91bd537d253c452c54c7260b1db2c0dfeb51603f61a453916e2edebd70f245e5", size = 4012137, upload-time = "2026-07-17T06:27:49.828Z" },
+    { url = "https://files.pythonhosted.org/packages/71/b0/f967a749aad3e8bf489ae5f977ad0fb248651661bf978e17e5d7ae6565b8/prismatoid-0.17.3-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:e40cc285eb367bab8ef995d28d526e99a56b8eb2f38b9cbe86c13cb31f2da958", size = 4733660, upload-time = "2026-07-17T06:27:52.057Z" },
+    { url = "https://files.pythonhosted.org/packages/37/47/62bf1a804f5cc90b656b0c1c07ff0097b88f65fef10443837cc74b09d7f8/prismatoid-0.17.3-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:3ce89c45212e4605ecb7b9aaf06932aa593c1954f7f12c3b8264726d20b49f21", size = 5095342, upload-time = "2026-07-17T06:27:54.011Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/73/3c62ce05937e3626401bb6d0d7ffbbe3a6192cecb05584955b15c8982c1e/prismatoid-0.17.3-cp310-abi3-win_amd64.whl", hash = "sha256:f4b5a12016b5aeb35e78d2331ce39de04338295abc867237c9550e75377fec39", size = 584613, upload-time = "2026-07-17T06:27:55.924Z" },
+    { url = "https://files.pythonhosted.org/packages/86/d6/b3e1c305b863da2e05137c6ac16ec8665df5a66bf7f7e2115982e87c0780/prismatoid-0.17.3-cp310-abi3-win_arm64.whl", hash = "sha256:ee3c315b47fe4897272017fd69a126560133939a367f4cba35dfca6460646b7c", size = 444384, upload-time = "2026-07-17T06:27:57.946Z" },
 ]
 
 [[package]]

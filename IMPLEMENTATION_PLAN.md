@@ -10,6 +10,7 @@ from the two reference codebases each piece is adapted from**.
 |---|---|
 | Reference usage | **Adapt & port** — lift proven modules into `src/iron_front/`, rewriting to the package/asyncio/typed style as they land |
 | Client audio | **FMOD via `pyfmodex`** (README §6a) |
+| Speech/screen-reader | **Prism** (`prismatoid` on PyPI), not accessible_output2/SRAL -- unifies SRAL/Tolk/SpeechCore/UniversalSpeech, cross-platform, no vendored DLL, verified against live NVDA (decided 2026-08-18) |
 | First delivered milestone | **Playable vertical slice** — one map, one weapon, walk/turn/shoot/die/respawn, positional audio + speech, real login |
 | Provenance | Both reference codebases are ours; port freely (third-party *libraries* inside them still carry their own licences — see §7) |
 
@@ -42,9 +43,12 @@ A shipped, multiplayer, screen-reader-first audio shooter. Client package under
 - **FMOD audio, already working** — `audio/fmod_audio.py` initialises `pyfmodex` with
   stereo/HRTF binaural spatialisation, per-sound caching, echo + lowpass DSPs, and
   `third_party/fmod/{fmod.dll,fmodstudio.dll}` is vendored. This is README §6a, done.
-- **Speech** — `audio/speech.py` drives `SRAL.dll` (multi-screen-reader abstraction) with
-  interrupt/queue control, plus a visual-mode mute. Fills the `accessible_output2` role
-  in README §6 with something already proven; `nvdaControllerClient.dll` also vendored.
+- **Speech** — ZHA's `audio/speech.py` drives `SRAL.dll` with interrupt/queue control,
+  plus a visual-mode mute; useful as a design reference (interrupt/queue policy shape),
+  but Iron Front's actual speech layer (`client/speech/tts.py`) is built on **Prism**
+  instead (see decision table above) -- it unifies SRAL/Tolk/SpeechCore/UniversalSpeech
+  into one cross-platform, pip-installable API with no DLL vendoring needed, and
+  auto-detects real screen readers (verified against live NVDA on Windows).
 - **Sound pool + positioning** — `audio/sound_pool.py` (28 KB), `sound_positioning.py`,
   `source.py`: pooled 3D emitters, rolloff, ambience/source lifecycle.
 - **Text map format + parsers** — `server/maps/*.map` with a documented directive syntax
@@ -130,7 +134,7 @@ src/iron_front/
     ops/       metrics.py  console.py
   client/
     audio/     engine.py (FMOD)  pool.py  positioning.py  ambience.py  buses.py
-    speech/    tts.py (SRAL/AO2)  verbosity.py
+    speech/    tts.py (Prism)  verbosity.py
     ui/        shell.py (wx)  menu.py  virtual_input.py  settings.py  keymap.py
     net/       connection.py  reconciliation.py
     game/      session.py  local_map.py  hud.py  radar.py
@@ -154,7 +158,7 @@ with an **exit test** — the thing that must demonstrably work before moving on
 
 | # | Task | Donor |
 |---|---|---|
-| 0.1 | Vendor `third_party/fmod/` (fmod.dll, fmodstudio.dll) and `SRAL.dll` into Iron Front; add `pyfmodex`, `msgpack`, `pynacl`, `websockets`, `wxPython` to `pyproject.toml` | ZHA root + `third_party/` |
+| 0.1 | Vendor `third_party/fmod/` (fmod.dll, fmodstudio.dll) into Iron Front; add `pyfmodex`, `msgpack`, `pynacl`, `websockets`, `wxPython` to `pyproject.toml`. **Done differently than planned:** `SRAL.dll`/`nvdaControllerClient.dll` were vendored then removed once Phase 1.8 switched speech to Prism (pip package, no DLL needed) | ZHA root + `third_party/` |
 | 0.2 | `common/rotation.py`, `common/vectors.py` — compass math (`move`, `calculate_theta`, distance helpers), typed, with unit tests. Everything downstream depends on this being right | ZHA `utils/rotation.py`, `utils/vector.py` |
 | 0.3 | `common/protocol.py` — keep the length prefix, swap JSON for **msgpack**; define typed message envelopes for the three README §5 categories (`intent`, `state_delta`, `announce`) as dataclasses with explicit codecs | ZHA `net/network.py` message conventions |
 | 0.4 | Windows DLL bootstrap: `os.add_dll_directory` at client entry point before any ctypes import | ZHA `AGENTS.md` §2B (a real, hard-won constraint) |
@@ -178,7 +182,7 @@ shoot another player, die, and respawn — all eyes-free.
 | 1.5 | **Combat.** `combat/weapon.py` — hitscan behaviour class first, driven by JSON config (adopt ZHA's field names verbatim so its 28 weapon files are importable as test data); spread, falloff, mag/reload, ammo. Damage → death → respawn at a spawn point | ZHA `entities/weapon.py` + `server/data/weapons/*.json` |
 | 1.6 | **Audio engine.** `client/audio/engine.py` — port `fmod_audio.py`: init at 48 kHz stereo with HRTF binaural, channel groups per README §6 category (movement / combat / ambience / UI / voice), rolloff curves per category, sound cache | ZHA `audio/fmod_audio.py` |
 | 1.7 | **Sound pool + positioning** on top of the engine: pooled 3D emitters, ambience zones, moving sources | ZHA `audio/sound_pool.py`, `sound_positioning.py`, `source.py`, `utils/moving_sound_client_handler.py` |
-| 1.8 | **Speech layer.** `client/speech/tts.py` over SRAL with interrupt/queue policy; `announce` messages routed by priority so combat callouts pre-empt ambient chatter | ZHA `audio/speech.py` |
+| 1.8 | **Speech layer.** `client/speech/tts.py` over **Prism** (`prismatoid`) with interrupt/queue policy; `announce` messages routed by priority so combat callouts pre-empt ambient chatter. Done: verified against live NVDA on Windows | ZHA `audio/speech.py` (interrupt/queue policy shape only -- backend is Prism, not SRAL) |
 | 1.9 | **wx client shell.** Login/settings/server-browser menus as native wx (free screen-reader semantics), plus the spoken in-game menu system and accessible text entry | ZHA `ui/menu_system.py`, `ui/input.py`, `utils/virtualizer.py`; CoD `slider.py` for settings |
 | 1.10 | **Keymap + input loop.** Fully remappable bindings, keyboard-only combat with angle-snap turning and lock-on assist (README §6 — no mouse aiming) | ZHA `ui/input.py`, `ui/key_hold.py`, `ui/joystick.py` |
 | 1.11 | **"Where am I" + radar probe** hotkeys: speak coordinates/zone/facing on demand; ray-probe that sonifies the nearest wall along facing | CoD `radar.py`; ZHA `zone:...:trackable` map directive |
@@ -258,7 +262,8 @@ Pulled forward from CoD, since these are what make a persistent world worth retu
 ### Phase 7 — Packaging
 
 Nuitka compile pipeline, `sounds.dat` packing in the build, DLL bundling
-(FMOD, SRAL, nvdaControllerClient), installer, updater wiring, FMOD attribution splash.
+(FMOD only -- Prism ships as a normal pip package), installer, updater wiring,
+FMOD attribution splash.
 Donor: ZHA `build_pc.py`.
 
 ### Phase 8 — Accessibility polish
@@ -310,8 +315,17 @@ structured playtesting with screen-reader users before wider release.
 
 ## 8. Immediate next actions
 
-1. Phase 0.1–0.2: vendor FMOD/SRAL, add deps, port and test `rotation`/`vectors`.
-2. Phase 0.3: msgpack protocol with typed `intent`/`state_delta`/`announce` envelopes.
-3. Phase 0.5: make the Postgres models real — registration + login path.
-4. Rotate the leaked ZHA server key (§7, first row).
-5. Answer the two questions blocking early work: map scale, and NPCs in scope.
+Status as of 2026-08-18: Phase 0 complete (0.1–0.6, all verified -- 0.1/0.4
+against real Windows, 0.5/0.6 against live Postgres). Phase 1.6 (audio
+engine) and 1.8 (speech layer) also done and verified against real
+hardware/NVDA, ahead of the rest of Phase 1.
+
+Next up:
+1. Phase 1.1–1.2: map format + parser, author `proving_ground.map`.
+2. Phase 1.3–1.4: world sim (collision, footsteps) + interest management.
+3. Phase 1.5: hitscan combat, damage/death/respawn.
+4. Phase 1.7, 1.9–1.12: sound pool/positioning, wx client shell, keymap,
+   "where am I"/radar probe, secure transport.
+5. Rotate the leaked ZHA server key if it's ever live anywhere (§7, first row;
+   confirmed dead/unused as of 2026-08-18, so not urgent).
+6. Answer the two questions blocking early work: map scale, and NPCs in scope.

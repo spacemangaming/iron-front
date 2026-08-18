@@ -3,8 +3,13 @@
 | File | Source | Version |
 |---|---|---|
 | `fmod.dll`, `fmodstudio.dll` | ZHA reference tree (`references/zero_hour_assault_src/third_party/fmod/`) | FMOD Core **2.3.14** (build 164239) |
-| `SRAL.dll` | ZHA reference tree | — |
-| `nvdaControllerClient.dll` | ZHA reference tree | — |
+
+`SRAL.dll` and `nvdaControllerClient.dll` were vendored here in Phase 0.1 but
+removed once Phase 1.8 switched the speech layer to **Prism**
+(`prismatoid` on PyPI, see `client/speech/tts.py`) -- Prism unifies SRAL,
+Tolk, SpeechCore, and UniversalSpeech into one pip-installable,
+cross-platform API and auto-detects real screen readers, so no DLL
+vendoring is needed for speech anymore.
 
 ## FMOD version pinning (verified 2026-08-18)
 

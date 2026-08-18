@@ -12,7 +12,7 @@ first-class audience, not a retrofit.
 - **Server**: Python 3, authoritative, single host but multi-process internally so
   it can scale to thousands of concurrent players (see §3/§4).
 - **Client**: Python 3, `wxPython` for the UI shell (menus, lobby, settings, chat),
-  `accessible_output2` for direct screen-reader speech/braille output where wx's
+  `prism` for direct screen-reader speech/braille output where wx's
   native accessibility isn't enough or where you want tighter control (e.g. rapid
   combat callouts that shouldn't spam the screen reader's own queue). Compiled to a
   native binary with **Nuitka** for distribution. Desktop only — no web client.
@@ -148,7 +148,7 @@ records all need to survive server restarts.
   - `state_delta` (server→client): entity spawned/moved/despawned, damage events,
     audio-trigger events (explicit "play this sound at this relative position"
     rather than making the client infer it).
-  - `announce` (server→client): speech-priority events for accessible_output2 —
+  - `announce` (server→client): speech-priority events for prism —
     kill feed, objective changes, low-health warnings — separated from ambient
     audio so the client can decide what interrupts speech vs. what's just a sound.
 - Tick rate: server sim tick (e.g. 20-30Hz) decoupled from network send rate
@@ -159,7 +159,7 @@ records all need to survive server restarts.
 - **wxPython** handles all menus, settings, inventory, map/lobby browsing — using
   native wx widgets so the OS screen reader (NVDA/JAWS/VoiceOver/Narrator) gets
   proper accessible names/roles for free.
-- **accessible_output2** handles in-combat, low-latency speech that needs to bypass
+- **prism** handles in-combat, low-latency speech that needs to bypass
   normal UI focus/announcement behavior — e.g., "enemy east, 15 meters," "reloading,"
   "vehicle destroyed" — fired directly rather than routed through a UI control's
   accessible name, since combat cues need to interrupt/queue predictably and fast.
@@ -306,7 +306,7 @@ A tiered, permission-based staff system, driven by the DB (§4a), not hardcoded
 usernames. Every staff action is logged for accountability, and — since a chunk
 of your player base and possibly your staff are screen-reader users — every staff
 tool needs to be as accessible as the player-facing game (wx dialogs +
-accessible_output2 callouts, not a visual-only overlay).
+prism callouts, not a visual-only overlay).
 
 **Role hierarchy** (config-driven so it's easy to add/rename tiers):
 - **Owner/Lead Dev** — full access, including staff role assignment and server
@@ -363,7 +363,7 @@ time.
     at once as player counts grow.
   - Client: on launch, checks version against the server/update endpoint,
     downloads a delta patch if out of date, applies it, relaunches — the whole
-    flow narrated via accessible_output2 (update found, downloading, progress,
+    flow narrated via prism (update found, downloading, progress,
     restarting) so it's never a silent/invisible wait for a screen-reader user.
   - Both driven off a signed release manifest (version, checksum, changelog) so
     the updater can verify integrity before applying anything.
@@ -396,7 +396,7 @@ time.
    migrations, TCP protocol, bare wx client that can connect, move, and see
    server-echoed state as text/log — prove the network and DB loop before
    touching audio.
-2. **Accessible core loop**: wire in accessible_output2 for movement/combat speech,
+2. **Accessible core loop**: wire in prism for movement/combat speech,
    basic positional audio, one weapon, one map zone, hit/damage/respawn working
    end-to-end, fully playable eyes-free.
 3. **Scale-out**: gateway/zone-worker split (§3), interest management, spatial
