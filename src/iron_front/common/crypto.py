@@ -4,10 +4,10 @@ Fresh keys only -- never reuse a key from the reference tree (one was
 found leaked into git history, see IMPLEMENTATION_PLAN.md §7; confirmed
 unused/dead, but the rule stands regardless).
 
-Not yet wired into the live server/client as the default transport --
-see IMPLEMENTATION_PLAN.md's Phase 1.12 note for why (integration would
-touch every message call-site across the e2e test suite; this module is
-complete and tested, ready to wire in as a follow-up).
+Wired in as the default transport (server/main.py, client/ui/shell.py,
+client/game/session.py): the handshake runs immediately after TCP
+connect, before any protocol message -- including register/login, which
+carry passwords in cleartext otherwise.
 """
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ import struct
 
 from nacl.exceptions import CryptoError
 from nacl.public import Box, PrivateKey, PublicKey
+
+from iron_front.common.protocol import Message, decode, encode
 
 HEADER = struct.Struct(">I")
 
@@ -79,3 +81,24 @@ async def read_sealed_frame(
         return channel.unseal(ciphertext)
     except CryptoError:
         return None
+
+
+async def send_secure_message(
+    writer: asyncio.StreamWriter, message: Message, channel: SecureChannel
+) -> None:
+    """protocol.encode() + seal_frame(), combined -- the encrypted
+    equivalent of `writer.write(encode(message)); await writer.drain()`."""
+    writer.write(seal_frame(encode(message), channel))
+    await writer.drain()
+
+
+async def read_secure_message(
+    reader: asyncio.StreamReader, channel: SecureChannel
+) -> Message | None:
+    """read_sealed_frame() + protocol.decode(), combined -- the encrypted
+    equivalent of read_message(). Returns None on EOF or a rejected
+    (tampered/wrong-key) frame."""
+    plaintext_frame = await read_sealed_frame(reader, channel)
+    if plaintext_frame is None:
+        return None
+    return decode(plaintext_frame[HEADER.size :])
