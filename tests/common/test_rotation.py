@@ -36,6 +36,30 @@ def test_dir_to_string():
     assert rotation.dir_to_string(rotation.SOUTHWEST) == "southwest"
 
 
+def test_snap_compass_left_from_unaligned_facing():
+    assert rotation.snap_compass_left(100) == pytest.approx(90)
+
+
+def test_snap_compass_right_from_unaligned_facing():
+    assert rotation.snap_compass_right(100) == pytest.approx(135)
+
+
+def test_snap_compass_left_from_exact_notch_still_moves():
+    assert rotation.snap_compass_left(90) == pytest.approx(45)
+
+
+def test_snap_compass_right_from_exact_notch_still_moves():
+    assert rotation.snap_compass_right(90) == pytest.approx(135)
+
+
+def test_snap_compass_left_wraps_below_zero():
+    assert rotation.snap_compass_left(0) == pytest.approx(315)
+
+
+def test_snap_compass_right_wraps_above_360():
+    assert rotation.snap_compass_right(315) == pytest.approx(0, abs=1e-9)
+
+
 def test_turnleft_turnright_wrap():
     assert rotation.turnright(350, 45) == pytest.approx(35)
     assert rotation.turnleft(10, 45) == pytest.approx(325)

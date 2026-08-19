@@ -71,6 +71,20 @@ def test_apply_move_respects_per_tick_budget(world):
     assert e.x == pytest.approx(6.5)  # only the first move applied
 
 
+def test_sprint_allows_a_larger_per_tick_budget(world):
+    e = world.spawn()
+    # 2.5 exceeds the normal MAX_MOVE_PER_TICK (2.0) but is within the
+    # sprint-scaled budget (2.0 * SPRINT_SPEED_MULTIPLIER == 3.6)
+    r = world.apply_move(e.entity_id, 2.5, 0.0, sprint=True)
+    assert r.moved is True
+
+
+def test_sprint_budget_still_has_a_ceiling(world):
+    e = world.spawn()
+    r = world.apply_move(e.entity_id, 10.0, 0.0, sprint=True)
+    assert r.rate_limited is True
+
+
 def test_reset_tick_budgets_allows_movement_again(world):
     e = world.spawn()
     world.apply_move(e.entity_id, 1.5, 0.0)

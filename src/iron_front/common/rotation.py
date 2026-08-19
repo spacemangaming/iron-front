@@ -74,6 +74,26 @@ def turnright(deg: float, inc: float = 45) -> float:
     return (deg + inc) % 360
 
 
+def snap_compass_left(facing: float, inc: float = 45) -> float:
+    """Nearest compass notch counterclockwise of `facing` -- always moves
+    at least one notch, even if `facing` already sits exactly on one
+    (distinct from turnleft/turnright, which offset by a fixed amount from
+    an arbitrary, possibly-unaligned current facing)."""
+    candidate = math.floor(facing / inc) * inc
+    if abs(candidate - facing) < 1e-9:
+        candidate -= inc
+    return candidate % 360
+
+
+def snap_compass_right(facing: float, inc: float = 45) -> float:
+    """Nearest compass notch clockwise of `facing` -- always moves at
+    least one notch, even if `facing` already sits exactly on one."""
+    candidate = math.ceil(facing / inc) * inc
+    if abs(candidate - facing) < 1e-9:
+        candidate += inc
+    return candidate % 360
+
+
 def dir_to_string(direction: int) -> str:
     return _DIRECTION_NAMES.get(direction, str(direction))
 

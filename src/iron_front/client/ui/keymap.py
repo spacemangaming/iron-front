@@ -1,16 +1,16 @@
 """Remappable keybindings + keyboard-only combat aiming (Phase 1.10).
 
 README §6: all keybinds remappable, combat fully playable via keyboard
-only -- no mouse-required aiming. Angle-snap turning (common/rotation's
-turnleft/turnright, already built in Phase 0.2) plus a soft lock-on
-assist here are what make that actually playable without a mouse.
+only -- no mouse-required aiming. Compass-snap turning (Q/E ->
+common/rotation.snap_compass_left/right) plus a soft lock-on assist here
+are what make that actually playable without a mouse.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from iron_front.common.rotation import calculate_x_y_angle, get_2d_distance, turnleft, turnright
+from iron_front.common.rotation import calculate_x_y_angle, get_2d_distance
 
 
 class Action(StrEnum):
@@ -18,7 +18,7 @@ class Action(StrEnum):
     MOVE_BACKWARD = "move_backward"
     STRAFE_LEFT = "strafe_left"
     STRAFE_RIGHT = "strafe_right"
-    TURN_LEFT = "turn_left"
+    TURN_LEFT = "turn_left"  # discrete compass-snap turn, not continuous
     TURN_RIGHT = "turn_right"
     FIRE = "fire"
     RELOAD = "reload"
@@ -26,26 +26,35 @@ class Action(StrEnum):
     WHERE_AM_I = "where_am_i"
     RADAR_PROBE = "radar_probe"
     MENU = "menu"
-    CHAT = "chat"
+    CHAT_GLOBAL = "chat_global"
+    CHAT_LOCAL = "chat_local"  # proximity-scoped, ~100m -- not yet implemented server-side
+    ONLINE_PLAYERS = "online_players"  # not yet implemented server-side
+    SERVER_UPTIME = "server_uptime"  # not yet implemented server-side
+    PING = "ping"  # not yet implemented server-side
 
 
 DEFAULT_BINDINGS: dict[Action, str] = {
-    Action.MOVE_FORWARD: "w",
-    Action.MOVE_BACKWARD: "s",
-    Action.STRAFE_LEFT: "a",
-    Action.STRAFE_RIGHT: "d",
-    Action.TURN_LEFT: "left",
-    Action.TURN_RIGHT: "right",
-    Action.FIRE: "space",
+    Action.MOVE_FORWARD: "up",
+    Action.MOVE_BACKWARD: "down",
+    Action.STRAFE_LEFT: "left",
+    Action.STRAFE_RIGHT: "right",
+    Action.TURN_LEFT: "q",
+    Action.TURN_RIGHT: "e",
+    Action.FIRE: "control",
     Action.RELOAD: "r",
-    Action.JUMP: "c",
-    Action.WHERE_AM_I: "q",
-    Action.RADAR_PROBE: "e",
+    Action.JUMP: "space",
+    Action.WHERE_AM_I: "f4",
+    Action.RADAR_PROBE: "f5",
     Action.MENU: "escape",
-    Action.CHAT: "t",
+    Action.CHAT_GLOBAL: "/",
+    Action.CHAT_LOCAL: "\\",
+    Action.ONLINE_PLAYERS: "f1",
+    Action.SERVER_UPTIME: "f2",
+    Action.PING: "f3",
 }
 
-TURN_SNAP_DEGREES = 45.0
+LOCAL_CHAT_RANGE_METERS = 100.0
+
 LOCK_ON_ASSIST_CONE_DEGREES = 15.0
 """Wider than any weapon's actual firing spread (README §7's roster is
 narrower than this) -- the point is forgiving pre-aim, not free damage."""
@@ -86,14 +95,6 @@ class KeyMap:
         for action_value, key in data.items():
             keymap.bindings[Action(action_value)] = key
         return keymap
-
-
-def snap_turn_left(facing: float, increment: float = TURN_SNAP_DEGREES) -> float:
-    return turnleft(facing, increment)
-
-
-def snap_turn_right(facing: float, increment: float = TURN_SNAP_DEGREES) -> float:
-    return turnright(facing, increment)
 
 
 def compute_lock_on_facing(

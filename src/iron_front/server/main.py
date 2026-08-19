@@ -140,7 +140,10 @@ class Server:
     def handle_intent(self, entity_id: int, intent: Intent) -> None:
         if intent.kind == "move":
             result = self.world.apply_move(
-                entity_id, intent.data.get("dx", 0.0), intent.data.get("dy", 0.0)
+                entity_id,
+                intent.data.get("dx", 0.0),
+                intent.data.get("dy", 0.0),
+                sprint=bool(intent.data.get("sprint", False)),
             )
             if result.moved and result.tiletype is not None:
                 self._pending_events.append(

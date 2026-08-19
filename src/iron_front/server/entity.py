@@ -9,11 +9,17 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from iron_front.common.mapformat import MapData, Staircase
+from iron_front.common.tuning import SPRINT_SPEED_MULTIPLIER
 
 MAX_MOVE_PER_TICK = 2.0
 """World units. Bounds how far a single entity may move between tick
 resets, regardless of how many move intents a client sends -- catches
 speed-hacking without needing per-intent rate limiting."""
+
+SPRINT_MAX_MOVE_PER_TICK = MAX_MOVE_PER_TICK * SPRINT_SPEED_MULTIPLIER
+"""Same idea, raised for intents that declare sprint=True -- shares the
+client's speed multiplier (common/tuning.py) so the server never rejects
+a legitimately-sprinting client's own movement as speed-hacking."""
 
 MAX_STEP_UP = 1.5
 """Height difference (world units) a horizontal move may climb instantly
@@ -118,13 +124,16 @@ class World:
         for entity in self.entities.values():
             entity.moved_this_tick = 0.0
 
-    def apply_move(self, entity_id: int, dx: float, dy: float) -> MoveResult:
+    def apply_move(
+        self, entity_id: int, dx: float, dy: float, sprint: bool = False
+    ) -> MoveResult:
         entity = self.entities.get(entity_id)
         if entity is None or entity.state is not EntityState.ALIVE:
             return MoveResult(moved=False)
 
         step = math.hypot(dx, dy)
-        if entity.moved_this_tick + step > MAX_MOVE_PER_TICK:
+        budget = SPRINT_MAX_MOVE_PER_TICK if sprint else MAX_MOVE_PER_TICK
+        if entity.moved_this_tick + step > budget:
             return MoveResult(moved=False, rate_limited=True)
 
         new_x, new_y = entity.x + dx, entity.y + dy

@@ -7,8 +7,6 @@ from iron_front.client.ui.keymap import (
     Action,
     KeyMap,
     compute_lock_on_facing,
-    snap_turn_left,
-    snap_turn_right,
 )
 
 
@@ -65,16 +63,6 @@ def test_to_dict_from_dict_round_trip():
     restored = KeyMap.from_dict(data)
     assert restored.key_for_action(Action.FIRE) == "j"
     assert restored.bindings == keymap.bindings
-
-
-def test_snap_turn_left_and_right_are_inverses():
-    facing = 90.0
-    assert snap_turn_right(snap_turn_left(facing)) == pytest.approx(facing)
-
-
-def test_snap_turn_wraps_at_0_360():
-    assert snap_turn_left(0.0) == pytest.approx(315.0)
-    assert snap_turn_right(315.0) == pytest.approx(0.0)
 
 
 class TestLockOnAssist:
