@@ -51,6 +51,72 @@ def test_apply_move_on_open_ground_succeeds(world):
     assert e.x == pytest.approx(6.0)
 
 
+class TestFootstepThrottling:
+    """A footstep event shouldn't fire on every successful move tick --
+    that sounded like a machine-gun rattle rather than footsteps when
+    actually heard live. Only once accumulated distance crosses
+    FOOTSTEP_STEP_DISTANCE."""
+
+    def test_first_move_past_the_threshold_triggers_a_footstep(self, world):
+        e = world.spawn()
+        result = world.apply_move(e.entity_id, 1.0, 0.0)  # >= FOOTSTEP_STEP_DISTANCE (0.9)
+        assert result.footstep is True
+
+    def test_small_move_below_threshold_does_not_trigger_a_footstep(self, world):
+        e = world.spawn()
+        result = world.apply_move(e.entity_id, 0.1, 0.0)
+        assert result.footstep is False
+
+    def test_accumulated_small_moves_eventually_trigger_a_footstep(self, world):
+        e = world.spawn()
+        results = []
+        for _ in range(20):
+            world.reset_tick_budgets()
+            results.append(world.apply_move(e.entity_id, 0.1, 0.0))
+        assert any(r.footstep for r in results)
+        # 0.1 * 9 accumulates to just under 0.9 (float precision), so it
+        # actually takes 10 steps (index 9), not the naive 9, to cross the
+        # FOOTSTEP_STEP_DISTANCE threshold.
+        first_footstep_index = next(i for i, r in enumerate(results) if r.footstep)
+        assert first_footstep_index == 9
+
+    def test_footstep_cadence_repeats_over_a_long_walk(self, world):
+        e = world.spawn()
+        footstep_count = 0
+        for _ in range(40):  # 40 * 0.1 = 4.0 units -- expect floor(4.0/0.9) = 4 footsteps
+            world.reset_tick_budgets()
+            if world.apply_move(e.entity_id, 0.1, 0.0).footstep:
+                footstep_count += 1
+        assert footstep_count == 4
+
+    def test_remainder_distance_carries_over_not_reset_to_zero(self, world):
+        # 0.9 exactly triggers with 0 remainder; the next call starts fresh
+        # from 0, so a move of 0.9 immediately followed by another 0.9
+        # should trigger a footstep both times, not just the first.
+        e = world.spawn()
+        r1 = world.apply_move(e.entity_id, 0.9, 0.0)
+        world.reset_tick_budgets()
+        r2 = world.apply_move(e.entity_id, 0.9, 0.0)
+        assert r1.footstep is True
+        assert r2.footstep is True
+
+    def test_falling_does_not_accumulate_footstep_distance(self, world):
+        e = world.spawn()
+        e.x, e.y, e.z = 39.0, 35.0, 5.0  # near the edge of the raised roof platform
+        result = world.apply_move(e.entity_id, 2.0, 0.0)  # steps off, starts falling
+        assert result.footstep is False
+        assert e.airborne is True
+        assert e.distance_since_footstep == 0.0  # falling shouldn't count as a stride
+
+    def test_respawn_resets_the_stride_accumulator(self, world):
+        from iron_front.server.combat.damage import respawn
+
+        e = world.spawn()
+        e.distance_since_footstep = 0.5
+        respawn(world, e)
+        assert e.distance_since_footstep == 0.0
+
+
 def test_apply_move_into_wall_is_blocked(world):
     e = world.spawn()  # at (5, 5)
     # walk toward the wall at x=20-22

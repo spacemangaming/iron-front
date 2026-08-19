@@ -21,6 +21,13 @@ SPRINT_KEY = "shift"
 """Held-modifier, checked directly rather than through KeyMap -- it's an
 OS modifier key, not an independently remappable game action."""
 
+MOVE_STEP_SIZE = 0.1
+"""World units per move intent. common.rotation.move() returns a unit
+(1.0) vector; sent at MOVE_SEND_HZ (20/s in session.py), an unscaled step
+size covered ~72 km/h -- absurd for a walking pace on a ~1 unit = 1 metre
+map (IMPLEMENTATION_PLAN.md's convention). 0.1 gives ~2 m/s at 20Hz (a
+brisk walk); sprint (1.8x, common/tuning.py) is ~3.6 m/s, a jog."""
+
 # Discrete (press, not hold) actions this module knows how to turn
 # directly into a server Intent with no extra data needed.
 _PRESS_INTENT_KINDS: dict[Action, str] = {
@@ -57,6 +64,9 @@ def move_intent_for_held_keys(
     # spurious near-zero move intent every frame both are held.
     if abs(dx) <= 1e-9 and abs(dy) <= 1e-9:
         return None
+
+    dx *= MOVE_STEP_SIZE
+    dy *= MOVE_STEP_SIZE
 
     sprinting = SPRINT_KEY in held_keys
     if sprinting:

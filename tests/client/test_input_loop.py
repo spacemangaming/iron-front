@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from iron_front.client.ui.input_loop import intent_for_key_press, move_intent_for_held_keys
+from iron_front.client.ui.input_loop import (
+    MOVE_STEP_SIZE,
+    intent_for_key_press,
+    move_intent_for_held_keys,
+)
 from iron_front.client.ui.keymap import Action, KeyMap
 from iron_front.common import rotation
 from iron_front.common.tuning import SPRINT_SPEED_MULTIPLIER
@@ -20,26 +24,26 @@ def test_no_keys_held_produces_no_intent(keymap):
 def test_forward_key_moves_in_facing_direction(keymap):
     intent = move_intent_for_held_keys({"up"}, keymap, facing=rotation.EAST)
     assert intent.kind == "move"
-    assert intent.data["dx"] == pytest.approx(1.0)
+    assert intent.data["dx"] == pytest.approx(MOVE_STEP_SIZE)
     assert intent.data["dy"] == pytest.approx(0.0, abs=1e-9)
     assert intent.data["sprint"] is False
 
 
 def test_backward_key_moves_opposite_facing(keymap):
     intent = move_intent_for_held_keys({"down"}, keymap, facing=rotation.NORTH)
-    assert intent.data["dy"] == pytest.approx(-1.0)
+    assert intent.data["dy"] == pytest.approx(-MOVE_STEP_SIZE)
 
 
 def test_strafe_right_is_perpendicular_to_facing(keymap):
     intent = move_intent_for_held_keys({"right"}, keymap, facing=rotation.NORTH)
-    assert intent.data["dx"] == pytest.approx(1.0)
+    assert intent.data["dx"] == pytest.approx(MOVE_STEP_SIZE)
     assert intent.data["dy"] == pytest.approx(0.0, abs=1e-9)
 
 
 def test_forward_and_strafe_combine_into_one_move_intent(keymap):
     intent = move_intent_for_held_keys({"up", "right"}, keymap, facing=rotation.NORTH)
-    assert intent.data["dx"] == pytest.approx(1.0)
-    assert intent.data["dy"] == pytest.approx(1.0)
+    assert intent.data["dx"] == pytest.approx(MOVE_STEP_SIZE)
+    assert intent.data["dy"] == pytest.approx(MOVE_STEP_SIZE)
 
 
 def test_opposite_keys_cancel_out(keymap):

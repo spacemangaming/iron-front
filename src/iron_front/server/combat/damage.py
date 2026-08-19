@@ -30,3 +30,4 @@ def respawn(world: World, entity: Entity) -> None:
     entity.state = EntityState.ALIVE
     entity.vz = 0.0
     entity.airborne = False
+    entity.distance_since_footstep = 0.0

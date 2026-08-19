@@ -25,6 +25,13 @@ MAX_STEP_UP = 1.5
 """Height difference (world units) a horizontal move may climb instantly
 (a curb/step), vs. requiring a staircase or turning into a fall."""
 
+FOOTSTEP_STEP_DISTANCE = 0.9
+"""World units between footstep sound events (~an adult stride length,
+map units ~= metres). Without this, a footstep event fires on every
+successful move tick (20/s) regardless of how little ground was actually
+covered -- audibly a machine-gun rattle rather than footsteps, reported
+live during testing (session 2026-08-19)."""
+
 GRAVITY = 20.0
 JUMP_VELOCITY = 6.0
 
@@ -50,6 +57,7 @@ class Entity:
     moved_this_tick: float = field(default=0.0, repr=False)
     respawn_at: float | None = field(default=None, repr=False)
     """time.monotonic() timestamp when a dead entity should auto-respawn."""
+    distance_since_footstep: float = field(default=0.0, repr=False)
 
     def to_state(self) -> dict:
         return {
@@ -69,6 +77,9 @@ class MoveResult:
     blocked: bool = False
     rate_limited: bool = False
     tiletype: str | None = None
+    footstep: bool = False
+    """True only once accumulated distance since the last footstep event
+    crosses FOOTSTEP_STEP_DISTANCE -- not every successful move."""
 
 
 def _staircase_height(staircase: Staircase, x: float, y: float) -> float:
@@ -156,6 +167,12 @@ class World:
             entity.moved_this_tick += step
             platform = self.map_data.platform_at(new_x, new_y)
             tiletype = platform.tiletype if platform else None
+
+            entity.distance_since_footstep += step
+            if entity.distance_since_footstep >= FOOTSTEP_STEP_DISTANCE:
+                entity.distance_since_footstep -= FOOTSTEP_STEP_DISTANCE
+                return MoveResult(moved=True, tiletype=tiletype, footstep=True)
+            return MoveResult(moved=True, tiletype=tiletype)
 
         return MoveResult(moved=True, tiletype=tiletype)
 

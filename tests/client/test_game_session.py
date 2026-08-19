@@ -15,6 +15,7 @@ from iron_front.client.game.session import GameSession
 from iron_front.client.ui.keymap import KeyMap
 from iron_front.common.mapformat import parse_map
 from iron_front.common.protocol import Announce, StateDelta
+from iron_front.common.soundmap import SoundRegistry
 
 MAP_TEXT = "mapname:t\nmaxx:60\nmaxy:60\nmaxz:10\nplatform:0:60:0:60:0:grass\nzone:0:60:0:60:0:10:the field\n"
 
@@ -29,8 +30,23 @@ class FakeNetwork:
         return MagicMock()
 
 
+def _single_candidate_registry(tmp_path) -> SoundRegistry:
+    """A SoundRegistry with exactly one candidate per key, so
+    _play_footstep/_play_gunshot resolve to a deterministic filename
+    instead of a random pick among the real content's variants."""
+    import json
+
+    footsteps_path = tmp_path / "footsteps.json"
+    weapons_path = tmp_path / "weapons.json"
+    footsteps_path.write_text(json.dumps({"grass": ["footstep_grass.wav"]}))
+    weapons_path.write_text(
+        json.dumps({"grenner_p9": {"fire": ["weapon_grenner_p9_fire.wav"]}})
+    )
+    return SoundRegistry(footsteps_path=footsteps_path, weapons_path=weapons_path)
+
+
 @pytest.fixture
-def session():
+def session(tmp_path):
     return GameSession(
         network=FakeNetwork(),
         reader=MagicMock(),
@@ -42,6 +58,7 @@ def session():
         keymap=KeyMap(),
         speech=MagicMock(),
         map_data=parse_map(MAP_TEXT),
+        sound_registry=_single_candidate_registry(tmp_path),
     )
 
 
@@ -84,9 +101,19 @@ def test_footstep_playback_error_does_not_raise(session):
     session.engine.play.side_effect = RuntimeError("fmod exploded")
     state = StateDelta(
         entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}],
-        events=[{"type": "footstep", "entity_id": 1, "tiletype": "lava"}],
+        events=[{"type": "footstep", "entity_id": 1, "tiletype": "grass"}],
     )
     session.process_message(state)  # must not raise
+
+
+def test_footstep_with_unmapped_tiletype_is_silently_skipped(session):
+    session.engine = MagicMock()
+    state = StateDelta(
+        entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}],
+        events=[{"type": "footstep", "entity_id": 1, "tiletype": "lava"}],
+    )
+    session.process_message(state)  # not in the fake registry -- no crash, no play() call
+    session.engine.play.assert_not_called()
 
 
 def test_death_event_speaks_combat_priority(session):
@@ -141,9 +168,18 @@ class TestGunshotAudio:
         session.engine.play.side_effect = RuntimeError("boom")
         state = StateDelta(
             entities=[{"id": 1, "x": 0, "y": 0, "z": 0, "facing": 0, "hp": 100, "state": "alive"}],
-            events=[{"type": "shot_fired", "entity_id": 1, "weapon_id": "x"}],
+            events=[{"type": "shot_fired", "entity_id": 1, "weapon_id": "grenner_p9"}],
         )
         session.process_message(state)  # must not raise
+
+    def test_shot_fired_with_unmapped_weapon_is_silently_skipped(self, session):
+        session.engine = MagicMock()
+        state = StateDelta(
+            entities=[{"id": 1, "x": 0, "y": 0, "z": 0, "facing": 0, "hp": 100, "state": "alive"}],
+            events=[{"type": "shot_fired", "entity_id": 1, "weapon_id": "totally_unmapped_weapon"}],
+        )
+        session.process_message(state)
+        session.engine.play.assert_not_called()
 
 
 class TestDamageFeedback:

@@ -34,6 +34,7 @@ from iron_front.client.ui.input_loop import intent_for_key_press, move_intent_fo
 from iron_front.client.ui.keymap import Action, KeyMap
 from iron_front.common.mapformat import MapData, parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta, encode, read_message
+from iron_front.common.soundmap import SoundRegistry
 
 log = logging.getLogger("iron_front.client.game.session")
 
@@ -87,6 +88,7 @@ class GameSession:
         speech: SpeechEngine | None,
         map_data: MapData,
         sounds_dir: Path = SOUNDS_DIR,
+        sound_registry: SoundRegistry | None = None,
     ) -> None:
         self.network = network
         self.reader = reader
@@ -96,6 +98,7 @@ class GameSession:
         self.speech = speech
         self.map_data = map_data
         self.sounds_dir = sounds_dir
+        self.sound_registry = sound_registry or SoundRegistry()
         self.entities: dict[int, dict] = {}
         self.incoming: queue.Queue = queue.Queue()
         self.engine: AudioEngine | None = None
@@ -177,8 +180,12 @@ class GameSession:
         if entity is None:
             return
         tiletype = event.get("tiletype") or "default"
+        filename = self.sound_registry.resolve_footstep(tiletype)
+        if filename is None:
+            log.warning("no footstep sound mapped for tiletype %r", tiletype)
+            return
         self._play_positioned_one_shot(
-            self.sounds_dir / f"footstep_{tiletype}.wav",
+            self.sounds_dir / filename,
             SoundCategory.MOVEMENT,
             (entity["x"], entity["y"], entity["z"]),
             "footstep",
@@ -189,8 +196,12 @@ class GameSession:
         if shooter is None:
             return
         weapon_id = event.get("weapon_id") or "default"
+        filename = self.sound_registry.resolve_weapon_fire(weapon_id)
+        if filename is None:
+            log.warning("no fire sound mapped for weapon_id %r", weapon_id)
+            return
         self._play_positioned_one_shot(
-            self.sounds_dir / f"weapon_{weapon_id}_fire.wav",
+            self.sounds_dir / filename,
             SoundCategory.COMBAT,
             (shooter["x"], shooter["y"], shooter["z"]),
             "gunshot",

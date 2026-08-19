@@ -145,7 +145,7 @@ class Server:
                 intent.data.get("dy", 0.0),
                 sprint=bool(intent.data.get("sprint", False)),
             )
-            if result.moved and result.tiletype is not None:
+            if result.footstep and result.tiletype is not None:
                 self._pending_events.append(
                     {"type": "footstep", "entity_id": entity_id, "tiletype": result.tiletype}
                 )
