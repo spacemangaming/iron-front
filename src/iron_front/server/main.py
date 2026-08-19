@@ -167,12 +167,18 @@ class Server:
         if not weapon_state.can_fire(now):
             return
         weapon_state.consume_shot(now)
+        self._pending_events.append(
+            {
+                "type": "shot_fired",
+                "entity_id": entity_id,
+                "weapon_id": self.default_weapon.weapon_id,
+            }
+        )
 
         target, damage = resolve_hitscan(
             shooter, list(self.world.entities.values()), self.default_weapon, self.world.map_data
         )
         if target is None:
-            self._pending_events.append({"type": "shot_fired", "entity_id": entity_id})
             return
 
         result = apply_damage(target, damage)

@@ -55,6 +55,9 @@ SOUNDS_DIR = Path(os.environ.get("IRON_FRONT_SOUNDS_DIR", DEFAULT_SOUNDS_DIR))
 from this directory by filename for now."""
 
 
+LOW_HEALTH_THRESHOLD = 25.0
+
+
 @dataclass
 class OwnState:
     entity_id: int
@@ -62,6 +65,12 @@ class OwnState:
     y: float = 0.0
     z: float = 0.0
     facing: float = 0.0
+    hp: float = 100.0
+    low_health_warned: bool = False
+    """Tracks whether the low-health warning has already fired for the
+    current dip below LOW_HEALTH_THRESHOLD -- speaks once per crossing,
+    not once per hit (per-hit speech can't keep up with fast combat and
+    ends up queued and lagging behind reality)."""
 
 
 class GameSession:
@@ -125,6 +134,9 @@ class GameSession:
             if own is not None:
                 self.own.x, self.own.y, self.own.z = own["x"], own["y"], own["z"]
                 self.own.facing = own["facing"]
+                self.own.hp = own["hp"]
+                if own["hp"] > LOW_HEALTH_THRESHOLD:
+                    self.own.low_health_warned = False
             for event in message.events:
                 self._handle_event(event)
         elif isinstance(message, Announce):
@@ -134,30 +146,90 @@ class GameSession:
         etype = event.get("type")
         if etype == "footstep":
             self._play_footstep(event)
+        elif etype == "shot_fired":
+            self._play_gunshot(event)
+        elif etype == "damage":
+            self._handle_damage(event)
         elif etype == "death":
-            self._speak(f"Entity {event['entity_id']} was eliminated.", Priority.COMBAT)
+            self._handle_death(event)
         elif etype == "respawn" and event.get("entity_id") == self.own.entity_id:
             self._speak("You have respawned.", Priority.COMBAT)
 
-    def _play_footstep(self, event: dict) -> None:
+    def _play_positioned_one_shot(
+        self,
+        path: Path,
+        category: SoundCategory,
+        position: tuple[float, float, float],
+        label: str,
+    ) -> None:
         if self.engine is None:
             return
+        try:
+            self.engine.play(str(path), category, position=position, loop=False)
+        except Exception:
+            # Content pipeline (README §7/§7a) isn't built yet -- not every
+            # sound key resolves to a real file on disk. Missing/bad audio
+            # shouldn't crash the game.
+            log.warning("could not play %s sound (%s)", label, path, exc_info=True)
+
+    def _play_footstep(self, event: dict) -> None:
         entity = self.entities.get(event.get("entity_id"))
         if entity is None:
             return
         tiletype = event.get("tiletype") or "default"
+        self._play_positioned_one_shot(
+            self.sounds_dir / f"footstep_{tiletype}.wav",
+            SoundCategory.MOVEMENT,
+            (entity["x"], entity["y"], entity["z"]),
+            "footstep",
+        )
+
+    def _play_gunshot(self, event: dict) -> None:
+        shooter = self.entities.get(event.get("entity_id"))
+        if shooter is None:
+            return
+        weapon_id = event.get("weapon_id") or "default"
+        self._play_positioned_one_shot(
+            self.sounds_dir / f"weapon_{weapon_id}_fire.wav",
+            SoundCategory.COMBAT,
+            (shooter["x"], shooter["y"], shooter["z"]),
+            "gunshot",
+        )
+
+    def _handle_damage(self, event: dict) -> None:
+        if event.get("entity_id") == self.own.entity_id:
+            # A spoken sentence per hit can't keep up with fast combat --
+            # it queues up and ends up narrating stale HP well after the
+            # fact. A quick non-positional "hurt" cue instead; a low-health
+            # warning (README §6) still speaks, but only once per dip below
+            # the threshold, not once per hit.
+            self._play_ui_one_shot("player_hurt.wav", "hurt")
+            hp = event.get("hp", self.own.hp)
+            if hp <= LOW_HEALTH_THRESHOLD and not self.own.low_health_warned:
+                self.own.low_health_warned = True
+                self._speak("Low health!", Priority.COMBAT)
+        elif event.get("shooter_id") == self.own.entity_id:
+            # non-positional hit-confirmation cue -- lets the UI category's
+            # verbosity toggle mute it independently of combat SFX volume
+            self._play_ui_one_shot("hitmarker.wav", "hitmarker")
+
+    def _play_ui_one_shot(self, filename: str, label: str) -> None:
+        if self.engine is None:
+            return
         try:
-            self.engine.play(
-                str(self.sounds_dir / f"footstep_{tiletype}.wav"),
-                SoundCategory.MOVEMENT,
-                position=(entity["x"], entity["y"], entity["z"]),
-                loop=False,
-            )
+            self.engine.play(str(self.sounds_dir / filename), SoundCategory.UI, loop=False)
         except Exception:
-            # Content pipeline (README §7/§7a) isn't built yet -- a
-            # footstep_<tiletype>.wav for every map tiletype may not
-            # exist on disk. Missing/bad audio shouldn't crash the game.
-            log.warning("could not play footstep sound for tiletype %r", tiletype, exc_info=True)
+            log.warning("could not play %s sound", label, exc_info=True)
+
+    def _handle_death(self, event: dict) -> None:
+        entity_id = event.get("entity_id")
+        killer_id = event.get("killer_id")
+        if entity_id == self.own.entity_id:
+            self._speak("You were eliminated.", Priority.COMBAT)
+        elif killer_id == self.own.entity_id:
+            self._speak("Target eliminated.", Priority.COMBAT)
+        else:
+            self._speak(f"Entity {entity_id} was eliminated.", Priority.COMBAT)
 
     def _handle_announce(self, announce: Announce) -> None:
         if announce.kind == "auth_error":

@@ -97,6 +97,141 @@ def test_death_event_speaks_combat_priority(session):
     assert "eliminated" in args[0]
 
 
+def test_own_death_gets_personalized_narration(session):
+    state = StateDelta(entities=[], events=[{"type": "death", "entity_id": 1, "killer_id": 2}])
+    session.process_message(state)
+    assert "You were eliminated" in session.speech.output.call_args[0][0]
+
+
+def test_own_kill_gets_personalized_narration(session):
+    state = StateDelta(entities=[], events=[{"type": "death", "entity_id": 2, "killer_id": 1}])
+    session.process_message(state)
+    assert "Target eliminated" in session.speech.output.call_args[0][0]
+
+
+def test_third_party_death_gets_generic_narration(session):
+    state = StateDelta(entities=[], events=[{"type": "death", "entity_id": 2, "killer_id": 3}])
+    session.process_message(state)
+    assert "Entity 2 was eliminated" in session.speech.output.call_args[0][0]
+
+
+class TestGunshotAudio:
+    def test_shot_fired_plays_positioned_gunshot(self, session):
+        session.engine = MagicMock()
+        state = StateDelta(
+            entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}],
+            events=[{"type": "shot_fired", "entity_id": 1, "weapon_id": "grenner_p9"}],
+        )
+        session.process_message(state)
+        session.engine.play.assert_called_once_with(
+            str(session.sounds_dir / "weapon_grenner_p9_fire.wav"),
+            SoundCategory.COMBAT,
+            position=(5.0, 5.0, 0.0),
+            loop=False,
+        )
+
+    def test_shot_fired_for_unknown_shooter_is_ignored(self, session):
+        session.engine = MagicMock()
+        state = StateDelta(entities=[], events=[{"type": "shot_fired", "entity_id": 99, "weapon_id": "x"}])
+        session.process_message(state)
+        session.engine.play.assert_not_called()
+
+    def test_gunshot_playback_error_does_not_raise(self, session):
+        session.engine = MagicMock()
+        session.engine.play.side_effect = RuntimeError("boom")
+        state = StateDelta(
+            entities=[{"id": 1, "x": 0, "y": 0, "z": 0, "facing": 0, "hp": 100, "state": "alive"}],
+            events=[{"type": "shot_fired", "entity_id": 1, "weapon_id": "x"}],
+        )
+        session.process_message(state)  # must not raise
+
+
+class TestDamageFeedback:
+    def test_own_damage_plays_hurt_cue_not_speech(self, session):
+        session.engine = MagicMock()
+        state = StateDelta(
+            entities=[],
+            events=[{"type": "damage", "entity_id": 1, "shooter_id": 2, "damage": 22.0, "hp": 78.0}],
+        )
+        session.process_message(state)
+        session.engine.play.assert_called_once_with(
+            str(session.sounds_dir / "player_hurt.wav"), SoundCategory.UI, loop=False
+        )
+        # per-hit speech can't keep up with fast combat -- must not speak
+        # (78 hp is above LOW_HEALTH_THRESHOLD, so no low-health warning either)
+        session.speech.output.assert_not_called()
+
+    def test_own_damage_below_threshold_speaks_low_health_once(self, session):
+        session.engine = MagicMock()
+        state = StateDelta(
+            entities=[],
+            events=[{"type": "damage", "entity_id": 1, "shooter_id": 2, "damage": 80.0, "hp": 20.0}],
+        )
+        session.process_message(state)
+        session.speech.output.assert_called_once()
+        assert "low health" in session.speech.output.call_args[0][0].lower()
+
+    def test_low_health_warning_does_not_repeat_every_hit(self, session):
+        session.engine = MagicMock()
+        for hp in (20.0, 15.0, 10.0):
+            state = StateDelta(
+                entities=[],
+                events=[{"type": "damage", "entity_id": 1, "shooter_id": 2, "damage": 5.0, "hp": hp}],
+            )
+            session.process_message(state)
+        session.speech.output.assert_called_once()  # only the first crossing spoke
+
+    def test_low_health_warning_can_fire_again_after_recovering(self, session):
+        session.engine = MagicMock()
+        low = StateDelta(
+            entities=[],
+            events=[{"type": "damage", "entity_id": 1, "shooter_id": 2, "damage": 80.0, "hp": 20.0}],
+        )
+        session.process_message(low)
+        # health recovers above the threshold via a normal state snapshot (e.g. a heal/respawn)
+        recovered = StateDelta(
+            entities=[{"id": 1, "x": 0, "y": 0, "z": 0, "facing": 0, "hp": 100.0, "state": "alive"}]
+        )
+        session.process_message(recovered)
+        low_again = StateDelta(
+            entities=[],
+            events=[{"type": "damage", "entity_id": 1, "shooter_id": 2, "damage": 80.0, "hp": 15.0}],
+        )
+        session.process_message(low_again)
+        assert session.speech.output.call_count == 2
+
+    def test_own_hit_confirmation_plays_ui_sound(self, session):
+        session.engine = MagicMock()
+        state = StateDelta(
+            entities=[],
+            events=[{"type": "damage", "entity_id": 2, "shooter_id": 1, "damage": 20.0, "hp": 80.0}],
+        )
+        session.process_message(state)
+        session.engine.play.assert_called_once_with(
+            str(session.sounds_dir / "hitmarker.wav"), SoundCategory.UI, loop=False
+        )
+        session.speech.output.assert_not_called()  # hit confirm is a sound cue, not speech
+
+    def test_damage_between_others_is_silent(self, session):
+        session.engine = MagicMock()
+        state = StateDelta(
+            entities=[],
+            events=[{"type": "damage", "entity_id": 2, "shooter_id": 3, "damage": 10.0, "hp": 90.0}],
+        )
+        session.process_message(state)
+        session.speech.output.assert_not_called()
+        session.engine.play.assert_not_called()
+
+    def test_hitmarker_playback_error_does_not_raise(self, session):
+        session.engine = MagicMock()
+        session.engine.play.side_effect = RuntimeError("boom")
+        state = StateDelta(
+            entities=[],
+            events=[{"type": "damage", "entity_id": 2, "shooter_id": 1, "damage": 10.0, "hp": 90.0}],
+        )
+        session.process_message(state)  # must not raise
+
+
 def test_own_respawn_event_speaks(session):
     state = StateDelta(entities=[], events=[{"type": "respawn", "entity_id": 1}])
     session.process_message(state)

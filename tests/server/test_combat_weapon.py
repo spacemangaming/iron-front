@@ -42,6 +42,11 @@ def test_load_own_weapon_config():
     assert config.ammo_type == "9mm"
 
 
+def test_weapon_id_derived_from_filename():
+    config = load_weapon_config(str(OWN_WEAPON))
+    assert config.weapon_id == "grenner_p9"
+
+
 @pytest.mark.skipif(not REFERENCE_WEAPONS_DIR.exists(), reason="reference tree not present")
 @pytest.mark.parametrize(
     "filename", ["gsg5.json", "wooden_sword.json", "fnhfnp45.json"]
@@ -56,6 +61,7 @@ def test_loads_real_reference_weapon_configs(filename):
 
 
 PISTOL = WeaponConfig(
+    weapon_id="test_pistol",
     bullet=True,
     fire_interval=350,
     auto=False,
@@ -69,6 +75,7 @@ PISTOL = WeaponConfig(
 )
 
 MELEE = WeaponConfig(
+    weapon_id="test_melee",
     bullet=False,
     fire_interval=1200,
     auto=False,

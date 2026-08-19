@@ -15,6 +15,7 @@ import json
 import random
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from iron_front.common.mapformat import MapData
 from iron_front.common.rotation import calculate_x_y_angle, get_2d_distance
@@ -28,6 +29,10 @@ building" for map geometry at this scale."""
 
 @dataclass(frozen=True, slots=True)
 class WeaponConfig:
+    weapon_id: str
+    """Derived from the config filename (e.g. grenner_p9.json -> grenner_p9)
+    -- used to resolve weapon_<id>_fire.ogg per README §6's sound naming
+    convention."""
     bullet: bool
     fire_interval: float  # milliseconds between shots
     auto: bool
@@ -47,6 +52,7 @@ def load_weapon_config(path: str) -> WeaponConfig:
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     return WeaponConfig(
+        weapon_id=Path(path).stem,
         bullet=data["bullet"],
         fire_interval=data["fire_interval"],
         auto=data["auto"],

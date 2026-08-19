@@ -108,3 +108,50 @@ async def test_one_player_kills_another_and_respawns_with_stats(
             if player is not None:
                 await db_session.delete(player)
         await db_session.commit()
+
+
+async def test_shot_fired_event_emitted_on_both_hit_and_miss(running_server, db_session):
+    """Regression test: shot_fired used to only be emitted on a miss --
+    a successful hit skipped straight to damage/death, so a landed shot
+    never played a gunshot sound at all."""
+    server_obj, port = running_server
+    name_a = f"e2e_{uuid.uuid4().hex[:12]}"
+    name_b = f"e2e_{uuid.uuid4().hex[:12]}"
+
+    reader_a, writer_a, welcome_a = await _register(port, name_a)
+    _reader_b, writer_b, welcome_b = await _register(port, name_b)
+    id_a, id_b = welcome_a.data["entity_id"], welcome_b.data["entity_id"]
+
+    try:
+        entity_a = server_obj.world.entities[id_a]
+        entity_b = server_obj.world.entities[id_b]
+
+        # Fire with b far out of range/facing -- guaranteed miss.
+        entity_a.facing = 0.0
+        writer_a.write(encode(Intent(kind="fire")))
+        await writer_a.drain()
+        miss_events = await _drain_events(reader_a, duration=0.4)
+        miss_shots = [ev for ev in miss_events if ev["type"] == "shot_fired"]
+        assert len(miss_shots) == 1
+        assert miss_shots[0]["entity_id"] == id_a
+        assert "weapon_id" in miss_shots[0]
+        assert not any(ev["type"] == "damage" for ev in miss_events)
+
+        # Now put b directly in front of a and fire again -- guaranteed hit.
+        # (wait out the weapon's fire_interval cooldown from the first shot)
+        entity_b.x, entity_b.y = entity_a.x, entity_a.y + 5.0
+        await asyncio.sleep(0.4)
+        writer_a.write(encode(Intent(kind="fire")))
+        await writer_a.drain()
+        hit_events = await _drain_events(reader_a, duration=0.4)
+        hit_shots = [ev for ev in hit_events if ev["type"] == "shot_fired"]
+        assert len(hit_shots) == 1, "a landed hit must still emit shot_fired"
+        assert any(ev["type"] == "damage" for ev in hit_events)
+    finally:
+        writer_a.close()
+        writer_b.close()
+        for name in (name_a, name_b):
+            player = await PlayerRepo(db_session).get_by_username(name)
+            if player is not None:
+                await db_session.delete(player)
+        await db_session.commit()
