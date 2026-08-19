@@ -11,6 +11,7 @@ dependencies = [
     "msgpack>=1.2.1",
     "prismatoid>=0.17.3",
     "pyfmodex>=0.7.2",
+    "pygame-ce>=2.5.8",
     "pynacl>=1.6.2",
     "sqlalchemy>=2.0.52",
     "websockets>=17.0.1",

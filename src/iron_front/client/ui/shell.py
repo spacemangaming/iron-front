@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from typing import Any
 
 from iron_front.client.speech.tts import Priority, SpeechEngine
@@ -62,6 +62,11 @@ async def authenticate(
     return reader, writer, response
 
 
+LoginSuccessCallback = Callable[[Any, Any, int, float, float, float], None]
+"""Called with (reader, writer, entity_id, x, y, z) once a login/register
+succeeds and the caller (main()) should take over -- e.g. to launch the
+game session."""
+
 if WX_AVAILABLE:
 
     MAIN_MENU_ITEMS = ["Log In", "Register", "Settings", "Quit"]
@@ -79,12 +84,14 @@ if WX_AVAILABLE:
             speech: SpeechEngine | None,
             host: str = "127.0.0.1",
             port: int = 8765,
+            on_success: LoginSuccessCallback | None = None,
         ) -> None:
             super().__init__(None, title="Iron Front")
             self.network = network
             self.speech = speech
             self.host = host
             self.port = port
+            self.on_success = on_success
             self.login_frame: LoginFrame | None = None
 
             panel = wx.Panel(self)
@@ -121,7 +128,13 @@ if WX_AVAILABLE:
 
         def _open_login(self, mode: str) -> None:
             self.login_frame = LoginFrame(
-                self.network, self.speech, self.host, self.port, initial_mode=mode, main_menu=self
+                self.network,
+                self.speech,
+                self.host,
+                self.port,
+                initial_mode=mode,
+                main_menu=self,
+                on_success=self.on_success,
             )
             self.login_frame.Show()
             self.Hide()
@@ -139,6 +152,7 @@ if WX_AVAILABLE:
             port: int = 8765,
             initial_mode: str = "login",
             main_menu: MainMenuFrame | None = None,
+            on_success: LoginSuccessCallback | None = None,
         ) -> None:
             title = "Iron Front - Register" if initial_mode == "register" else "Iron Front - Log In"
             super().__init__(None, title=title)
@@ -147,6 +161,7 @@ if WX_AVAILABLE:
             self.host = host
             self.port = port
             self.main_menu = main_menu
+            self.on_success = on_success
             self.reader = None
             self.writer = None
 
@@ -216,6 +231,15 @@ if WX_AVAILABLE:
                 self.reader, self.writer = reader, writer
                 self._set_status("Connected.")
                 self._speak("Connected. Welcome to Iron Front.")
+                if self.on_success is not None:
+                    self.on_success(
+                        reader,
+                        writer,
+                        response.data["entity_id"],
+                        response.data["x"],
+                        response.data["y"],
+                        response.data["z"],
+                    )
                 return
             self._set_status("Unexpected server response.")
 
@@ -245,9 +269,33 @@ def main(host: str = "127.0.0.1", port: int = 8765) -> None:
     except RuntimeError:
         speech = None
 
-    frame = MainMenuFrame(network, speech, host, port)
+    login_result: dict[str, Any] = {}
+
+    def on_login_success(reader, writer, entity_id, x, y, z) -> None:
+        login_result.update(reader=reader, writer=writer, entity_id=entity_id, x=x, y=y, z=z)
+        wx.GetApp().ExitMainLoop()
+
+    frame = MainMenuFrame(network, speech, host, port, on_success=on_login_success)
     frame.Show()
     app.MainLoop()
+    # app.MainLoop() returns either because the player quit (login_result
+    # stays empty) or a login succeeded (on_login_success populated it and
+    # force-exited the loop) -- wx's job is done either way; the actual
+    # game screen is pygame's (see client/game/session.py for why).
+    if login_result:
+        from iron_front.client.game.session import run_game_session
+
+        run_game_session(
+            network,
+            login_result["reader"],
+            login_result["writer"],
+            login_result["entity_id"],
+            login_result["x"],
+            login_result["y"],
+            login_result["z"],
+            speech,
+        )
+
     network.stop()
 
 

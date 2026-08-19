@@ -1,0 +1,305 @@
+"""Live gameplay screen (pygame). wx (client/ui/) owns menus/login, where
+native accessible widgets earn their keep; the actual game screen has no
+meaningful widget tree for a screen reader anyway (feedback is 100%
+audio/speech), and pygame's key.get_pressed() model is a much better fit
+for input_loop.py's held-key polling than wx's focus/event model. Matches
+ZHA's own architecture -- it mocks out wx entirely except for a handful
+of specific native dialogs, with pygame owning the real game loop.
+
+GameSession.run() is the blocking main loop (not unit-tested directly,
+same as Server.run() -- verified by hand against a live server/Windows
+box instead). process_message()/_handle_event()/_handle_keydown() are
+the actual logic and are fully unit-testable via dependency injection
+(fake engine/pool/speech/network), independent of a real pygame window.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import queue
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pygame
+
+from iron_front.client.audio.ambience import sync_ambience
+from iron_front.client.audio.engine import AudioEngine, SoundCategory
+from iron_front.client.audio.pool import SoundPool
+from iron_front.client.game.awareness import describe_location, location_to_speech, radar_probe
+from iron_front.client.game.pygame_keys import held_key_names, key_name_for_event
+from iron_front.client.speech.tts import Priority, SpeechEngine
+from iron_front.client.ui.input_loop import intent_for_key_press, move_intent_for_held_keys
+from iron_front.client.ui.keymap import Action, KeyMap
+from iron_front.common.mapformat import MapData, parse_map_file
+from iron_front.common.protocol import Announce, Intent, StateDelta, encode, read_message
+
+log = logging.getLogger("iron_front.client.game.session")
+
+MOVE_SEND_HZ = 20
+FRAME_RATE = 60
+WINDOW_SIZE = (480, 240)
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+DEFAULT_MAP_PATH = REPO_ROOT / "content" / "maps" / "proving_ground.map"
+MAP_PATH = Path(os.environ.get("IRON_FRONT_MAP_PATH", DEFAULT_MAP_PATH))
+"""Same env var the server uses. No per-connection map handshake yet --
+the client just assumes the same default the server does; multi-map
+support needs the server to tell the client which map to load, a
+follow-up once more than one map exists."""
+
+DEFAULT_SOUNDS_DIR = REPO_ROOT / "sounds"
+SOUNDS_DIR = Path(os.environ.get("IRON_FRONT_SOUNDS_DIR", DEFAULT_SOUNDS_DIR))
+"""Raw sound assets aren't packed yet (README §7a) -- loaded directly
+from this directory by filename for now."""
+
+
+@dataclass
+class OwnState:
+    entity_id: int
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+    facing: float = 0.0
+
+
+class GameSession:
+    def __init__(
+        self,
+        network: Any,
+        reader: Any,
+        writer: Any,
+        entity_id: int,
+        start_x: float,
+        start_y: float,
+        start_z: float,
+        keymap: KeyMap,
+        speech: SpeechEngine | None,
+        map_data: MapData,
+        sounds_dir: Path = SOUNDS_DIR,
+    ) -> None:
+        self.network = network
+        self.reader = reader
+        self.writer = writer
+        self.own = OwnState(entity_id=entity_id, x=start_x, y=start_y, z=start_z)
+        self.keymap = keymap
+        self.speech = speech
+        self.map_data = map_data
+        self.sounds_dir = sounds_dir
+        self.entities: dict[int, dict] = {}
+        self.incoming: queue.Queue = queue.Queue()
+        self.engine: AudioEngine | None = None
+        self.pool: SoundPool | None = None
+        self._running = False
+
+    # -- networking -------------------------------------------------------
+
+    def start_networking(self) -> None:
+        self.network.submit(self._reader_loop())
+
+    async def _reader_loop(self) -> None:
+        while True:
+            message = await read_message(self.reader)
+            if message is None:
+                self.incoming.put(None)
+                return
+            self.incoming.put(message)
+
+    def send_intent(self, intent: Intent) -> None:
+        writer = self.writer
+
+        async def _send() -> None:
+            writer.write(encode(intent))
+            await writer.drain()
+
+        self.network.submit(_send())
+
+    # -- message handling (pure-ish: only touches engine/pool/speech,
+    # all injectable, no pygame/socket calls -- fully unit-testable) -----
+
+    def process_message(self, message: StateDelta | Announce | Intent) -> None:
+        if isinstance(message, StateDelta):
+            self.entities = {e["id"]: e for e in message.entities}
+            own = self.entities.get(self.own.entity_id)
+            if own is not None:
+                self.own.x, self.own.y, self.own.z = own["x"], own["y"], own["z"]
+                self.own.facing = own["facing"]
+            for event in message.events:
+                self._handle_event(event)
+        elif isinstance(message, Announce):
+            self._handle_announce(message)
+
+    def _handle_event(self, event: dict) -> None:
+        etype = event.get("type")
+        if etype == "footstep":
+            self._play_footstep(event)
+        elif etype == "death":
+            self._speak(f"Entity {event['entity_id']} was eliminated.", Priority.COMBAT)
+        elif etype == "respawn" and event.get("entity_id") == self.own.entity_id:
+            self._speak("You have respawned.", Priority.COMBAT)
+
+    def _play_footstep(self, event: dict) -> None:
+        if self.engine is None:
+            return
+        entity = self.entities.get(event.get("entity_id"))
+        if entity is None:
+            return
+        tiletype = event.get("tiletype") or "default"
+        try:
+            self.engine.play(
+                str(self.sounds_dir / f"footstep_{tiletype}.wav"),
+                SoundCategory.MOVEMENT,
+                position=(entity["x"], entity["y"], entity["z"]),
+                loop=False,
+            )
+        except Exception:
+            # Content pipeline (README §7/§7a) isn't built yet -- a
+            # footstep_<tiletype>.wav for every map tiletype may not
+            # exist on disk. Missing/bad audio shouldn't crash the game.
+            log.warning("could not play footstep sound for tiletype %r", tiletype, exc_info=True)
+
+    def _handle_announce(self, announce: Announce) -> None:
+        if announce.kind == "auth_error":
+            self._speak(announce.text, Priority.NORMAL)
+
+    def _speak(self, text: str, priority: Priority = Priority.NORMAL) -> None:
+        if self.speech is not None:
+            self.speech.output(text, priority=priority)
+
+    # -- input --------------------------------------------------------
+
+    def handle_keydown(self, pg_key: int) -> None:
+        key_name = key_name_for_event(pg_key)
+        if key_name is None:
+            return
+        action = self.keymap.action_for_key(key_name)
+
+        if action is Action.MENU:
+            self._running = False
+            return
+        if action is Action.WHERE_AM_I:
+            info = describe_location(
+                self.map_data, self.own.x, self.own.y, self.own.z, self.own.facing
+            )
+            self._speak(location_to_speech(info))
+            return
+        if action is Action.RADAR_PROBE:
+            result = radar_probe(self.map_data, self.own.x, self.own.y, self.own.facing)
+            if result.hit:
+                self._speak(f"{result.tiletype}, {result.distance} meters")
+            else:
+                self._speak("Nothing in range.")
+            return
+
+        intent = intent_for_key_press(key_name, self.keymap, self.own.facing)
+        if intent is not None:
+            self.send_intent(intent)
+
+    def poll_and_send_movement(self, pressed: Any) -> None:
+        held = held_key_names(pressed)
+        intent = move_intent_for_held_keys(held, self.keymap, self.own.facing)
+        if intent is not None:
+            self.send_intent(intent)
+
+    # -- main loop ------------------------------------------------------
+
+    def run(self) -> None:
+        from iron_front.client.dll_bootstrap import bootstrap
+
+        bootstrap()
+
+        pygame.init()
+        pygame.display.set_mode(WINDOW_SIZE)
+        pygame.display.set_caption("Iron Front")
+
+        self.engine = AudioEngine()
+        self.engine.init()
+        self.pool = SoundPool(self.engine)
+
+        self.start_networking()
+        self._running = True
+        clock = pygame.time.Clock()
+        last_move_send = 0.0
+
+        try:
+            while self._running:
+                for pg_event in pygame.event.get():
+                    if pg_event.type == pygame.QUIT:
+                        self._running = False
+                    elif pg_event.type == pygame.KEYDOWN:
+                        self.handle_keydown(pg_event.key)
+
+                self._drain_incoming()
+
+                now = time.monotonic()
+                if now - last_move_send >= 1 / MOVE_SEND_HZ:
+                    self.poll_and_send_movement(pygame.key.get_pressed())
+                    last_move_send = now
+
+                self.engine.set_listener_position(
+                    self.own.x, self.own.y, self.own.z, facing_deg=self.own.facing
+                )
+                self.engine.update()
+                sync_ambience(self.pool, self.map_data, self.own.x, self.own.y, self.own.z)
+
+                clock.tick(FRAME_RATE)
+        finally:
+            self._cleanup()
+
+    def _drain_incoming(self) -> None:
+        while True:
+            try:
+                message = self.incoming.get_nowait()
+            except queue.Empty:
+                return
+            if message is None:
+                self._running = False
+                return
+            self.process_message(message)
+
+    def _cleanup(self) -> None:
+        if self.pool is not None:
+            for key in list(self.pool.active_keys):
+                self.pool.stop(key)
+        if self.engine is not None:
+            self.engine.close()
+        pygame.quit()
+
+        writer = self.writer
+
+        async def _close() -> None:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass  # connection may already be gone (server-initiated disconnect)
+
+        self.network.submit(_close())
+
+
+def run_game_session(
+    network: Any,
+    reader: Any,
+    writer: Any,
+    entity_id: int,
+    start_x: float,
+    start_y: float,
+    start_z: float,
+    speech: SpeechEngine | None,
+    keymap: KeyMap | None = None,
+) -> None:
+    map_data = parse_map_file(str(MAP_PATH))
+    session = GameSession(
+        network=network,
+        reader=reader,
+        writer=writer,
+        entity_id=entity_id,
+        start_x=start_x,
+        start_y=start_y,
+        start_z=start_z,
+        keymap=keymap or KeyMap(),
+        speech=speech,
+        map_data=map_data,
+    )
+    session.run()
