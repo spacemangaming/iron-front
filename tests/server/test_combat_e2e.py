@@ -6,14 +6,15 @@ from __future__ import annotations
 import asyncio
 import uuid
 
-from iron_front.common.protocol import Intent, StateDelta, encode, read_message
+from iron_front.common.crypto import SecureChannel, read_secure_message, send_secure_message
+from iron_front.common.protocol import Intent, StateDelta
 from iron_front.server.db.repo.players import PlayerRepo
 from iron_front.server.db.repo.stats import StatsRepo
 from iron_front.server.entity import EntityState
 from tests.server.test_end_to_end import _register
 
 
-async def _drain_events(reader, duration: float = 0.4) -> list[dict]:
+async def _drain_events(reader, channel: SecureChannel, duration: float = 0.4) -> list[dict]:
     """Read StateDeltas for a fixed wall-clock window, returning the union
     of their events. The tick loop broadcasts at 20Hz *unconditionally*
     (even with nothing to report), so a "wait until quiet" strategy would
@@ -30,7 +31,7 @@ async def _drain_events(reader, duration: float = 0.4) -> list[dict]:
         if remaining <= 0:
             return events
         try:
-            message = await asyncio.wait_for(read_message(reader), timeout=remaining)
+            message = await asyncio.wait_for(read_secure_message(reader, channel), timeout=remaining)
         except TimeoutError:
             return events
         assert isinstance(message, StateDelta)
@@ -44,8 +45,8 @@ async def test_one_player_kills_another_and_respawns_with_stats(
     name_a = f"e2e_{uuid.uuid4().hex[:12]}"
     name_b = f"e2e_{uuid.uuid4().hex[:12]}"
 
-    reader_a, writer_a, welcome_a = await _register(port, name_a)
-    reader_b, writer_b, welcome_b = await _register(port, name_b)
+    reader_a, writer_a, channel_a, welcome_a = await _register(port, name_a)
+    reader_b, writer_b, channel_b, welcome_b = await _register(port, name_b)
     id_a, id_b = welcome_a.data["entity_id"], welcome_b.data["entity_id"]
 
     try:
@@ -63,12 +64,12 @@ async def test_one_player_kills_another_and_respawns_with_stats(
         died = False
         respawned = False
         for _ in range(15):
-            writer_a.write(encode(Intent(kind="fire")))
-            await writer_a.drain()
+            await send_secure_message(writer_a, Intent(kind="fire"), channel_a)
             # both readers drain concurrently so b's buffer doesn't fall
             # behind and create write backpressure on the server side.
             events, _ = await asyncio.gather(
-                _drain_events(reader_a, duration=0.4), _drain_events(reader_b, duration=0.4)
+                _drain_events(reader_a, channel_a, duration=0.4),
+                _drain_events(reader_b, channel_b, duration=0.4),
             )
             if any(ev["type"] == "death" and ev["entity_id"] == id_b for ev in events):
                 died = True
@@ -118,8 +119,8 @@ async def test_shot_fired_event_emitted_on_both_hit_and_miss(running_server, db_
     name_a = f"e2e_{uuid.uuid4().hex[:12]}"
     name_b = f"e2e_{uuid.uuid4().hex[:12]}"
 
-    reader_a, writer_a, welcome_a = await _register(port, name_a)
-    _reader_b, writer_b, welcome_b = await _register(port, name_b)
+    reader_a, writer_a, channel_a, welcome_a = await _register(port, name_a)
+    _reader_b, writer_b, _channel_b, welcome_b = await _register(port, name_b)
     id_a, id_b = welcome_a.data["entity_id"], welcome_b.data["entity_id"]
 
     try:
@@ -128,9 +129,8 @@ async def test_shot_fired_event_emitted_on_both_hit_and_miss(running_server, db_
 
         # Fire with b far out of range/facing -- guaranteed miss.
         entity_a.facing = 0.0
-        writer_a.write(encode(Intent(kind="fire")))
-        await writer_a.drain()
-        miss_events = await _drain_events(reader_a, duration=0.4)
+        await send_secure_message(writer_a, Intent(kind="fire"), channel_a)
+        miss_events = await _drain_events(reader_a, channel_a, duration=0.4)
         miss_shots = [ev for ev in miss_events if ev["type"] == "shot_fired"]
         assert len(miss_shots) == 1
         assert miss_shots[0]["entity_id"] == id_a
@@ -141,9 +141,8 @@ async def test_shot_fired_event_emitted_on_both_hit_and_miss(running_server, db_
         # (wait out the weapon's fire_interval cooldown from the first shot)
         entity_b.x, entity_b.y = entity_a.x, entity_a.y + 5.0
         await asyncio.sleep(0.4)
-        writer_a.write(encode(Intent(kind="fire")))
-        await writer_a.drain()
-        hit_events = await _drain_events(reader_a, duration=0.4)
+        await send_secure_message(writer_a, Intent(kind="fire"), channel_a)
+        hit_events = await _drain_events(reader_a, channel_a, duration=0.4)
         hit_shots = [ev for ev in hit_events if ev["type"] == "shot_fired"]
         assert len(hit_shots) == 1, "a landed hit must still emit shot_fired"
         assert any(ev["type"] == "damage" for ev in hit_events)

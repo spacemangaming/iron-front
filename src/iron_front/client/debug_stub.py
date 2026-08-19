@@ -20,15 +20,22 @@ from iron_front.client.dll_bootstrap import bootstrap
 
 bootstrap()  # must run before any ctypes-backed import (pyfmodex, SRAL)
 
-from iron_front.common.protocol import Announce, Intent, encode, read_message
+from iron_front.common.crypto import (
+    SecureChannel,
+    generate_keypair,
+    perform_handshake,
+    read_secure_message,
+    send_secure_message,
+)
+from iron_front.common.protocol import Announce, Intent
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("iron_front.client.debug_stub")
 
 
-async def listen(reader: asyncio.StreamReader) -> None:
+async def listen(reader: asyncio.StreamReader, channel: SecureChannel) -> None:
     while True:
-        message = await read_message(reader)
+        message = await read_secure_message(reader, channel)
         if message is None:
             log.info("server closed connection")
             return
@@ -41,23 +48,22 @@ async def listen(reader: asyncio.StreamReader) -> None:
 async def run(host: str, port: int, username: str | None, password: str) -> None:
     reader, writer = await asyncio.open_connection(host, port)
     log.info("connected to %s:%d", host, port)
+    channel = await perform_handshake(reader, writer, generate_keypair())
 
     username = username or f"guest_{uuid.uuid4().hex[:8]}"
-    writer.write(
-        encode(
-            Intent(
-                kind="register",
-                data={"username": username, "email": f"{username}@example.com", "password": password},
-            )
-        )
+    await send_secure_message(
+        writer,
+        Intent(
+            kind="register",
+            data={"username": username, "email": f"{username}@example.com", "password": password},
+        ),
+        channel,
     )
-    await writer.drain()
 
-    listen_task = asyncio.create_task(listen(reader))
+    listen_task = asyncio.create_task(listen(reader, channel))
 
     # Demo: nudge position once so the tick loop has something to broadcast.
-    writer.write(encode(Intent(kind="move", data={"dx": 1.0, "dy": 0.0})))
-    await writer.drain()
+    await send_secure_message(writer, Intent(kind="move", data={"dx": 1.0, "dy": 0.0}), channel)
 
     await listen_task
     writer.close()

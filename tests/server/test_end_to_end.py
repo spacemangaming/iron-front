@@ -8,58 +8,68 @@ import uuid
 
 import pytest
 
-from iron_front.common.protocol import Announce, Intent, StateDelta, encode, read_message
+from iron_front.common.crypto import (
+    SecureChannel,
+    generate_keypair,
+    perform_handshake,
+    read_secure_message,
+    send_secure_message,
+)
+from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.server.db.repo.players import PlayerRepo
 
 
-async def _connect(port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-    return await asyncio.open_connection("127.0.0.1", port)
+async def _connect(
+    port: int,
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter, SecureChannel]:
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    channel = await perform_handshake(reader, writer, generate_keypair())
+    return reader, writer, channel
 
 
 async def _register(port: int, username: str) -> tuple[
-    asyncio.StreamReader, asyncio.StreamWriter, Announce
+    asyncio.StreamReader, asyncio.StreamWriter, SecureChannel, Announce
 ]:
-    reader, writer = await _connect(port)
-    writer.write(
-        encode(
-            Intent(
-                kind="register",
-                data={"username": username, "email": f"{username}@x.com", "password": "pw"},
-            )
-        )
+    reader, writer, channel = await _connect(port)
+    await send_secure_message(
+        writer,
+        Intent(
+            kind="register",
+            data={"username": username, "email": f"{username}@x.com", "password": "pw"},
+        ),
+        channel,
     )
-    await writer.drain()
-    welcome = await asyncio.wait_for(read_message(reader), timeout=5)
+    welcome = await asyncio.wait_for(read_secure_message(reader, channel), timeout=5)
     assert isinstance(welcome, Announce) and welcome.kind == "welcome"
-    return reader, writer, welcome
+    return reader, writer, channel, welcome
 
 
 async def test_register_move_receive_state_delta(running_server, db_session):
     _, port = running_server
     username = f"e2e_{uuid.uuid4().hex[:12]}"
 
-    reader, writer = await _connect(port)
+    reader, writer, channel = await _connect(port)
     try:
-        writer.write(
-            encode(
-                Intent(
-                    kind="register",
-                    data={"username": username, "email": f"{username}@x.com", "password": "pw"},
-                )
-            )
+        await send_secure_message(
+            writer,
+            Intent(
+                kind="register",
+                data={"username": username, "email": f"{username}@x.com", "password": "pw"},
+            ),
+            channel,
         )
-        await writer.drain()
 
-        welcome = await asyncio.wait_for(read_message(reader), timeout=5)
+        welcome = await asyncio.wait_for(read_secure_message(reader, channel), timeout=5)
         assert isinstance(welcome, Announce)
         assert welcome.kind == "welcome"
         assert "entity_id" in welcome.data
         start_x = welcome.data["x"]
 
-        writer.write(encode(Intent(kind="move", data={"dx": 1.0, "dy": 0.0})))
-        await writer.drain()
+        await send_secure_message(
+            writer, Intent(kind="move", data={"dx": 1.0, "dy": 0.0}), channel
+        )
 
-        state = await asyncio.wait_for(read_message(reader), timeout=5)
+        state = await asyncio.wait_for(read_secure_message(reader, channel), timeout=5)
         assert isinstance(state, StateDelta)
         entity_id = welcome.data["entity_id"]
         moved = next(e for e in state.entities if e["id"] == entity_id)
@@ -85,14 +95,13 @@ async def test_login_with_wrong_password_gets_auth_error(running_server, db_sess
     username = f"e2e_{uuid.uuid4().hex[:12]}"
     player = await PlayerRepo(db_session).create(username, f"{username}@x.com", "correct")
 
-    reader, writer = await _connect(port)
+    reader, writer, channel = await _connect(port)
     try:
-        writer.write(
-            encode(Intent(kind="login", data={"username": username, "password": "wrong"}))
+        await send_secure_message(
+            writer, Intent(kind="login", data={"username": username, "password": "wrong"}), channel
         )
-        await writer.drain()
 
-        response = await asyncio.wait_for(read_message(reader), timeout=5)
+        response = await asyncio.wait_for(read_secure_message(reader, channel), timeout=5)
         assert isinstance(response, Announce)
         assert response.kind == "auth_error"
     finally:
@@ -108,25 +117,23 @@ async def test_duplicate_registration_gets_auth_error_then_can_retry_login(
     username = f"e2e_{uuid.uuid4().hex[:12]}"
     player = await PlayerRepo(db_session).create(username, f"{username}@x.com", "correct")
 
-    reader, writer = await _connect(port)
+    reader, writer, channel = await _connect(port)
     try:
-        writer.write(
-            encode(
-                Intent(
-                    kind="register",
-                    data={"username": username, "email": "x@x.com", "password": "whatever"},
-                )
-            )
+        await send_secure_message(
+            writer,
+            Intent(
+                kind="register",
+                data={"username": username, "email": "x@x.com", "password": "whatever"},
+            ),
+            channel,
         )
-        await writer.drain()
-        first = await asyncio.wait_for(read_message(reader), timeout=5)
+        first = await asyncio.wait_for(read_secure_message(reader, channel), timeout=5)
         assert isinstance(first, Announce) and first.kind == "auth_error"
 
-        writer.write(
-            encode(Intent(kind="login", data={"username": username, "password": "correct"}))
+        await send_secure_message(
+            writer, Intent(kind="login", data={"username": username, "password": "correct"}), channel
         )
-        await writer.drain()
-        second = await asyncio.wait_for(read_message(reader), timeout=5)
+        second = await asyncio.wait_for(read_secure_message(reader, channel), timeout=5)
         assert isinstance(second, Announce) and second.kind == "welcome"
     finally:
         writer.close()
@@ -143,12 +150,12 @@ async def test_interest_management_filters_and_updates_over_the_wire(running_ser
     name_a = f"e2e_{uuid.uuid4().hex[:12]}"
     name_b = f"e2e_{uuid.uuid4().hex[:12]}"
 
-    reader_a, writer_a, welcome_a = await _register(port, name_a)
-    reader_b, writer_b, welcome_b = await _register(port, name_b)
+    reader_a, writer_a, channel_a, welcome_a = await _register(port, name_a)
+    reader_b, writer_b, channel_b, welcome_b = await _register(port, name_b)
     id_a, id_b = welcome_a.data["entity_id"], welcome_b.data["entity_id"]
 
     try:
-        state_a = await asyncio.wait_for(read_message(reader_a), timeout=5)
+        state_a = await asyncio.wait_for(read_secure_message(reader_a, channel_a), timeout=5)
         assert isinstance(state_a, StateDelta)
         assert {e["id"] for e in state_a.entities} == {id_a}  # b is out of range
 
@@ -158,8 +165,8 @@ async def test_interest_management_filters_and_updates_over_the_wire(running_ser
         entity_b = server_obj.world.entities[id_b]
         entity_b.x, entity_b.y = entity_a.x + 5.0, entity_a.y
 
-        state_a2 = await asyncio.wait_for(read_message(reader_a), timeout=5)
-        state_b2 = await asyncio.wait_for(read_message(reader_b), timeout=5)
+        state_a2 = await asyncio.wait_for(read_secure_message(reader_a, channel_a), timeout=5)
+        state_b2 = await asyncio.wait_for(read_secure_message(reader_b, channel_b), timeout=5)
         assert {e["id"] for e in state_a2.entities} == {id_a, id_b}
         assert {e["id"] for e in state_b2.entities} == {id_a, id_b}
     finally:

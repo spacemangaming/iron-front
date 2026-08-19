@@ -32,8 +32,9 @@ from iron_front.client.game.pygame_keys import held_key_names, key_name_for_even
 from iron_front.client.speech.tts import Priority, SpeechEngine
 from iron_front.client.ui.input_loop import intent_for_key_press, move_intent_for_held_keys
 from iron_front.client.ui.keymap import Action, KeyMap
+from iron_front.common.crypto import SecureChannel, read_secure_message, send_secure_message
 from iron_front.common.mapformat import MapData, parse_map_file
-from iron_front.common.protocol import Announce, Intent, StateDelta, encode, read_message
+from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.common.soundmap import SoundRegistry
 
 log = logging.getLogger("iron_front.client.game.session")
@@ -80,6 +81,7 @@ class GameSession:
         network: Any,
         reader: Any,
         writer: Any,
+        channel: SecureChannel,
         entity_id: int,
         start_x: float,
         start_y: float,
@@ -93,6 +95,7 @@ class GameSession:
         self.network = network
         self.reader = reader
         self.writer = writer
+        self.channel = channel
         self.own = OwnState(entity_id=entity_id, x=start_x, y=start_y, z=start_z)
         self.keymap = keymap
         self.speech = speech
@@ -112,7 +115,7 @@ class GameSession:
 
     async def _reader_loop(self) -> None:
         while True:
-            message = await read_message(self.reader)
+            message = await read_secure_message(self.reader, self.channel)
             if message is None:
                 self.incoming.put(None)
                 return
@@ -120,10 +123,10 @@ class GameSession:
 
     def send_intent(self, intent: Intent) -> None:
         writer = self.writer
+        channel = self.channel
 
         async def _send() -> None:
-            writer.write(encode(intent))
-            await writer.drain()
+            await send_secure_message(writer, intent, channel)
 
         self.network.submit(_send())
 
@@ -365,6 +368,7 @@ def run_game_session(
     network: Any,
     reader: Any,
     writer: Any,
+    channel: SecureChannel,
     entity_id: int,
     start_x: float,
     start_y: float,
@@ -377,6 +381,7 @@ def run_game_session(
         network=network,
         reader=reader,
         writer=writer,
+        channel=channel,
         entity_id=entity_id,
         start_x=start_x,
         start_y=start_y,

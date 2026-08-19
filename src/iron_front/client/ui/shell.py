@@ -19,7 +19,14 @@ from collections.abc import Callable, Coroutine
 from typing import Any
 
 from iron_front.client.speech.tts import Priority, SpeechEngine
-from iron_front.common.protocol import Announce, Intent, encode, read_message
+from iron_front.common.crypto import (
+    SecureChannel,
+    generate_keypair,
+    perform_handshake,
+    read_secure_message,
+    send_secure_message,
+)
+from iron_front.common.protocol import Announce, Intent
 
 try:
     import wx
@@ -49,23 +56,25 @@ class NetworkThread(threading.Thread):
 
 async def authenticate(
     host: str, port: int, kind: str, username: str, password: str
-) -> tuple[Any, Any, Announce | None]:
-    """kind is "login" or "register". Returns (reader, writer, response) --
-    caller owns the connection afterward on success."""
+) -> tuple[Any, Any, SecureChannel, Announce | None]:
+    """kind is "login" or "register". Returns (reader, writer, channel,
+    response) -- caller owns the connection afterward on success. The
+    handshake runs before any protocol message, since register/login
+    intents carry passwords in cleartext otherwise."""
     reader, writer = await asyncio.open_connection(host, port)
+    channel = await perform_handshake(reader, writer, generate_keypair())
     data = {"username": username, "password": password}
     if kind == "register":
         data["email"] = f"{username}@example.com"
-    writer.write(encode(Intent(kind=kind, data=data)))
-    await writer.drain()
-    response = await read_message(reader)
-    return reader, writer, response
+    await send_secure_message(writer, Intent(kind=kind, data=data), channel)
+    response = await read_secure_message(reader, channel)
+    return reader, writer, channel, response
 
 
-LoginSuccessCallback = Callable[[Any, Any, int, float, float, float], None]
-"""Called with (reader, writer, entity_id, x, y, z) once a login/register
-succeeds and the caller (main()) should take over -- e.g. to launch the
-game session."""
+LoginSuccessCallback = Callable[[Any, Any, SecureChannel, int, float, float, float], None]
+"""Called with (reader, writer, channel, entity_id, x, y, z) once a
+login/register succeeds and the caller (main()) should take over -- e.g.
+to launch the game session."""
 
 if WX_AVAILABLE:
 
@@ -164,6 +173,7 @@ if WX_AVAILABLE:
             self.on_success = on_success
             self.reader = None
             self.writer = None
+            self.channel: SecureChannel | None = None
 
             panel = wx.Panel(self)
             sizer = wx.BoxSizer(wx.VERTICAL)
@@ -217,7 +227,7 @@ if WX_AVAILABLE:
 
         def _on_auth_done(self, future: asyncio.Future) -> None:
             try:
-                reader, writer, response = future.result()
+                reader, writer, channel, response = future.result()
             except OSError as exc:
                 self._set_status(f"Connection failed: {exc}")
                 self._speak("Connection failed.")
@@ -228,13 +238,14 @@ if WX_AVAILABLE:
                 self._speak(f"Login failed: {response.text}")
                 return
             if isinstance(response, Announce) and response.kind == "welcome":
-                self.reader, self.writer = reader, writer
+                self.reader, self.writer, self.channel = reader, writer, channel
                 self._set_status("Connected.")
                 self._speak("Connected. Welcome to Iron Front.")
                 if self.on_success is not None:
                     self.on_success(
                         reader,
                         writer,
+                        channel,
                         response.data["entity_id"],
                         response.data["x"],
                         response.data["y"],
@@ -271,8 +282,10 @@ def main(host: str = "127.0.0.1", port: int = 8765) -> None:
 
     login_result: dict[str, Any] = {}
 
-    def on_login_success(reader, writer, entity_id, x, y, z) -> None:
-        login_result.update(reader=reader, writer=writer, entity_id=entity_id, x=x, y=y, z=z)
+    def on_login_success(reader, writer, channel, entity_id, x, y, z) -> None:
+        login_result.update(
+            reader=reader, writer=writer, channel=channel, entity_id=entity_id, x=x, y=y, z=z
+        )
         wx.GetApp().ExitMainLoop()
 
     frame = MainMenuFrame(network, speech, host, port, on_success=on_login_success)
@@ -289,6 +302,7 @@ def main(host: str = "127.0.0.1", port: int = 8765) -> None:
             network,
             login_result["reader"],
             login_result["writer"],
+            login_result["channel"],
             login_result["entity_id"],
             login_result["x"],
             login_result["y"],

@@ -17,8 +17,15 @@ import time
 import uuid
 from pathlib import Path
 
+from iron_front.common.crypto import (
+    SecureChannel,
+    generate_keypair,
+    perform_handshake,
+    read_secure_message,
+    send_secure_message,
+)
 from iron_front.common.mapformat import parse_map_file
-from iron_front.common.protocol import Announce, Intent, StateDelta, encode, read_message
+from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.server.combat.damage import apply_damage, respawn
 from iron_front.server.combat.weapon import WeaponState, load_weapon_config, resolve_hitscan
 from iron_front.server.db.repo.players import PlayerRepo, UsernameTakenError
@@ -54,17 +61,17 @@ class Server:
         self.world = World(map_data=parse_map_file(str(map_path)))
         self.default_weapon = load_weapon_config(str(weapon_path))
         self.weapon_states: dict[int, WeaponState] = {}
-        self.clients: dict[int, asyncio.StreamWriter] = {}
+        self.clients: dict[int, tuple[asyncio.StreamWriter, SecureChannel]] = {}
         self.interest = InterestGrid()
         self._pending_events: list[dict] = []
         self._tick_task: asyncio.Task | None = None
 
     async def _authenticate(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, channel: SecureChannel
     ) -> uuid.UUID | None:
         """Wait for a register/login intent; returns the player id on success."""
         while True:
-            message = await read_message(reader)
+            message = await read_secure_message(reader, channel)
             if message is None or not isinstance(message, Intent):
                 return None
             if message.kind not in ("register", "login"):
@@ -79,16 +86,18 @@ class Server:
                     try:
                         player = await repo.create(username, email, password)
                     except UsernameTakenError:
-                        writer.write(encode(Announce(kind="auth_error", text="username taken")))
-                        await writer.drain()
+                        await send_secure_message(
+                            writer, Announce(kind="auth_error", text="username taken"), channel
+                        )
                         continue
                 else:
                     player = await repo.authenticate(username, password)
                     if player is None:
-                        writer.write(
-                            encode(Announce(kind="auth_error", text="invalid credentials"))
+                        await send_secure_message(
+                            writer,
+                            Announce(kind="auth_error", text="invalid credentials"),
+                            channel,
                         )
-                        await writer.drain()
                         continue
                 await SessionRepo(session).start(player.id)
             return player.id
@@ -97,33 +106,36 @@ class Server:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         peer = writer.get_extra_info("peername")
-        player_id = await self._authenticate(reader, writer)
+        # Handshake first, before any protocol message -- register/login
+        # intents carry passwords, so auth itself must be encrypted too.
+        channel = await perform_handshake(reader, writer, generate_keypair())
+
+        player_id = await self._authenticate(reader, writer, channel)
         if player_id is None:
             writer.close()
             return
 
         entity = self.world.spawn(player_id=str(player_id))
         self.weapon_states[entity.entity_id] = WeaponState(config=self.default_weapon)
-        self.clients[entity.entity_id] = writer
+        self.clients[entity.entity_id] = (writer, channel)
         log.info("player %s connected from %s as entity %d", player_id, peer, entity.entity_id)
-        writer.write(
-            encode(
-                Announce(
-                    kind="welcome",
-                    data={
-                        "entity_id": entity.entity_id,
-                        "x": entity.x,
-                        "y": entity.y,
-                        "z": entity.z,
-                    },
-                )
-            )
+        await send_secure_message(
+            writer,
+            Announce(
+                kind="welcome",
+                data={
+                    "entity_id": entity.entity_id,
+                    "x": entity.x,
+                    "y": entity.y,
+                    "z": entity.z,
+                },
+            ),
+            channel,
         )
-        await writer.drain()
 
         try:
             while True:
-                message = await read_message(reader)
+                message = await read_secure_message(reader, channel)
                 if message is None:
                     break
                 if isinstance(message, Intent):
@@ -231,7 +243,7 @@ class Server:
                 continue
 
             self.interest.rebuild(self.world.entities.values())
-            for viewer_id, writer in list(self.clients.items()):
+            for viewer_id, (writer, channel) in list(self.clients.items()):
                 viewer = self.world.entities.get(viewer_id)
                 if viewer is None:
                     continue
@@ -241,8 +253,7 @@ class Server:
                     entities=[e.to_state() for e in visible],
                     events=[ev for ev in events if ev.get("entity_id") in visible_ids],
                 )
-                writer.write(encode(state))
-                await writer.drain()
+                await send_secure_message(writer, state, channel)
 
     async def start(self, host: str = HOST, port: int = PORT) -> asyncio.Server:
         """Bind and start listening/ticking without blocking (used by tests)."""

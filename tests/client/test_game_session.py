@@ -51,6 +51,7 @@ def session(tmp_path):
         network=FakeNetwork(),
         reader=MagicMock(),
         writer=MagicMock(),
+        channel=MagicMock(),
         entity_id=1,
         start_x=5.0,
         start_y=5.0,
@@ -288,8 +289,9 @@ def test_auth_error_announce_is_spoken(session):
 
 def test_speak_is_a_no_op_with_no_speech_engine():
     session = GameSession(
-        network=FakeNetwork(), reader=MagicMock(), writer=MagicMock(), entity_id=1,
-        start_x=0, start_y=0, start_z=0, keymap=KeyMap(), speech=None, map_data=parse_map(MAP_TEXT),
+        network=FakeNetwork(), reader=MagicMock(), writer=MagicMock(), channel=MagicMock(),
+        entity_id=1, start_x=0, start_y=0, start_z=0, keymap=KeyMap(), speech=None,
+        map_data=parse_map(MAP_TEXT),
     )
     session._speak("hello")  # must not raise
 

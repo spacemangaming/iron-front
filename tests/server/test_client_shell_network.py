@@ -36,7 +36,7 @@ async def test_authenticate_register_against_real_server(running_server, db_sess
         future = network.submit(
             authenticate("127.0.0.1", port, "register", username, "pw")
         )
-        _reader, writer, response = await asyncio.wrap_future(future)
+        _reader, writer, _channel, response = await asyncio.wrap_future(future)
         assert isinstance(response, Announce)
         assert response.kind == "welcome"
         assert "entity_id" in response.data
@@ -61,7 +61,7 @@ async def test_authenticate_wrong_password_returns_auth_error(running_server, db
         future = network.submit(
             authenticate("127.0.0.1", port, "login", username, "wrong")
         )
-        _, writer, response = await asyncio.wrap_future(future)
+        _, writer, _channel, response = await asyncio.wrap_future(future)
         assert isinstance(response, Announce)
         assert response.kind == "auth_error"
         writer.close()
