@@ -28,7 +28,8 @@ class Action(StrEnum):
     MENU = "menu"
     CHAT_GLOBAL = "chat_global"  # language-channeled, see common/chat.py
     CHAT_LOCAL = "chat_local"  # map chat, proximity-scoped (~100m)
-    CHAT_PRIVATE = "chat_private"  # direct message to one named player
+    # No CHAT_PRIVATE action -- private messages are /pm and /r commands
+    # typed inside the CHAT_GLOBAL box, not a separate keybinding.
     CHANNEL_SELECT = "channel_select"  # pick which language channel chat_global uses
     ONLINE_PLAYERS = "online_players"
     SERVER_UPTIME = "server_uptime"
@@ -51,7 +52,6 @@ DEFAULT_BINDINGS: dict[Action, str] = {
     Action.MENU: "escape",
     Action.CHAT_GLOBAL: "/",
     Action.CHAT_LOCAL: "\\",
-    Action.CHAT_PRIVATE: "t",
     Action.ONLINE_PLAYERS: "f1",
     Action.SERVER_UPTIME: "f2",
     Action.PING: "f3",

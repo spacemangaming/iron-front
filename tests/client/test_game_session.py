@@ -468,28 +468,70 @@ class TestChatAndStatusKeys:
         intent = session.send_intent.call_args[0][0]
         assert intent.data == {"scope": "map", "text": "h"}
 
-    def test_private_chat_key_parses_target_and_message(self, session):
-        session.send_intent = MagicMock()
-        session.handle_keydown(pygame.K_t)
-        assert session.chat_mode is ChatMode.COMPOSE_PRIVATE
-        session.handle_text_input("t")
-        for ch in "bob, hi there":
+    def _type_into_global_compose(self, session, text: str) -> None:
+        session.handle_keydown(pygame.K_SLASH)
+        session.handle_text_input("/")  # suppressed trigger char
+        for ch in text:
             session.handle_text_input(ch)
+
+    def test_pm_command_in_global_box_sends_private_message(self, session):
+        session.send_intent = MagicMock()
+        self._type_into_global_compose(session, "/pm bob hi there")
         session.handle_keydown(pygame.K_RETURN)
         intent = session.send_intent.call_args[0][0]
         assert intent.data == {"scope": "private", "target": "bob", "text": "hi there"}
+        assert session.chat_mode is ChatMode.NONE
 
-    def test_private_chat_without_comma_speaks_format_error_and_does_not_send(self, session):
+    def test_pm_command_without_a_message_speaks_format_error_and_does_not_send(self, session):
         session.send_intent = MagicMock()
-        session.handle_keydown(pygame.K_t)
-        session.handle_text_input("t")
-        for ch in "no comma here":
-            session.handle_text_input(ch)
+        self._type_into_global_compose(session, "/pm bob")
         session.speech.output.reset_mock()
         session.handle_keydown(pygame.K_RETURN)
         session.send_intent.assert_not_called()
-        session.speech.output.assert_called_once()
         assert "Format" in session.speech.output.call_args[0][0]
+
+    def test_r_command_replies_to_the_last_incoming_pm_sender(self, session):
+        session.process_message(
+            Announce(
+                kind="chat",
+                text="Private from bob: yo",
+                data={"scope": "private", "sender": "bob"},
+            )
+        )
+        session.send_intent = MagicMock()
+        self._type_into_global_compose(session, "/r sup")
+        session.handle_keydown(pygame.K_RETURN)
+        intent = session.send_intent.call_args[0][0]
+        assert intent.data == {"scope": "private", "target": "bob", "text": "sup"}
+
+    def test_r_command_ignores_the_senders_own_pm_echo(self, session):
+        # {"scope": "private", "sender": ..., "target": ...} is the
+        # confirmation the *sender* gets back, not an incoming PM --
+        # replying to it must not become possible.
+        session.process_message(
+            Announce(
+                kind="chat",
+                text="Private to alice: hey",
+                data={"scope": "private", "sender": "me", "target": "alice"},
+            )
+        )
+        assert session.last_pm_sender is None
+
+    def test_r_command_with_no_prior_pm_speaks_and_does_not_send(self, session):
+        session.send_intent = MagicMock()
+        self._type_into_global_compose(session, "/r sup")
+        session.speech.output.reset_mock()
+        session.handle_keydown(pygame.K_RETURN)
+        session.send_intent.assert_not_called()
+        assert "No one to reply to" in session.speech.output.call_args[0][0]
+
+    def test_ordinary_text_starting_with_slash_word_is_still_global_chat(self, session):
+        session.send_intent = MagicMock()
+        self._type_into_global_compose(session, "/pmx not a command")
+        session.handle_keydown(pygame.K_RETURN)
+        intent = session.send_intent.call_args[0][0]
+        assert intent.data["scope"] == "global"
+        assert intent.data["text"] == "/pmx not a command"
 
     def test_movement_polling_is_suppressed_while_composing(self, session):
         session.send_intent = MagicMock()

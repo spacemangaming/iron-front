@@ -16,7 +16,6 @@ PYGAME_KEY_TO_NAME: dict[int, str] = {
     pygame.K_r: "r",
     pygame.K_q: "q",
     pygame.K_e: "e",
-    pygame.K_t: "t",
     pygame.K_ESCAPE: "escape",
     pygame.K_SLASH: "/",
     pygame.K_BACKSLASH: "\\",

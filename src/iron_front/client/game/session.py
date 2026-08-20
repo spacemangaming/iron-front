@@ -63,25 +63,24 @@ LOW_HEALTH_THRESHOLD = 25.0
 
 
 class ChatMode(StrEnum):
-    """Text-entry states (README §6 chat: global/language-channeled, map,
-    private). NONE means normal gameplay input; anything else steals
-    keydown/text-input events for composing a message or picking a
-    channel, same idea as a modal dialog but for a window with no real
-    widget tree."""
+    """Text-entry states (README §6 chat: global/language-channeled and
+    map; private messages are commands typed inside the global box, not
+    a separate mode -- see _submit_compose). NONE means normal gameplay
+    input; anything else steals keydown/text-input events for composing
+    a message or picking a channel, same idea as a modal dialog but for
+    a window with no real widget tree."""
 
     NONE = "none"
     COMPOSE_GLOBAL = "compose_global"
     COMPOSE_MAP = "compose_map"
-    COMPOSE_PRIVATE = "compose_private"
     CHANNEL_SELECT = "channel_select"
 
 
 _COMPOSE_PROMPTS: dict[ChatMode, str] = {
     ChatMode.COMPOSE_GLOBAL: "Global chat, {channel} channel. Type your message, "
+    "or /pm player message for a private message, or /r message to reply. "
     "Enter to send, Escape to cancel.",
     ChatMode.COMPOSE_MAP: "Map chat, everyone within 100 meters. Type your message, "
-    "Enter to send, Escape to cancel.",
-    ChatMode.COMPOSE_PRIVATE: "Private message. Type as: username, message. "
     "Enter to send, Escape to cancel.",
 }
 
@@ -143,6 +142,9 @@ class GameSession:
         self.chat_channel: str = DEFAULT_CHANNEL
         self._channel_codes: list[str] = list(LANGUAGE_CHANNELS)
         self._channel_select_index: int = 0
+        self.last_pm_sender: str | None = None
+        """Who /r replies to -- set from an *incoming* private message,
+        never from one we sent ourselves (see _handle_announce)."""
 
     # -- networking -------------------------------------------------------
 
@@ -283,6 +285,12 @@ class GameSession:
 
     def _handle_announce(self, announce: Announce) -> None:
         if announce.kind in ("auth_error", "chat", "chat_error", "online_players", "server_uptime"):
+            if (
+                announce.kind == "chat"
+                and announce.data.get("scope") == "private"
+                and "target" not in announce.data  # not our own sent-message echo
+            ):
+                self.last_pm_sender = announce.data.get("sender")
             self._speak(announce.text, Priority.NORMAL)
         elif announce.kind == "pong":
             sent_at = announce.data.get("sent_at")
@@ -331,9 +339,6 @@ class GameSession:
             return
         if action is Action.CHAT_LOCAL:
             self._start_compose(ChatMode.COMPOSE_MAP)
-            return
-        if action is Action.CHAT_PRIVATE:
-            self._start_compose(ChatMode.COMPOSE_PRIVATE)
             return
         if action is Action.CHANNEL_SELECT:
             self._start_channel_select()
@@ -399,20 +404,42 @@ class GameSession:
         if not text:
             return
         if mode is ChatMode.COMPOSE_GLOBAL:
-            self.send_intent(
-                Intent(kind="chat", data={"scope": "global", "channel": self.chat_channel, "text": text})
-            )
+            self._submit_global_or_command(text)
         elif mode is ChatMode.COMPOSE_MAP:
             self.send_intent(Intent(kind="chat", data={"scope": "map", "text": text}))
-        elif mode is ChatMode.COMPOSE_PRIVATE:
-            target, _, body = text.partition(",")
-            target, body = target.strip(), body.strip()
+
+    def _submit_global_or_command(self, text: str) -> None:
+        """The global chat box doubles as where /pm and /r commands are
+        typed (not a separate compose mode) -- README §6 chat design."""
+        lowered = text.lower()
+        if lowered == "/pm" or lowered.startswith("/pm "):
+            target, _, body = text[len("/pm") :].strip().partition(" ")
+            body = body.strip()
             if not target or not body:
-                self._speak("Format: username, message.")
+                self._speak("Format: /pm player message")
                 return
             self.send_intent(
                 Intent(kind="chat", data={"scope": "private", "target": target, "text": body})
             )
+            return
+        if lowered == "/r" or lowered.startswith("/r "):
+            body = text[len("/r") :].strip()
+            if not self.last_pm_sender:
+                self._speak("No one to reply to.")
+                return
+            if not body:
+                self._speak("Format: /r message")
+                return
+            self.send_intent(
+                Intent(
+                    kind="chat",
+                    data={"scope": "private", "target": self.last_pm_sender, "text": body},
+                )
+            )
+            return
+        self.send_intent(
+            Intent(kind="chat", data={"scope": "global", "channel": self.chat_channel, "text": text})
+        )
 
     def _start_channel_select(self) -> None:
         self.chat_mode = ChatMode.CHANNEL_SELECT
