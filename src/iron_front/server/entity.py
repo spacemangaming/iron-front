@@ -52,6 +52,7 @@ class Entity:
     hp: float = 100.0
     state: EntityState = EntityState.ALIVE
     player_id: str | None = None
+    username: str | None = None
     vz: float = 0.0
     airborne: bool = False
     moved_this_tick: float = field(default=0.0, repr=False)
@@ -103,9 +104,11 @@ class World:
     _next_id: int = 1
     _next_spawn_index: int = 0
 
-    def spawn(self, player_id: str | None = None) -> Entity:
+    def spawn(self, player_id: str | None = None, username: str | None = None) -> Entity:
         x, y, z = self.next_spawn_point()
-        entity = Entity(entity_id=self._next_id, x=x, y=y, z=z, player_id=player_id)
+        entity = Entity(
+            entity_id=self._next_id, x=x, y=y, z=z, player_id=player_id, username=username
+        )
         self.entities[entity.entity_id] = entity
         self._next_id += 1
         return entity

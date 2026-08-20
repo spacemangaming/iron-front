@@ -26,11 +26,13 @@ class Action(StrEnum):
     WHERE_AM_I = "where_am_i"
     RADAR_PROBE = "radar_probe"
     MENU = "menu"
-    CHAT_GLOBAL = "chat_global"
-    CHAT_LOCAL = "chat_local"  # proximity-scoped, ~100m -- not yet implemented server-side
-    ONLINE_PLAYERS = "online_players"  # not yet implemented server-side
-    SERVER_UPTIME = "server_uptime"  # not yet implemented server-side
-    PING = "ping"  # not yet implemented server-side
+    CHAT_GLOBAL = "chat_global"  # language-channeled, see common/chat.py
+    CHAT_LOCAL = "chat_local"  # map chat, proximity-scoped (~100m)
+    CHAT_PRIVATE = "chat_private"  # direct message to one named player
+    CHANNEL_SELECT = "channel_select"  # pick which language channel chat_global uses
+    ONLINE_PLAYERS = "online_players"
+    SERVER_UPTIME = "server_uptime"
+    PING = "ping"
 
 
 DEFAULT_BINDINGS: dict[Action, str] = {
@@ -44,16 +46,16 @@ DEFAULT_BINDINGS: dict[Action, str] = {
     Action.RELOAD: "r",
     Action.JUMP: "space",
     Action.WHERE_AM_I: "f4",
-    Action.RADAR_PROBE: "f5",
+    Action.CHANNEL_SELECT: "f5",
+    Action.RADAR_PROBE: "f6",
     Action.MENU: "escape",
     Action.CHAT_GLOBAL: "/",
     Action.CHAT_LOCAL: "\\",
+    Action.CHAT_PRIVATE: "t",
     Action.ONLINE_PLAYERS: "f1",
     Action.SERVER_UPTIME: "f2",
     Action.PING: "f3",
 }
-
-LOCAL_CHAT_RANGE_METERS = 100.0
 
 LOCK_ON_ASSIST_CONE_DEGREES = 15.0
 """Wider than any weapon's actual firing spread (README §7's roster is

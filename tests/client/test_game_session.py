@@ -11,7 +11,7 @@ import pygame
 import pytest
 
 from iron_front.client.audio.engine import SoundCategory
-from iron_front.client.game.session import GameSession
+from iron_front.client.game.session import ChatMode, GameSession
 from iron_front.client.ui.keymap import KeyMap
 from iron_front.common.mapformat import parse_map
 from iron_front.common.protocol import Announce, StateDelta
@@ -287,6 +287,43 @@ def test_auth_error_announce_is_spoken(session):
     assert "something broke" in session.speech.output.call_args[0][0]
 
 
+def test_chat_announce_is_spoken(session):
+    session.process_message(Announce(kind="chat", text="Global (English) bob: hi"))
+    session.speech.output.assert_called_once()
+    assert "bob: hi" in session.speech.output.call_args[0][0]
+
+
+def test_chat_error_announce_is_spoken(session):
+    session.process_message(Announce(kind="chat_error", text="nobody is not online."))
+    session.speech.output.assert_called_once()
+
+
+def test_online_players_announce_is_spoken(session):
+    session.process_message(Announce(kind="online_players", text="2 players online: a, b"))
+    session.speech.output.assert_called_once()
+
+
+def test_server_uptime_announce_is_spoken(session):
+    session.process_message(
+        Announce(kind="server_uptime", text="Server uptime: 0 hours, 1 minutes, 2 seconds.")
+    )
+    session.speech.output.assert_called_once()
+
+
+def test_pong_announce_speaks_round_trip_time(session):
+    import time
+
+    sent_at = time.monotonic() - 0.05
+    session.process_message(Announce(kind="pong", data={"sent_at": sent_at}))
+    session.speech.output.assert_called_once()
+    assert "milliseconds" in session.speech.output.call_args[0][0]
+
+
+def test_pong_announce_without_sent_at_is_a_no_op(session):
+    session.process_message(Announce(kind="pong", data={}))
+    session.speech.output.assert_not_called()
+
+
 def test_speak_is_a_no_op_with_no_speech_engine():
     session = GameSession(
         network=FakeNetwork(), reader=MagicMock(), writer=MagicMock(), channel=MagicMock(),
@@ -312,7 +349,7 @@ class TestKeydownHandling:
         assert session.network.submitted == []
 
     def test_radar_probe_key_speaks_and_sends_no_intent(self, session):
-        session.handle_keydown(pygame.K_F5)
+        session.handle_keydown(pygame.K_F6)
         session.speech.output.assert_called_once()
         assert session.network.submitted == []
 
@@ -340,6 +377,160 @@ class TestMovementPolling:
     def test_no_keys_held_sends_nothing(self, session):
         session.poll_and_send_movement(_DefaultFalseDict())
         assert session.network.submitted == []
+
+
+class TestChatAndStatusKeys:
+    def test_online_players_key_sends_intent(self, session):
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_F1)
+        intent = session.send_intent.call_args[0][0]
+        assert intent.kind == "online_players"
+
+    def test_server_uptime_key_sends_intent(self, session):
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_F2)
+        intent = session.send_intent.call_args[0][0]
+        assert intent.kind == "server_uptime"
+
+    def test_ping_key_sends_intent_with_timestamp(self, session):
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_F3)
+        intent = session.send_intent.call_args[0][0]
+        assert intent.kind == "ping"
+        assert "sent_at" in intent.data
+
+    def test_global_chat_key_opens_compose_mode_and_speaks_prompt(self, session):
+        session.handle_keydown(pygame.K_SLASH)
+        assert session.chat_mode is ChatMode.COMPOSE_GLOBAL
+        session.speech.output.assert_called_once()
+        assert "Global chat" in session.speech.output.call_args[0][0]
+
+    def test_opening_compose_does_not_leak_the_trigger_key_into_the_buffer(self, session):
+        session.handle_keydown(pygame.K_SLASH)
+        session.handle_text_input("/")  # pygame follows KEYDOWN with TEXTINPUT for the same key
+        assert session.chat_buffer == ""
+
+    def test_typed_text_is_echoed_and_buffered(self, session):
+        session.handle_keydown(pygame.K_SLASH)
+        session.handle_text_input("/")  # suppressed trigger char
+        session.speech.output.reset_mock()
+        session.handle_text_input("h")
+        session.handle_text_input("i")
+        assert session.chat_buffer == "hi"
+        assert session.speech.output.call_count == 2
+
+    def test_enter_submits_global_chat_with_current_channel(self, session):
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_SLASH)
+        session.handle_text_input("/")
+        session.handle_text_input("h")
+        session.handle_text_input("i")
+        session.handle_keydown(pygame.K_RETURN)
+        intent = session.send_intent.call_args[0][0]
+        assert intent.kind == "chat"
+        assert intent.data == {"scope": "global", "channel": "en", "text": "hi"}
+        assert session.chat_mode is ChatMode.NONE
+        assert session.chat_buffer == ""
+
+    def test_escape_cancels_compose(self, session):
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_SLASH)
+        session.handle_text_input("/")
+        session.handle_text_input("h")
+        session.handle_keydown(pygame.K_ESCAPE)
+        assert session.chat_mode is ChatMode.NONE
+        assert session.chat_buffer == ""
+        session.send_intent.assert_not_called()
+
+    def test_backspace_removes_last_character(self, session):
+        session.handle_keydown(pygame.K_SLASH)
+        session.handle_text_input("/")
+        session.handle_text_input("h")
+        session.handle_text_input("i")
+        session.handle_keydown(pygame.K_BACKSPACE)
+        assert session.chat_buffer == "h"
+
+    def test_empty_message_is_not_sent(self, session):
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_SLASH)
+        session.handle_text_input("/")
+        session.handle_keydown(pygame.K_RETURN)
+        session.send_intent.assert_not_called()
+        assert session.chat_mode is ChatMode.NONE
+
+    def test_map_chat_key_opens_compose_and_submits_with_map_scope(self, session):
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_BACKSLASH)
+        assert session.chat_mode is ChatMode.COMPOSE_MAP
+        session.handle_text_input("\\")
+        session.handle_text_input("h")
+        session.handle_keydown(pygame.K_RETURN)
+        intent = session.send_intent.call_args[0][0]
+        assert intent.data == {"scope": "map", "text": "h"}
+
+    def test_private_chat_key_parses_target_and_message(self, session):
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_t)
+        assert session.chat_mode is ChatMode.COMPOSE_PRIVATE
+        session.handle_text_input("t")
+        for ch in "bob, hi there":
+            session.handle_text_input(ch)
+        session.handle_keydown(pygame.K_RETURN)
+        intent = session.send_intent.call_args[0][0]
+        assert intent.data == {"scope": "private", "target": "bob", "text": "hi there"}
+
+    def test_private_chat_without_comma_speaks_format_error_and_does_not_send(self, session):
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_t)
+        session.handle_text_input("t")
+        for ch in "no comma here":
+            session.handle_text_input(ch)
+        session.speech.output.reset_mock()
+        session.handle_keydown(pygame.K_RETURN)
+        session.send_intent.assert_not_called()
+        session.speech.output.assert_called_once()
+        assert "Format" in session.speech.output.call_args[0][0]
+
+    def test_movement_polling_is_suppressed_while_composing(self, session):
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_SLASH)
+        pressed = _DefaultFalseDict({pygame.K_UP: True})
+        session.poll_and_send_movement(pressed)
+        session.send_intent.assert_not_called()
+
+    def test_channel_select_key_opens_selection_mode_and_speaks_current_channel(self, session):
+        session.handle_keydown(pygame.K_F5)
+        assert session.chat_mode is ChatMode.CHANNEL_SELECT
+        session.speech.output.assert_called_once()
+        assert "English" in session.speech.output.call_args[0][0]
+
+    def test_channel_select_down_then_enter_changes_channel(self, session):
+        session.handle_keydown(pygame.K_F5)
+        session.handle_keydown(pygame.K_DOWN)
+        session.handle_keydown(pygame.K_RETURN)
+        assert session.chat_mode is ChatMode.NONE
+        assert session.chat_channel != "en"
+
+    def test_channel_select_escape_leaves_channel_unchanged(self, session):
+        session.handle_keydown(pygame.K_F5)
+        session.handle_keydown(pygame.K_DOWN)
+        session.handle_keydown(pygame.K_ESCAPE)
+        assert session.chat_mode is ChatMode.NONE
+        assert session.chat_channel == "en"
+
+    def test_selected_channel_is_used_for_subsequent_global_chat(self, session):
+        session.handle_keydown(pygame.K_F5)
+        session.handle_keydown(pygame.K_DOWN)
+        session.handle_keydown(pygame.K_RETURN)
+        chosen_channel = session.chat_channel
+
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_SLASH)
+        session.handle_text_input("/")
+        session.handle_text_input("h")
+        session.handle_keydown(pygame.K_RETURN)
+        intent = session.send_intent.call_args[0][0]
+        assert intent.data["channel"] == chosen_channel
 
 
 def test_cleanup_closes_the_connection(session):

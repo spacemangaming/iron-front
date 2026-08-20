@@ -17,6 +17,12 @@ import time
 import uuid
 from pathlib import Path
 
+from iron_front.common.chat import (
+    DEFAULT_CHANNEL,
+    LANGUAGE_CHANNELS,
+    recipients_for_map_chat,
+    resolve_channel,
+)
 from iron_front.common.crypto import (
     SecureChannel,
     generate_keypair,
@@ -62,14 +68,17 @@ class Server:
         self.default_weapon = load_weapon_config(str(weapon_path))
         self.weapon_states: dict[int, WeaponState] = {}
         self.clients: dict[int, tuple[asyncio.StreamWriter, SecureChannel]] = {}
+        self.chat_channels: dict[int, str] = {}
         self.interest = InterestGrid()
         self._pending_events: list[dict] = []
         self._tick_task: asyncio.Task | None = None
+        self.started_at = time.monotonic()
 
     async def _authenticate(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, channel: SecureChannel
-    ) -> uuid.UUID | None:
-        """Wait for a register/login intent; returns the player id on success."""
+    ) -> tuple[uuid.UUID, str] | None:
+        """Wait for a register/login intent; returns (player id, username)
+        on success."""
         while True:
             message = await read_secure_message(reader, channel)
             if message is None or not isinstance(message, Intent):
@@ -100,7 +109,7 @@ class Server:
                         )
                         continue
                 await SessionRepo(session).start(player.id)
-            return player.id
+            return player.id, player.username
 
     async def handle_client(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -110,14 +119,16 @@ class Server:
         # intents carry passwords, so auth itself must be encrypted too.
         channel = await perform_handshake(reader, writer, generate_keypair())
 
-        player_id = await self._authenticate(reader, writer, channel)
-        if player_id is None:
+        auth_result = await self._authenticate(reader, writer, channel)
+        if auth_result is None:
             writer.close()
             return
+        player_id, username = auth_result
 
-        entity = self.world.spawn(player_id=str(player_id))
+        entity = self.world.spawn(player_id=str(player_id), username=username)
         self.weapon_states[entity.entity_id] = WeaponState(config=self.default_weapon)
         self.clients[entity.entity_id] = (writer, channel)
+        self.chat_channels[entity.entity_id] = DEFAULT_CHANNEL
         log.info("player %s connected from %s as entity %d", player_id, peer, entity.entity_id)
         await send_secure_message(
             writer,
@@ -139,17 +150,18 @@ class Server:
                 if message is None:
                     break
                 if isinstance(message, Intent):
-                    self.handle_intent(entity.entity_id, message)
+                    await self.handle_intent(entity.entity_id, message)
         except (ConnectionResetError, asyncio.IncompleteReadError):
             pass
         finally:
             log.info("client disconnected: entity %d", entity.entity_id)
             self.world.despawn(entity.entity_id)
             self.weapon_states.pop(entity.entity_id, None)
+            self.chat_channels.pop(entity.entity_id, None)
             del self.clients[entity.entity_id]
             writer.close()
 
-    def handle_intent(self, entity_id: int, intent: Intent) -> None:
+    async def handle_intent(self, entity_id: int, intent: Intent) -> None:
         if intent.kind == "move":
             result = self.world.apply_move(
                 entity_id,
@@ -169,6 +181,14 @@ class Server:
             self.world.start_jump(entity_id)
         elif intent.kind == "fire":
             self._handle_fire(entity_id)
+        elif intent.kind == "chat":
+            await self._handle_chat(entity_id, intent)
+        elif intent.kind == "online_players":
+            await self._handle_online_players(entity_id)
+        elif intent.kind == "server_uptime":
+            await self._handle_server_uptime(entity_id)
+        elif intent.kind == "ping":
+            await self._handle_ping(entity_id, intent)
 
     def _handle_fire(self, entity_id: int) -> None:
         shooter = self.world.entities.get(entity_id)
@@ -218,6 +238,127 @@ class Server:
             stats = StatsRepo(session)
             await stats.record_kill(uuid.UUID(killer_player_id))
             await stats.record_death(uuid.UUID(victim_player_id))
+
+    # -- chat/social (Phase 1.13) ------------------------------------
+
+    async def _send_announce(self, entity_id: int, announce: Announce) -> None:
+        client = self.clients.get(entity_id)
+        if client is None:
+            return
+        writer, channel = client
+        try:
+            await send_secure_message(writer, announce, channel)
+        except (ConnectionResetError, OSError):
+            pass
+
+    def _entity_id_for_username(self, username: str) -> int | None:
+        target = username.strip().lower()
+        if not target:
+            return None
+        for entity in self.world.entities.values():
+            if (entity.username or "").lower() == target:
+                return entity.entity_id
+        return None
+
+    async def _handle_chat(self, entity_id: int, intent: Intent) -> None:
+        sender = self.world.entities.get(entity_id)
+        if sender is None:
+            return
+        text = str(intent.data.get("text", "")).strip()
+        if not text:
+            return
+        sender_name = sender.username or f"player{entity_id}"
+        scope = intent.data.get("scope")
+
+        if scope == "global":
+            requested = intent.data.get("channel")
+            channel = (
+                resolve_channel(requested)
+                if requested
+                else self.chat_channels.get(entity_id, DEFAULT_CHANNEL)
+            )
+            if channel is None:
+                await self._send_announce(
+                    entity_id,
+                    Announce(kind="chat_error", text=f"Unknown language channel: {requested}"),
+                )
+                return
+            self.chat_channels[entity_id] = channel
+            label = LANGUAGE_CHANNELS[channel]
+            announce = Announce(
+                kind="chat",
+                text=f"Global ({label}) {sender_name}: {text}",
+                data={
+                    "scope": "global",
+                    "channel": channel,
+                    "sender": sender_name,
+                    "sender_id": entity_id,
+                },
+            )
+            for recipient_id, recipient_channel in list(self.chat_channels.items()):
+                if recipient_channel == channel:
+                    await self._send_announce(recipient_id, announce)
+
+        elif scope == "map":
+            announce = Announce(
+                kind="chat",
+                text=f"Map {sender_name}: {text}",
+                data={"scope": "map", "sender": sender_name, "sender_id": entity_id},
+            )
+            for recipient_id in recipients_for_map_chat(self.world.entities, entity_id):
+                await self._send_announce(recipient_id, announce)
+
+        elif scope == "private":
+            target_name = str(intent.data.get("target", "")).strip()
+            target_id = self._entity_id_for_username(target_name)
+            if target_id is None:
+                await self._send_announce(
+                    entity_id, Announce(kind="chat_error", text=f"{target_name} is not online.")
+                )
+                return
+            await self._send_announce(
+                target_id,
+                Announce(
+                    kind="chat",
+                    text=f"Private from {sender_name}: {text}",
+                    data={"scope": "private", "sender": sender_name, "sender_id": entity_id},
+                ),
+            )
+            if target_id != entity_id:
+                await self._send_announce(
+                    entity_id,
+                    Announce(
+                        kind="chat",
+                        text=f"Private to {target_name}: {text}",
+                        data={"scope": "private", "sender": sender_name, "target": target_name},
+                    ),
+                )
+
+    async def _handle_online_players(self, entity_id: int) -> None:
+        names = sorted(e.username or f"player{e.entity_id}" for e in self.world.entities.values())
+        text = (
+            f"{len(names)} players online: {', '.join(names)}"
+            if names
+            else "No players online."
+        )
+        await self._send_announce(
+            entity_id,
+            Announce(kind="online_players", text=text, data={"count": len(names), "names": names}),
+        )
+
+    async def _handle_server_uptime(self, entity_id: int) -> None:
+        seconds = time.monotonic() - self.started_at
+        minutes, secs = divmod(int(seconds), 60)
+        hours, minutes = divmod(minutes, 60)
+        text = f"Server uptime: {hours} hours, {minutes} minutes, {secs} seconds."
+        await self._send_announce(
+            entity_id, Announce(kind="server_uptime", text=text, data={"seconds": seconds})
+        )
+
+    async def _handle_ping(self, entity_id: int, intent: Intent) -> None:
+        await self._send_announce(
+            entity_id, Announce(kind="pong", data={"sent_at": intent.data.get("sent_at")})
+        )
 
     def _process_respawns(self) -> None:
         now = time.monotonic()

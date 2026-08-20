@@ -19,6 +19,7 @@ import os
 import queue
 import time
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from iron_front.client.game.pygame_keys import held_key_names, key_name_for_even
 from iron_front.client.speech.tts import Priority, SpeechEngine
 from iron_front.client.ui.input_loop import intent_for_key_press, move_intent_for_held_keys
 from iron_front.client.ui.keymap import Action, KeyMap
+from iron_front.common.chat import DEFAULT_CHANNEL, LANGUAGE_CHANNELS
 from iron_front.common.crypto import SecureChannel, read_secure_message, send_secure_message
 from iron_front.common.mapformat import MapData, parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta
@@ -58,6 +60,30 @@ from this directory by filename for now."""
 
 
 LOW_HEALTH_THRESHOLD = 25.0
+
+
+class ChatMode(StrEnum):
+    """Text-entry states (README §6 chat: global/language-channeled, map,
+    private). NONE means normal gameplay input; anything else steals
+    keydown/text-input events for composing a message or picking a
+    channel, same idea as a modal dialog but for a window with no real
+    widget tree."""
+
+    NONE = "none"
+    COMPOSE_GLOBAL = "compose_global"
+    COMPOSE_MAP = "compose_map"
+    COMPOSE_PRIVATE = "compose_private"
+    CHANNEL_SELECT = "channel_select"
+
+
+_COMPOSE_PROMPTS: dict[ChatMode, str] = {
+    ChatMode.COMPOSE_GLOBAL: "Global chat, {channel} channel. Type your message, "
+    "Enter to send, Escape to cancel.",
+    ChatMode.COMPOSE_MAP: "Map chat, everyone within 100 meters. Type your message, "
+    "Enter to send, Escape to cancel.",
+    ChatMode.COMPOSE_PRIVATE: "Private message. Type as: username, message. "
+    "Enter to send, Escape to cancel.",
+}
 
 
 @dataclass
@@ -107,6 +133,16 @@ class GameSession:
         self.engine: AudioEngine | None = None
         self.pool: SoundPool | None = None
         self._running = False
+        self.chat_mode: ChatMode = ChatMode.NONE
+        self.chat_buffer: str = ""
+        self._suppress_next_text_input = False
+        """The pygame.KEYDOWN that opens compose mode (e.g. "/") is
+        immediately followed by a pygame.TEXTINPUT for that same
+        keystroke -- without this, the trigger character itself would
+        land as the first character typed."""
+        self.chat_channel: str = DEFAULT_CHANNEL
+        self._channel_codes: list[str] = list(LANGUAGE_CHANNELS)
+        self._channel_select_index: int = 0
 
     # -- networking -------------------------------------------------------
 
@@ -246,8 +282,14 @@ class GameSession:
             self._speak(f"Entity {entity_id} was eliminated.", Priority.COMBAT)
 
     def _handle_announce(self, announce: Announce) -> None:
-        if announce.kind == "auth_error":
+        if announce.kind in ("auth_error", "chat", "chat_error", "online_players", "server_uptime"):
             self._speak(announce.text, Priority.NORMAL)
+        elif announce.kind == "pong":
+            sent_at = announce.data.get("sent_at")
+            if sent_at is None:
+                return
+            rtt_ms = (time.monotonic() - sent_at) * 1000
+            self._speak(f"Ping: {rtt_ms:.0f} milliseconds.", Priority.NORMAL)
 
     def _speak(self, text: str, priority: Priority = Priority.NORMAL) -> None:
         if self.speech is not None:
@@ -256,6 +298,13 @@ class GameSession:
     # -- input --------------------------------------------------------
 
     def handle_keydown(self, pg_key: int) -> None:
+        if self.chat_mode is ChatMode.CHANNEL_SELECT:
+            self._handle_channel_select_key(pg_key)
+            return
+        if self.chat_mode is not ChatMode.NONE:
+            self._handle_compose_key(pg_key)
+            return
+
         key_name = key_name_for_event(pg_key)
         if key_name is None:
             return
@@ -277,16 +326,124 @@ class GameSession:
             else:
                 self._speak("Nothing in range.")
             return
+        if action is Action.CHAT_GLOBAL:
+            self._start_compose(ChatMode.COMPOSE_GLOBAL)
+            return
+        if action is Action.CHAT_LOCAL:
+            self._start_compose(ChatMode.COMPOSE_MAP)
+            return
+        if action is Action.CHAT_PRIVATE:
+            self._start_compose(ChatMode.COMPOSE_PRIVATE)
+            return
+        if action is Action.CHANNEL_SELECT:
+            self._start_channel_select()
+            return
+        if action is Action.ONLINE_PLAYERS:
+            self.send_intent(Intent(kind="online_players"))
+            return
+        if action is Action.SERVER_UPTIME:
+            self.send_intent(Intent(kind="server_uptime"))
+            return
+        if action is Action.PING:
+            self.send_intent(Intent(kind="ping", data={"sent_at": time.monotonic()}))
+            return
 
         intent = intent_for_key_press(key_name, self.keymap, self.own.facing)
         if intent is not None:
             self.send_intent(intent)
 
     def poll_and_send_movement(self, pressed: Any) -> None:
+        if self.chat_mode is not ChatMode.NONE:
+            return  # composing/selecting steals input; hold position meanwhile
         held = held_key_names(pressed)
         intent = move_intent_for_held_keys(held, self.keymap, self.own.facing)
         if intent is not None:
             self.send_intent(intent)
+
+    # -- chat/status (Phase 1.13) ------------------------------------
+
+    def handle_text_input(self, text: str) -> None:
+        """Route a pygame.TEXTINPUT event's unicode text into the active
+        compose buffer, echoing each chunk back as speech -- there's no
+        visible text field for a screen reader to read from otherwise."""
+        if self.chat_mode in (ChatMode.NONE, ChatMode.CHANNEL_SELECT):
+            return
+        if self._suppress_next_text_input:
+            self._suppress_next_text_input = False
+            return
+        self.chat_buffer += text
+        self._speak(text, Priority.AMBIENT)
+
+    def _start_compose(self, mode: ChatMode) -> None:
+        self.chat_mode = mode
+        self.chat_buffer = ""
+        self._suppress_next_text_input = True
+        prompt = _COMPOSE_PROMPTS[mode].format(channel=LANGUAGE_CHANNELS[self.chat_channel])
+        self._speak(prompt, Priority.NORMAL)
+
+    def _handle_compose_key(self, pg_key: int) -> None:
+        if pg_key == pygame.K_ESCAPE:
+            self.chat_mode = ChatMode.NONE
+            self.chat_buffer = ""
+            self._speak("Cancelled.")
+        elif pg_key == pygame.K_RETURN:
+            self._submit_compose()
+        elif pg_key == pygame.K_BACKSPACE:
+            self.chat_buffer = self.chat_buffer[:-1]
+
+    def _submit_compose(self) -> None:
+        mode = self.chat_mode
+        text = self.chat_buffer.strip()
+        self.chat_mode = ChatMode.NONE
+        self.chat_buffer = ""
+        if not text:
+            return
+        if mode is ChatMode.COMPOSE_GLOBAL:
+            self.send_intent(
+                Intent(kind="chat", data={"scope": "global", "channel": self.chat_channel, "text": text})
+            )
+        elif mode is ChatMode.COMPOSE_MAP:
+            self.send_intent(Intent(kind="chat", data={"scope": "map", "text": text}))
+        elif mode is ChatMode.COMPOSE_PRIVATE:
+            target, _, body = text.partition(",")
+            target, body = target.strip(), body.strip()
+            if not target or not body:
+                self._speak("Format: username, message.")
+                return
+            self.send_intent(
+                Intent(kind="chat", data={"scope": "private", "target": target, "text": body})
+            )
+
+    def _start_channel_select(self) -> None:
+        self.chat_mode = ChatMode.CHANNEL_SELECT
+        if self.chat_channel in self._channel_codes:
+            self._channel_select_index = self._channel_codes.index(self.chat_channel)
+        else:
+            self._channel_select_index = 0
+        self._speak(
+            "Select language channel. "
+            f"{LANGUAGE_CHANNELS[self._channel_codes[self._channel_select_index]]}. "
+            "Up and down arrows to browse, Enter to confirm, Escape to cancel."
+        )
+
+    def _handle_channel_select_key(self, pg_key: int) -> None:
+        if pg_key == pygame.K_ESCAPE:
+            self.chat_mode = ChatMode.NONE
+            self._speak("Cancelled.")
+        elif pg_key == pygame.K_RETURN:
+            self.chat_channel = self._channel_codes[self._channel_select_index]
+            self.chat_mode = ChatMode.NONE
+            self._speak(f"Channel set to {LANGUAGE_CHANNELS[self.chat_channel]}.")
+        elif pg_key == pygame.K_UP:
+            self._channel_select_index = (self._channel_select_index - 1) % len(
+                self._channel_codes
+            )
+            self._speak(LANGUAGE_CHANNELS[self._channel_codes[self._channel_select_index]])
+        elif pg_key == pygame.K_DOWN:
+            self._channel_select_index = (self._channel_select_index + 1) % len(
+                self._channel_codes
+            )
+            self._speak(LANGUAGE_CHANNELS[self._channel_codes[self._channel_select_index]])
 
     # -- main loop ------------------------------------------------------
 
@@ -315,6 +472,8 @@ class GameSession:
                         self._running = False
                     elif pg_event.type == pygame.KEYDOWN:
                         self.handle_keydown(pg_event.key)
+                    elif pg_event.type == pygame.TEXTINPUT:
+                        self.handle_text_input(pg_event.text)
 
                 self._drain_incoming()
 
