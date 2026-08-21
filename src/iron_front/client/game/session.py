@@ -262,7 +262,7 @@ class GameSession:
             # fact. A quick non-positional "hurt" cue instead; a low-health
             # warning (README §6) still speaks, but only once per dip below
             # the threshold, not once per hit.
-            self._play_ui_one_shot("player_hurt.wav", "hurt")
+            self._play_ui_one_shot("tristanvoice1.ogg", "hurt")
             hp = event.get("hp", self.own.hp)
             if hp <= LOW_HEALTH_THRESHOLD and not self.own.low_health_warned:
                 self.own.low_health_warned = True

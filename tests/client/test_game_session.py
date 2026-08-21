@@ -192,7 +192,7 @@ class TestDamageFeedback:
         )
         session.process_message(state)
         session.engine.play.assert_called_once_with(
-            str(session.sounds_dir / "player_hurt.wav"), SoundCategory.UI, loop=False
+            str(session.sounds_dir / "tristanvoice1.ogg"), SoundCategory.UI, loop=False
         )
         # per-hit speech can't keep up with fast combat -- must not speak
         # (78 hp is above LOW_HEALTH_THRESHOLD, so no low-health warning either)
