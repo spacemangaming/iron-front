@@ -186,10 +186,13 @@ shoot another player, die, and respawn — all eyes-free.
 | 1.9 | **wx client shell.** Login/settings/server-browser menus as native wx (free screen-reader semantics), plus the spoken in-game menu system and accessible text entry | ZHA `ui/menu_system.py`, `ui/input.py`, `utils/virtualizer.py`; CoD `slider.py` for settings |
 | 1.10 | **Keymap + input loop.** Fully remappable bindings, keyboard-only combat with angle-snap turning and lock-on assist (README §6 — no mouse aiming) | ZHA `ui/input.py`, `ui/key_hold.py`, `ui/joystick.py` |
 | 1.11 | **"Where am I" + radar probe** hotkeys: speak coordinates/zone/facing on demand; ray-probe that sonifies the nearest wall along facing | CoD `radar.py`; ZHA `zone:...:trackable` map directive |
-| 1.12 | Secure transport: NaCl handshake + per-session box over the framed connection. **Generate fresh keys** — do not reuse any key from the reference tree. **Partially done:** `common/crypto.py` (fresh-keypair handshake, per-session Box seal/unseal, tamper rejection) is built and tested, incl. over a real loopback socket -- **not yet wired in** as the server/client's default transport, since that touches every message call-site across the e2e test suite; deliberately deferred to a follow-up pass rather than risk a late, under-verified breaking change | ZHA `net/network.py` `SecurePeer` |
+| 1.12 | Secure transport: NaCl handshake + per-session box over the framed connection. **Generate fresh keys** — do not reuse any key from the reference tree. **Done:** `common/crypto.py`'s handshake runs as the mandatory default transport on both server and client (`server/main.py`, `client/ui/shell.py`, `client/game/session.py`) — every message, including register/login, is encrypted; verified via the e2e suite and live against a real running server | ZHA `net/network.py` `SecurePeer` |
+| 1.13 | **Pulled forward from Phase 4.6.** Chat: global (language-channeled — a message on one channel is only heard by players on that same channel), map-proximity (100m), and private messages (`/pm`/`/r` commands in the global box); plus `F1`/`F2`/`F3` online-players/uptime/ping status queries | ZHA `modules/net/zh_net_chat.py` |
 
 **Exit test:** two clients on one map, eyes-free, one kills the other, the loser respawns,
 and stats land in Postgres. Playtested with the screen reader on and the monitor off.
+**Done** — verified both by an automated e2e test over a real encrypted socket
+(`tests/server/test_combat_e2e.py`) and live on Windows with a real screen reader.
 
 ### Phase 2 — Content pipeline
 
@@ -315,17 +318,20 @@ structured playtesting with screen-reader users before wider release.
 
 ## 8. Immediate next actions
 
-Status as of 2026-08-18: Phase 0 complete (0.1–0.6, all verified -- 0.1/0.4
-against real Windows, 0.5/0.6 against live Postgres). Phase 1.6 (audio
-engine) and 1.8 (speech layer) also done and verified against real
-hardware/NVDA, ahead of the rest of Phase 1.
+Status as of 2026-08-21: **Phase 0 and Phase 1 (1.1–1.13) both complete**,
+all verified either by the automated test suite (337 tests) or live against
+real Windows hardware/NVDA/a running server. The first delivered milestone
+(playable vertical slice — login, walk, hear the world, shoot, die, respawn,
+now with chat) is met and exceeded (1.13 chat was pulled forward from
+Phase 4).
 
 Next up:
-1. Phase 1.1–1.2: map format + parser, author `proving_ground.map`.
-2. Phase 1.3–1.4: world sim (collision, footsteps) + interest management.
-3. Phase 1.5: hitscan combat, damage/death/respawn.
-4. Phase 1.7, 1.9–1.12: sound pool/positioning, wx client shell, keymap,
-   "where am I"/radar probe, secure transport.
-5. Rotate the leaked ZHA server key if it's ever live anywhere (§7, first row;
+1. Phase 2: content pipeline (full weapon/vehicle roster as data, sound
+   packing/validation at scale) — currently a single weapon and one map.
+2. Phase 3: scale-out (gateway/zone workers, load testing) — not needed
+   until concurrent player counts require it.
+3. Rotate the leaked ZHA server key if it's ever live anywhere (§7, first row;
    confirmed dead/unused as of 2026-08-18, so not urgent).
-6. Answer the two questions blocking early work: map scale, and NPCs in scope.
+4. Answer the two questions blocking later work: target concurrent player
+   count (§6, blocks Phase 3), and map scale/coordinate units for vehicles
+   (§6, blocks Phase 2.5).
