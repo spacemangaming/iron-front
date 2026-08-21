@@ -527,7 +527,9 @@ class GameSession:
                     self.own.x, self.own.y, self.own.z, facing_deg=self.own.facing
                 )
                 self.engine.update()
-                sync_ambience(self.pool, self.map_data, self.own.x, self.own.y, self.own.z)
+                sync_ambience(
+                    self.pool, self.map_data, self.own.x, self.own.y, self.own.z, self.sounds_dir
+                )
 
                 clock.tick(FRAME_RATE)
         finally:
