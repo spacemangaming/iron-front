@@ -245,7 +245,9 @@ class TestDamageFeedback:
         )
         session.process_message(state)
         session.engine.play.assert_called_once_with(
-            str(session.sounds_dir / "hitmarker.wav"), SoundCategory.UI, loop=False
+            str(session.sounds_dir / "ballisticshield_bf01_gadgets_hit_markers_01.wav"),
+            SoundCategory.UI,
+            loop=False,
         )
         session.speech.output.assert_not_called()  # hit confirm is a sound cue, not speech
 
@@ -296,6 +298,34 @@ def test_chat_announce_is_spoken(session):
 def test_chat_error_announce_is_spoken(session):
     session.process_message(Announce(kind="chat_error", text="nobody is not online."))
     session.speech.output.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "scope,expected_filename",
+    [
+        ("global", "chat.ogg"),
+        ("map", "teammessage.ogg"),
+        ("private", "pm.ogg"),
+    ],
+)
+def test_chat_announce_plays_the_scope_specific_sound(session, scope, expected_filename):
+    session.engine = MagicMock()
+    session.process_message(
+        Announce(kind="chat", text="hi", data={"scope": scope, "sender": "bob"})
+    )
+    session.engine.play.assert_called_once_with(
+        str(session.sounds_dir / expected_filename), SoundCategory.UI, loop=False
+    )
+
+
+def test_chat_error_announce_plays_a_sound(session):
+    session.engine = MagicMock()
+    session.process_message(Announce(kind="chat_error", text="nobody is not online."))
+    session.engine.play.assert_called_once_with(
+        str(session.sounds_dir / "error-notification-banjo-45430.ogg"),
+        SoundCategory.UI,
+        loop=False,
+    )
 
 
 def test_online_players_announce_is_spoken(session):

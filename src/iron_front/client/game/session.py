@@ -76,6 +76,13 @@ class ChatMode(StrEnum):
     CHANNEL_SELECT = "channel_select"
 
 
+_CHAT_SCOPE_SOUNDS: dict[str, str] = {
+    "global": "chat.ogg",
+    "map": "teammessage.ogg",
+    "private": "pm.ogg",
+}
+CHAT_ERROR_SOUND = "error-notification-banjo-45430.ogg"
+
 _COMPOSE_PROMPTS: dict[ChatMode, str] = {
     ChatMode.COMPOSE_GLOBAL: "Global chat, {channel} channel. Type your message, "
     "or /pm player message for a private message, or /r message to reply. "
@@ -263,7 +270,7 @@ class GameSession:
         elif event.get("shooter_id") == self.own.entity_id:
             # non-positional hit-confirmation cue -- lets the UI category's
             # verbosity toggle mute it independently of combat SFX volume
-            self._play_ui_one_shot("hitmarker.wav", "hitmarker")
+            self._play_ui_one_shot("ballisticshield_bf01_gadgets_hit_markers_01.wav", "hitmarker")
 
     def _play_ui_one_shot(self, filename: str, label: str) -> None:
         if self.engine is None:
@@ -284,13 +291,20 @@ class GameSession:
             self._speak(f"Entity {entity_id} was eliminated.", Priority.COMBAT)
 
     def _handle_announce(self, announce: Announce) -> None:
-        if announce.kind in ("auth_error", "chat", "chat_error", "online_players", "server_uptime"):
+        if announce.kind == "chat":
+            sound = _CHAT_SCOPE_SOUNDS.get(announce.data.get("scope"))
+            if sound is not None:
+                self._play_ui_one_shot(sound, "chat")
             if (
-                announce.kind == "chat"
-                and announce.data.get("scope") == "private"
+                announce.data.get("scope") == "private"
                 and "target" not in announce.data  # not our own sent-message echo
             ):
                 self.last_pm_sender = announce.data.get("sender")
+            self._speak(announce.text, Priority.NORMAL)
+        elif announce.kind == "chat_error":
+            self._play_ui_one_shot(CHAT_ERROR_SOUND, "chat_error")
+            self._speak(announce.text, Priority.NORMAL)
+        elif announce.kind in ("auth_error", "online_players", "server_uptime"):
             self._speak(announce.text, Priority.NORMAL)
         elif announce.kind == "pong":
             sent_at = announce.data.get("sent_at")
