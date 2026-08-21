@@ -150,10 +150,12 @@ class Server:
                 if message is None:
                     break
                 if isinstance(message, Intent):
-                    log.info("intent from entity %d: %s %s", entity.entity_id, message.kind, message.data)
                     try:
                         await self.handle_intent(entity.entity_id, message)
                     except Exception:
+                        # One bad intent shouldn't take the whole connection
+                        # down -- this used to propagate straight out of
+                        # handle_client, silently ending the read loop.
                         log.exception(
                             "unhandled error processing %s intent from entity %d",
                             message.kind,
