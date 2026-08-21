@@ -5,10 +5,13 @@ noise doesn't starve near, gameplay-critical sounds.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 
 from iron_front.client.audio.engine import AudioEngine, SoundCategory
+
+log = logging.getLogger("iron_front.client.audio.pool")
 
 MAX_ACTIVE_SOUNDS = 32
 """Hard cap on concurrent pooled channels -- past this, the least
@@ -27,6 +30,7 @@ class SoundPool:
         self.engine = engine
         self.max_active = max_active
         self._sources: dict[str, _PooledSource] = {}
+        self._failed_keys: set[str] = set()
         self._tick = 0
 
     def update_or_play(
@@ -38,18 +42,30 @@ class SoundPool:
         loop: bool = True,
     ) -> None:
         """Start a sound for `key` if not already playing; if it is, just
-        move it (no reload -- that's the point of pooling)."""
+        move it (no reload -- that's the point of pooling). A missing/bad
+        file (content pipeline, README §7/§7a, isn't built yet -- not
+        every sound key resolves to a real asset on disk) logs a warning
+        once and is remembered so a looping caller like ambience -- which
+        calls this every frame while the listener's in the zone -- doesn't
+        retry the same failing load 60 times a second forever."""
         self._tick += 1
         existing = self._sources.get(key)
         if existing is not None:
             existing.channel.position = list(position)
             existing.last_touched = self._tick
             return
+        if key in self._failed_keys:
+            return
 
         if len(self._sources) >= self.max_active:
             self._evict_oldest()
 
-        channel = self.engine.play(path, category, position=position, loop=loop)
+        try:
+            channel = self.engine.play(path, category, position=position, loop=loop)
+        except Exception:
+            log.warning("could not play sound %r for key %r", path, key, exc_info=True)
+            self._failed_keys.add(key)
+            return
         self._sources[key] = _PooledSource(
             channel=channel, category=category, last_touched=self._tick
         )

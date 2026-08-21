@@ -23,7 +23,7 @@ platform:50:50:40:50:0:8:wallbrick
 platform:40:50:50:50:0:8:wallbrick
 
 // Ambience: wind loop over the whole field.
-amb:0:60:0:60:0:10:wind_ambient.ogg:0.4
+amb:0:60:0:60:0:10:desert_wind_day.ogg:0.4
 
 zone:0:60:0:60:0:10:the proving ground
 zone:40:50:40:50:0:8:the storage building

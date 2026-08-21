@@ -83,3 +83,29 @@ def test_max_active_is_never_exceeded_across_many_sources(fake_engine):
     for i in range(20):
         pool.update_or_play(f"s{i}", "x.wav", SoundCategory.COMBAT, (i, 0, 0))
     assert pool.active_count == 5
+
+
+def test_a_missing_or_bad_sound_file_does_not_raise(fake_engine):
+    fake_engine.play.side_effect = RuntimeError("FILE NOTFOUND")
+    pool = SoundPool(fake_engine)
+    pool.update_or_play("ambience:0", "missing.ogg", SoundCategory.AMBIENCE, (0, 0, 0))
+    assert pool.active_count == 0
+
+
+def test_a_failed_key_is_not_retried_every_frame(fake_engine):
+    # sync_ambience calls update_or_play every frame while the listener is
+    # in a zone -- a failing load must not re-attempt engine.play() (and
+    # the FMOD error that goes with it) 60 times a second forever.
+    fake_engine.play.side_effect = RuntimeError("FILE NOTFOUND")
+    pool = SoundPool(fake_engine)
+    for _ in range(5):
+        pool.update_or_play("ambience:0", "missing.ogg", SoundCategory.AMBIENCE, (0, 0, 0))
+    fake_engine.play.assert_called_once()
+
+
+def test_a_different_key_is_still_attempted_after_another_key_fails(fake_engine):
+    fake_engine.play.side_effect = [RuntimeError("FILE NOTFOUND"), MagicMock()]
+    pool = SoundPool(fake_engine)
+    pool.update_or_play("ambience:0", "missing.ogg", SoundCategory.AMBIENCE, (0, 0, 0))
+    pool.update_or_play("ambience:1", "ok.ogg", SoundCategory.AMBIENCE, (0, 0, 0))
+    assert pool.active_keys == {"ambience:1"}

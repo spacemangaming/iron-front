@@ -174,6 +174,15 @@ if WX_AVAILABLE:
             self.reader = None
             self.writer = None
             self.channel: SecureChannel | None = None
+            self._pending = False
+            """Guards against a double-submit (e.g. a screen-reader user
+            pressing Enter twice before hearing "...ing in") starting a
+            second authenticate() while the first is still in flight --
+            if the first succeeds, on_success() tears this frame down
+            (README: wx hands off to pygame), and the second's delayed
+            wx.CallAfter callback would then touch already-destroyed
+            child widgets and crash the whole client (seen live
+            2026-08-21: RuntimeError, wrapped C/C++ object ... deleted)."""
 
             panel = wx.Panel(self)
             sizer = wx.BoxSizer(wx.VERTICAL)
@@ -183,42 +192,50 @@ if WX_AVAILABLE:
             password_label = wx.StaticText(panel, label="&Password")
             self.password_ctrl = wx.TextCtrl(panel, style=wx.TE_PASSWORD)
             self.status_ctrl = wx.StaticText(panel, label="")
-            login_button = wx.Button(panel, label="&Log In")
-            register_button = wx.Button(panel, label="&Register")
-            back_button = wx.Button(panel, label="&Back to Main Menu")
+            self.login_button = wx.Button(panel, label="&Log In")
+            self.register_button = wx.Button(panel, label="&Register")
+            self.back_button = wx.Button(panel, label="&Back to Main Menu")
 
             for widget in (
                 username_label,
                 self.username_ctrl,
                 password_label,
                 self.password_ctrl,
-                login_button,
-                register_button,
-                back_button,
+                self.login_button,
+                self.register_button,
+                self.back_button,
                 self.status_ctrl,
             ):
                 sizer.Add(widget, 0, wx.ALL | wx.EXPAND, 5)
             panel.SetSizer(sizer)
             self.Fit()
 
-            login_button.Bind(wx.EVT_BUTTON, lambda evt: self._submit("login"))
-            register_button.Bind(wx.EVT_BUTTON, lambda evt: self._submit("register"))
-            back_button.Bind(wx.EVT_BUTTON, lambda evt: self._back_to_main_menu())
+            self.login_button.Bind(wx.EVT_BUTTON, lambda evt: self._submit("login"))
+            self.register_button.Bind(wx.EVT_BUTTON, lambda evt: self._submit("register"))
+            self.back_button.Bind(wx.EVT_BUTTON, lambda evt: self._back_to_main_menu())
 
             self.username_ctrl.SetFocus()
 
         def _back_to_main_menu(self) -> None:
+            if self._pending:
+                return  # don't tear down the frame out from under an in-flight request
             if self.main_menu is not None:
                 self.main_menu.Show()
                 self.main_menu.buttons[0].SetFocus()
             self.Close()
 
         def _submit(self, kind: str) -> None:
+            if self._pending:
+                return  # already submitting -- see self._pending's docstring
             username = self.username_ctrl.GetValue().strip()
             password = self.password_ctrl.GetValue()
             if not username or not password:
                 self._set_status("Enter a username and password first.")
                 return
+            self._pending = True
+            self.login_button.Disable()
+            self.register_button.Disable()
+            self.back_button.Disable()
             self._set_status(f"{kind.title()}ing in...")
             future = self.network.submit(
                 authenticate(self.host, self.port, kind, username, password)
@@ -229,13 +246,13 @@ if WX_AVAILABLE:
             try:
                 reader, writer, channel, response = future.result()
             except OSError as exc:
-                self._set_status(f"Connection failed: {exc}")
-                self._speak("Connection failed.")
+                self._request_failed(f"Connection failed: {exc}", "Connection failed.")
                 return
 
             if isinstance(response, Announce) and response.kind == "auth_error":
-                self._set_status(f"Login failed: {response.text}")
-                self._speak(f"Login failed: {response.text}")
+                self._request_failed(
+                    f"Login failed: {response.text}", f"Login failed: {response.text}"
+                )
                 return
             if isinstance(response, Announce) and response.kind == "welcome":
                 self.reader, self.writer, self.channel = reader, writer, channel
@@ -252,7 +269,16 @@ if WX_AVAILABLE:
                         response.data["z"],
                     )
                 return
-            self._set_status("Unexpected server response.")
+            self._request_failed("Unexpected server response.", None)
+
+        def _request_failed(self, status_text: str, speech_text: str | None) -> None:
+            self._pending = False
+            self.login_button.Enable()
+            self.register_button.Enable()
+            self.back_button.Enable()
+            self._set_status(status_text)
+            if speech_text is not None:
+                self._speak(speech_text)
 
         def _set_status(self, text: str) -> None:
             self.status_ctrl.SetLabel(text)
