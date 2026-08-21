@@ -150,7 +150,15 @@ class Server:
                 if message is None:
                     break
                 if isinstance(message, Intent):
-                    await self.handle_intent(entity.entity_id, message)
+                    log.info("intent from entity %d: %s %s", entity.entity_id, message.kind, message.data)
+                    try:
+                        await self.handle_intent(entity.entity_id, message)
+                    except Exception:
+                        log.exception(
+                            "unhandled error processing %s intent from entity %d",
+                            message.kind,
+                            entity.entity_id,
+                        )
         except (ConnectionResetError, asyncio.IncompleteReadError):
             pass
         finally:
