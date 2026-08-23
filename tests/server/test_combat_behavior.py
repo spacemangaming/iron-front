@@ -1,0 +1,393 @@
+"""Phase 2.2: behavior classes, projectiles, blasts and deployables."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from iron_front.common.mapformat import parse_map, parse_map_file
+from iron_front.server.combat.behavior import WeaponBehavior, behavior_for, is_throwable
+from iron_front.server.combat.damage import blast_damage_at, entities_in_blast
+from iron_front.server.combat.projectile import DeployableSim, ProjectileSim
+from iron_front.server.combat.weapon import WeaponState, weapon_config_from_dict
+from iron_front.server.content.loader import ContentRegistry
+from iron_front.server.entity import Entity, EntityState
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CONTENT_DIR = REPO_ROOT / "content"
+
+OPEN_MAP = parse_map(
+    """mapname:open
+maxx:200
+maxy:200
+maxz:50
+platform:0:200:0:200:0:0:concrete
+spawn:5:5:0
+"""
+)
+
+WALLED_MAP = parse_map(
+    """mapname:walled
+maxx:200
+maxy:200
+maxz:50
+platform:0:200:0:200:0:0:concrete
+platform:0:200:10:11:0:20:wallbrick
+spawn:5:5:0
+"""
+)
+
+
+def registry() -> ContentRegistry:
+    return ContentRegistry.load(CONTENT_DIR)
+
+
+def shooter_at(x: float, y: float, facing: float = 0.0, entity_id: int = 1) -> Entity:
+    return Entity(entity_id=entity_id, x=x, y=y, z=0.0, facing=facing)
+
+
+# --- behavior selection ----------------------------------------------------
+
+
+def test_shipped_weapons_select_their_declared_behavior():
+    weapons = registry().weapons
+    assert behavior_for(weapons["grenner_p9"]) is WeaponBehavior.HITSCAN
+    assert behavior_for(weapons["falken_combat_knife"]) is WeaponBehavior.MELEE
+    assert behavior_for(weapons["ostmark_m67_frag"]) is WeaponBehavior.EXPLOSIVE
+    assert behavior_for(weapons["draeger_rpg7"]) is WeaponBehavior.EXPLOSIVE
+    assert behavior_for(weapons["kovar_claymore"]) is WeaponBehavior.DEPLOYABLE
+
+
+def test_behavior_is_inferred_for_configs_without_the_field():
+    """ZHA's files predate the field: bullet true = gun, false = melee."""
+    gun = weapon_config_from_dict(
+        {
+            "bullet": True,
+            "fire_interval": 120,
+            "auto": True,
+            "range": 50,
+            "min_damage": 5,
+            "max_damage": 10,
+            "spread": 3,
+        },
+        "m4",
+    )
+    blade = weapon_config_from_dict({**_as_dict(gun), "bullet": False}, "knife")
+    assert behavior_for(gun) is WeaponBehavior.HITSCAN
+    assert behavior_for(blade) is WeaponBehavior.MELEE
+
+
+def _as_dict(config) -> dict:
+    return {
+        "bullet": config.bullet,
+        "fire_interval": config.fire_interval,
+        "auto": config.auto,
+        "range": config.range,
+        "min_damage": config.min_damage,
+        "max_damage": config.max_damage,
+        "spread": config.spread,
+    }
+
+
+def test_thrown_weapons_are_reported_as_throwable():
+    weapons = registry().weapons
+    assert is_throwable(weapons["falken_combat_knife"])
+    assert not is_throwable(weapons["grenner_p9"])
+
+
+# --- blast falloff ---------------------------------------------------------
+
+
+def test_blast_damage_falls_off_to_the_edge():
+    assert blast_damage_at(0, 10, 20, 100) == 100
+    assert blast_damage_at(10, 10, 20, 100) == 20
+    assert blast_damage_at(5, 10, 20, 100) == 60
+    assert blast_damage_at(11, 10, 20, 100) == 0
+
+
+def test_blast_hits_everyone_in_range_but_not_beyond():
+    near = Entity(entity_id=2, x=1, y=0)
+    far = Entity(entity_id=3, x=50, y=0)
+    hits = entities_in_blast([near, far], 0, 0, 0, 8, 20, 100)
+    assert [e.entity_id for e, _ in hits] == [2]
+
+
+def test_dead_entities_are_not_damaged_again():
+    corpse = Entity(entity_id=2, x=1, y=0, state=EntityState.DEAD)
+    assert entities_in_blast([corpse], 0, 0, 0, 8, 20, 100) == []
+
+
+def test_walls_block_a_blast():
+    """Cover is the counterplay to explosives -- and a blast reaching
+    through a building is something no audio cue could explain."""
+    sheltered = Entity(entity_id=2, x=5, y=20)
+    hits = entities_in_blast([sheltered], 5, 5, 0, 30, 10, 100, WALLED_MAP)
+    assert hits == []
+    assert entities_in_blast([sheltered], 5, 5, 0, 30, 10, 100) != []
+
+
+# --- projectiles -----------------------------------------------------------
+
+
+def test_projectile_travels_at_its_configured_speed():
+    config = registry().weapon("draeger_rpg7")
+    sim = ProjectileSim()
+    projectile = sim.spawn(shooter_at(5, 5, facing=0), config)  # facing north = +y
+
+    sim.step([], OPEN_MAP, dt=0.5)
+    assert projectile.y == pytest.approx(5 + config.projectile_speed * 0.5, abs=0.5)
+
+
+def test_projectile_direct_hit_damages_the_target():
+    config = registry().weapon("draeger_rpg7")
+    sim = ProjectileSim()
+    target = Entity(entity_id=2, x=5, y=15)
+    sim.spawn(shooter_at(5, 5, facing=0), config)
+
+    outcomes = []
+    for _ in range(20):
+        outcomes += sim.step([target], OPEN_MAP, dt=0.05)
+        if outcomes:
+            break
+
+    assert outcomes, "projectile never reached the target"
+    assert outcomes[0].kind == "detonated"  # rocket blasts on impact
+    assert target.entity_id in [e.entity_id for e, _ in outcomes[0].hits]
+
+
+def test_projectile_stops_at_a_wall_and_detonates_there():
+    config = registry().weapon("draeger_rpg7")
+    sim = ProjectileSim()
+    sim.spawn(shooter_at(5, 5, facing=0), config)
+
+    outcomes = []
+    for _ in range(40):
+        outcomes += sim.step([], WALLED_MAP, dt=0.05)
+        if outcomes:
+            break
+
+    assert outcomes and outcomes[0].kind == "detonated"
+    assert outcomes[0].y <= 12, "detonated past the wall"
+
+
+def test_projectile_expires_at_the_end_of_its_range():
+    config = weapon_config_from_dict(
+        {
+            "bullet": False,
+            "fire_interval": 500,
+            "auto": False,
+            "range": 5,
+            "min_damage": 10,
+            "max_damage": 20,
+            "spread": 0,
+            "projectile_speed": 10,
+        },
+        "test_dart",
+    )
+    sim = ProjectileSim()
+    sim.spawn(shooter_at(5, 5, facing=0), config)
+
+    outcomes = []
+    for _ in range(20):
+        outcomes += sim.step([], OPEN_MAP, dt=0.1)
+        if outcomes:
+            break
+
+    assert outcomes and outcomes[0].kind == "expired"
+
+
+def test_a_grenade_lands_and_keeps_ticking_before_it_detonates():
+    """The fuse, not the impact, is what sets a grenade off -- landing
+    just stops it moving, which is what makes it audible on the ground."""
+    config = registry().weapon("ostmark_m67_frag")
+    sim = ProjectileSim()
+    projectile = sim.spawn(shooter_at(5, 5, facing=0), config)
+
+    # 18 u/s over a 25-unit range: it lands at ~1.4s, well before the
+    # 2.5s fuse.
+    for _ in range(14):
+        assert sim.step([], OPEN_MAP, dt=0.1) == []
+    assert projectile.stopped
+    landed_at = (projectile.x, projectile.y)
+
+    outcomes = []
+    for _ in range(30):
+        outcomes += sim.step([], OPEN_MAP, dt=0.1)
+        if outcomes:
+            break
+
+    assert outcomes and outcomes[0].kind == "detonated"
+    assert (outcomes[0].x, outcomes[0].y) == landed_at
+
+
+def test_thrown_weapon_uses_its_thrown_stats():
+    """A thrown knife flies further and hits harder than its melee swing."""
+    config = registry().weapon("falken_combat_knife")
+    sim = ProjectileSim()
+    projectile = sim.spawn(shooter_at(5, 5, facing=0), config, thrown=True)
+
+    assert projectile.range_remaining == config.thrown["range"]
+    assert projectile.max_damage == config.thrown["max_damage"]
+    # ZHA's speedtime is ms per unit step; 37ms/unit -> ~27 units/second.
+    assert projectile.speed == pytest.approx(1000 / 37, abs=0.1)
+
+
+def test_a_projectile_ignores_the_entity_that_fired_it():
+    config = registry().weapon("draeger_rpg7")
+    sim = ProjectileSim()
+    shooter = shooter_at(5, 5, facing=0)
+    sim.spawn(shooter, config)
+
+    # One tiny step keeps it inside DIRECT_HIT_RADIUS of the shooter.
+    assert sim.step([shooter], OPEN_MAP, dt=0.01) == []
+
+
+def test_a_fast_projectile_cannot_tunnel_through_a_wall():
+    """A 45 u/s rocket crosses 2.25 units per tick; without substepping it
+    would step straight over a 1-unit-thick wall."""
+    config = registry().weapon("draeger_rpg7")
+    sim = ProjectileSim()
+    sim.spawn(shooter_at(5, 5, facing=0), config)
+
+    outcomes = []
+    for _ in range(10):
+        outcomes += sim.step([], WALLED_MAP, dt=0.05)
+        if outcomes:
+            break
+    assert outcomes and outcomes[0].y <= 12
+
+
+# --- deployables -----------------------------------------------------------
+
+
+def test_deployable_does_not_trigger_before_it_arms():
+    config = registry().weapon("kovar_claymore")
+    sim = DeployableSim()
+    owner = shooter_at(5, 5)
+    sim.place(owner, config, now=0.0)
+    victim = Entity(entity_id=2, x=5, y=6)
+
+    assert sim.step([owner, victim], OPEN_MAP, now=1.0) == []  # arm_time 1500ms
+
+
+def test_deployable_triggers_on_an_intruder_once_armed():
+    config = registry().weapon("kovar_claymore")
+    sim = DeployableSim()
+    owner = shooter_at(5, 5)
+    sim.place(owner, config, now=0.0)
+    victim = Entity(entity_id=2, x=5, y=7)
+
+    outcomes = sim.step([owner, victim], OPEN_MAP, now=2.0)
+    assert outcomes and outcomes[0].kind == "detonated"
+    assert victim.entity_id in [e.entity_id for e, _ in outcomes[0].hits]
+    assert sim.deployables == {}, "should be consumed by detonating"
+
+
+def test_deployable_ignores_its_owner():
+    config = registry().weapon("kovar_claymore")
+    sim = DeployableSim()
+    owner = shooter_at(5, 5)
+    sim.place(owner, config, now=0.0)
+
+    assert sim.step([owner], OPEN_MAP, now=2.0) == []
+
+
+def test_deployable_expires_when_given_a_lifetime():
+    config = weapon_config_from_dict(
+        {
+            "bullet": False,
+            "fire_interval": 1000,
+            "auto": False,
+            "range": 1,
+            "min_damage": 10,
+            "max_damage": 20,
+            "spread": 0,
+            "behavior": "deployable",
+            "trigger_radius": 3,
+            "blast_radius": 5,
+            "lifetime": 5000,
+        },
+        "test_mine",
+    )
+    sim = DeployableSim()
+    sim.place(shooter_at(5, 5), config, now=0.0)
+
+    assert sim.step([], OPEN_MAP, now=6.0) == []
+    assert sim.deployables == {}
+
+
+# --- content validation of the new fields ----------------------------------
+
+
+def test_shipped_content_still_validates():
+    assert registry().errors == []
+
+
+def test_proving_ground_still_parses():
+    assert parse_map_file(str(CONTENT_DIR / "maps" / "proving_ground.map")).name
+
+
+# --- server wiring ---------------------------------------------------------
+
+
+def make_server():
+    from iron_front.server.main import Server
+
+    return Server()
+
+
+def test_firing_an_explosive_spawns_a_projectile_not_an_instant_hit():
+    server = make_server()
+    server.default_weapon = server.content.weapon("draeger_rpg7")
+    entity = server.world.spawn()
+    server.weapon_states[entity.entity_id] = WeaponState(config=server.default_weapon)
+
+    server._handle_fire(entity.entity_id)
+
+    assert len(server.projectiles.projectiles) == 1
+    kinds = [e["type"] for e in server._pending_events]
+    assert "projectile_spawned" in kinds
+    assert "damage" not in kinds
+
+
+def test_placing_a_deployable_leaves_it_in_the_world():
+    server = make_server()
+    server.default_weapon = server.content.weapon("kovar_claymore")
+    entity = server.world.spawn()
+    server.weapon_states[entity.entity_id] = WeaponState(config=server.default_weapon)
+
+    server._handle_fire(entity.entity_id)
+
+    assert len(server.deployables.deployables) == 1
+    assert "deployable_placed" in [e["type"] for e in server._pending_events]
+
+
+def test_a_blast_damages_through_the_server_tick():
+    server = make_server()
+    config = server.content.weapon("ostmark_m67_frag")
+    thrower = server.world.spawn()
+    victim = server.world.spawn()
+    victim.x, victim.y, victim.z = thrower.x, thrower.y + 2, thrower.z
+    server.projectiles.spawn(thrower, config)
+
+    for _ in range(60):
+        server._resolve_explosives(0.1)
+        if victim.hp < 100:
+            break
+
+    assert victim.hp < 100
+    assert "explosion" in [e["type"] for e in server._pending_events]
+
+
+def test_an_explosion_is_heard_even_when_its_thrower_is_out_of_range():
+    """Position-anchored events can't follow entity visibility -- the
+    blast that kills you would otherwise arrive silently."""
+    server = make_server()
+    viewer = server.world.spawn()
+    viewer.x, viewer.y = 0.0, 0.0
+    explosion = {"type": "explosion", "x": 5.0, "y": 5.0, "z": 0.0, "radius": 8.0}
+
+    assert server._event_visible_to(explosion, viewer, visible_ids=set())
+
+    distant = {**explosion, "x": 500.0, "y": 500.0}
+    assert not server._event_visible_to(distant, viewer, visible_ids=set())

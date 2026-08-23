@@ -41,6 +41,13 @@ _OPTIONAL_WEAPON_FIELDS: dict[str, type | tuple[type, ...]] = {
     "bulletfall_min": int,
     "bulletfall_max": int,
     "thrown": dict,
+    "behavior": str,
+    "projectile_speed": (int, float),
+    "blast_radius": (int, float),
+    "fuse_time": (int, float),
+    "arm_time": (int, float),
+    "trigger_radius": (int, float),
+    "lifetime": (int, float),
     "display_name": str,
     # ZHA spells the display-name override `weapon_key` (its S_WModel66.json
     # carries "S&WModel66", a name no filename can hold). Accepted so its
@@ -141,11 +148,56 @@ def validate_weapon_data(data: object, weapon_id: str) -> list[str]:
     ):
         errors.append(f"{where}: bulletfall_max is below bulletfall_min")
 
+    errors.extend(_validate_behavior(data, where))
+
     if data.get("display_name") is not None and data.get("weapon_key") is not None:
         errors.append(f"{where}: set display_name or weapon_key, not both")
 
     if data.get("thrown") is not None:
         errors.extend(_validate_thrown(data["thrown"], where))
+
+    return errors
+
+
+_POSITIVE_BEHAVIOR_FIELDS = (
+    "projectile_speed",
+    "blast_radius",
+    "fuse_time",
+    "arm_time",
+    "trigger_radius",
+    "lifetime",
+)
+
+
+def _validate_behavior(data: dict, where: str) -> list[str]:
+    """Behavior class + its parameters (Phase 2.2).
+
+    Imported lazily: behavior.py imports WeaponConfig from combat.weapon,
+    which this module already imports, and a top-level import here would
+    close that cycle.
+    """
+    from iron_front.server.combat.behavior import WeaponBehavior
+
+    errors: list[str] = []
+    behavior = data.get("behavior")
+    if behavior is not None and behavior not in set(WeaponBehavior):
+        known = ", ".join(b.value for b in WeaponBehavior)
+        errors.append(f"{where}: unknown behavior '{behavior}' (known: {known})")
+
+    for key in _POSITIVE_BEHAVIOR_FIELDS:
+        value = data.get(key)
+        if value is not None and value <= 0:
+            errors.append(f"{where}: {key} must be > 0")
+
+    if errors:
+        return errors
+
+    if behavior == WeaponBehavior.EXPLOSIVE and data.get("blast_radius") is None:
+        errors.append(f"{where}: explosive weapons need a blast_radius")
+    if behavior == WeaponBehavior.DEPLOYABLE and data.get("trigger_radius") is None:
+        errors.append(f"{where}: deployable weapons need a trigger_radius")
+    if data.get("fuse_time") is not None and data.get("blast_radius") is None:
+        errors.append(f"{where}: fuse_time is set but the weapon has no blast_radius")
 
     return errors
 

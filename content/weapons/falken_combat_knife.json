@@ -1,0 +1,15 @@
+{
+  "display_name": "Falken Combat Knife",
+  "behavior": "melee",
+  "bullet": false,
+  "fire_interval": 700,
+  "auto": false,
+  "range": 2.5,
+  "min_damage": 45,
+  "max_damage": 70,
+  "spread": 35,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null,
+  "thrown": {"range": 18, "min_damage": 60, "max_damage": 110, "speedtime": 37, "spread": 3}
+}

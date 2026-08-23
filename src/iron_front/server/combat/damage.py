@@ -1,8 +1,10 @@
-"""Damage -> death -> respawn (Phase 1.5)."""
+"""Damage -> death -> respawn (Phase 1.5), plus area damage (Phase 2.2)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+from iron_front.common.mapformat import MapData
+from iron_front.common.rotation import get_3d_distance
 from iron_front.server.entity import Entity, EntityState, World
 
 
@@ -31,3 +33,68 @@ def respawn(world: World, entity: Entity) -> None:
     entity.vz = 0.0
     entity.airborne = False
     entity.distance_since_footstep = 0.0
+
+
+def blast_damage_at(
+    distance: float, radius: float, min_damage: float, max_damage: float
+) -> float:
+    """Damage falloff from a detonation: max at the centre, linear down to
+    `min_damage` at the edge, nothing beyond it.
+
+    Falloff to a floor rather than to zero is deliberate -- catching the
+    edge of a grenade should still hurt, and a cliff-edge "0 damage at
+    radius + 0.01" reads as a bug to players who can only hear the
+    explosion, not see where it landed.
+    """
+    if distance > radius:
+        return 0.0
+    if radius <= 0:
+        return max_damage
+    fraction = distance / radius
+    return max_damage - (max_damage - min_damage) * fraction
+
+
+def entities_in_blast(
+    entities: list[Entity],
+    x: float,
+    y: float,
+    z: float,
+    radius: float,
+    min_damage: float,
+    max_damage: float,
+    map_data: MapData | None = None,
+) -> list[tuple[Entity, float]]:
+    """Alive entities inside the blast, each with the damage it takes.
+
+    Walls block a blast (`map_data` given): standing behind cover is the
+    counterplay to an explosive, and without occlusion a grenade would
+    reach through a building -- which no audio cue could explain to a
+    player.
+    """
+    hits: list[tuple[Entity, float]] = []
+    for entity in entities:
+        if entity.state is not EntityState.ALIVE:
+            continue
+        distance = get_3d_distance(x, y, z, entity.x, entity.y, entity.z)
+        if distance > radius:
+            continue
+        if map_data is not None and not blast_reaches(map_data, x, y, z, entity):
+            continue
+        damage = blast_damage_at(distance, radius, min_damage, max_damage)
+        if damage > 0:
+            hits.append((entity, damage))
+    return hits
+
+
+BLAST_LOS_SAMPLES = 8
+
+
+def blast_reaches(map_data: MapData, x: float, y: float, z: float, entity: Entity) -> bool:
+    for i in range(1, BLAST_LOS_SAMPLES):
+        t = i / BLAST_LOS_SAMPLES
+        sample_x = x + (entity.x - x) * t
+        sample_y = y + (entity.y - y) * t
+        sample_z = z + (entity.z - z) * t
+        if map_data.is_blocked(sample_x, sample_y, sample_z):
+            return False
+    return True

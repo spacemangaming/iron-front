@@ -1,0 +1,16 @@
+{
+  "display_name": "Draeger RPG7",
+  "behavior": "explosive",
+  "bullet": false,
+  "fire_interval": 3000,
+  "auto": false,
+  "range": 90,
+  "min_damage": 40,
+  "max_damage": 160,
+  "spread": 0,
+  "mag_size": 1,
+  "ammo_type": "rocket",
+  "reload_time": 4500,
+  "projectile_speed": 45,
+  "blast_radius": 10
+}

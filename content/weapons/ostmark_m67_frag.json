@@ -1,0 +1,17 @@
+{
+  "display_name": "Ostmark M67 Frag",
+  "behavior": "explosive",
+  "bullet": false,
+  "fire_interval": 1200,
+  "auto": false,
+  "range": 25,
+  "min_damage": 25,
+  "max_damage": 110,
+  "spread": 0,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null,
+  "projectile_speed": 18,
+  "blast_radius": 8,
+  "fuse_time": 2500
+}

@@ -6,8 +6,9 @@ only the resolution logic is reimplemented (ZHA's weaponloop() is a
 globals-driven per-tick projectile scan; this is a stateless hitscan
 resolve called on a "fire" intent instead).
 
-Only the hitscan (`bullet: true`, no `thrown`) path is implemented here;
-thrown/melee/explosive/deployable behavior classes are Phase 2.2.
+This module owns the instant-resolution path (hitscan and melee) and
+the shared config/ammo state; travelling and placed weapons live in
+combat/projectile.py, and combat/behavior.py picks between them.
 """
 from __future__ import annotations
 
@@ -46,13 +47,24 @@ class WeaponConfig:
     npc_priority: int = 0
     bulletfall_min: int | None = None
     bulletfall_max: int | None = None
+    behavior: str | None = None
+    """Behavior class this config selects (see combat/behavior.py).
+    None means "infer from the ZHA-era fields"."""
+    projectile_speed: float | None = None  # world units/second
+    blast_radius: float | None = None
+    """Set = this weapon detonates for area damage rather than dealing
+    its damage to one target."""
+    fuse_time: float | None = None  # milliseconds; None = detonate on impact
+    arm_time: float | None = None  # milliseconds a deployable takes to go live
+    trigger_radius: float | None = None  # deployable proximity trigger
+    lifetime: float | None = None  # milliseconds a deployable persists
     display_name: str | None = None
     """Human-facing name (spoken in menus/kill feed). Defaults to the
     weapon_id when a config doesn't set one."""
     thrown: dict | None = None
     """Stats used when the weapon is thrown instead of fired/swung
-    (range, min/max_damage, spread, speedtime). Carried through as data
-    for now -- the throw behavior class is Phase 2.2."""
+    (range, min/max_damage, spread, speedtime); a throw is simulated as a
+    projectile parameterized by these."""
 
 
 def weapon_config_from_dict(data: dict, weapon_id: str) -> WeaponConfig:
@@ -74,6 +86,13 @@ def weapon_config_from_dict(data: dict, weapon_id: str) -> WeaponConfig:
         npc_priority=data.get("npc_priority", 0),
         bulletfall_min=data.get("bulletfall_min"),
         bulletfall_max=data.get("bulletfall_max"),
+        behavior=data.get("behavior"),
+        projectile_speed=data.get("projectile_speed"),
+        blast_radius=data.get("blast_radius"),
+        fuse_time=data.get("fuse_time"),
+        arm_time=data.get("arm_time"),
+        trigger_radius=data.get("trigger_radius"),
+        lifetime=data.get("lifetime"),
         display_name=data.get("display_name") or data.get("weapon_key"),
         thrown=data.get("thrown"),
     )

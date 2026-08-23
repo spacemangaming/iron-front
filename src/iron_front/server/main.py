@@ -32,14 +32,17 @@ from iron_front.common.crypto import (
 )
 from iron_front.common.mapformat import parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta
+from iron_front.common.rotation import get_2d_distance
+from iron_front.server.combat.behavior import WeaponBehavior, behavior_for
 from iron_front.server.combat.damage import apply_damage, respawn
+from iron_front.server.combat.projectile import DeployableSim, ProjectileSim
 from iron_front.server.combat.weapon import WeaponState, resolve_hitscan
 from iron_front.server.content.loader import DEFAULT_CONTENT_DIR, ContentRegistry
 from iron_front.server.db.repo.players import PlayerRepo, UsernameTakenError
 from iron_front.server.db.repo.sessions import SessionRepo
 from iron_front.server.db.repo.stats import StatsRepo
 from iron_front.server.db.session import async_session
-from iron_front.server.entity import EntityState, World
+from iron_front.server.entity import Entity, EntityState, World
 from iron_front.server.interest import InterestGrid
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -72,6 +75,8 @@ class Server:
         self.content = ContentRegistry.load(content_dir)
         self.default_weapon = self.content.weapon(default_weapon_id)
         self.weapon_states: dict[int, WeaponState] = {}
+        self.projectiles = ProjectileSim()
+        self.deployables = DeployableSim()
         self.clients: dict[int, tuple[asyncio.StreamWriter, SecureChannel]] = {}
         self.chat_channels: dict[int, str] = {}
         self.interest = InterestGrid()
@@ -196,6 +201,8 @@ class Server:
             self.world.start_jump(entity_id)
         elif intent.kind == "fire":
             self._handle_fire(entity_id)
+        elif intent.kind == "throw":
+            self._handle_fire(entity_id, thrown=True)
         elif intent.kind == "chat":
             await self._handle_chat(entity_id, intent)
         elif intent.kind == "online_players":
@@ -205,7 +212,7 @@ class Server:
         elif intent.kind == "ping":
             await self._handle_ping(entity_id, intent)
 
-    def _handle_fire(self, entity_id: int) -> None:
+    def _handle_fire(self, entity_id: int, thrown: bool = False) -> None:
         shooter = self.world.entities.get(entity_id)
         weapon_state = self.weapon_states.get(entity_id)
         if shooter is None or weapon_state is None or shooter.state is not EntityState.ALIVE:
@@ -213,40 +220,114 @@ class Server:
         now = time.monotonic()
         if not weapon_state.can_fire(now):
             return
+        config = weapon_state.config
         weapon_state.consume_shot(now)
         self._pending_events.append(
             {
                 "type": "shot_fired",
                 "entity_id": entity_id,
-                "weapon_id": self.default_weapon.weapon_id,
+                "weapon_id": config.weapon_id,
+                "thrown": thrown,
             }
         )
 
+        # Behavior class decides what firing actually does (Phase 2.2).
+        behavior = behavior_for(config)
+        if thrown or behavior in (WeaponBehavior.PROJECTILE, WeaponBehavior.EXPLOSIVE):
+            projectile = self.projectiles.spawn(shooter, config, thrown=thrown)
+            self._pending_events.append(
+                {
+                    "type": "projectile_spawned",
+                    "entity_id": entity_id,
+                    "projectile_id": projectile.projectile_id,
+                    "weapon_id": config.weapon_id,
+                    "x": projectile.x,
+                    "y": projectile.y,
+                    "z": projectile.z,
+                }
+            )
+            return
+
+        if behavior is WeaponBehavior.DEPLOYABLE:
+            deployable = self.deployables.place(shooter, config, now)
+            self._pending_events.append(
+                {
+                    "type": "deployable_placed",
+                    "entity_id": entity_id,
+                    "deployable_id": deployable.deployable_id,
+                    "weapon_id": config.weapon_id,
+                    "x": deployable.x,
+                    "y": deployable.y,
+                    "z": deployable.z,
+                }
+            )
+            return
+
+        # HITSCAN and MELEE both resolve instantly; only their range,
+        # spread and sound differ, and those are config.
         target, damage = resolve_hitscan(
-            shooter, list(self.world.entities.values()), self.default_weapon, self.world.map_data
+            shooter, list(self.world.entities.values()), config, self.world.map_data
         )
         if target is None:
             return
+        self._apply_hit(target, damage, attacker_id=entity_id)
 
+    def _apply_hit(self, target: Entity, damage: float, attacker_id: int | None) -> None:
+        """Damage one entity and emit the resulting events. Shared by
+        hitscan, projectile impacts and blasts so kill bookkeeping (stats,
+        respawn timer, kill feed) can't drift between them."""
         result = apply_damage(target, damage)
         self._pending_events.append(
             {
                 "type": "damage",
                 "entity_id": target.entity_id,
-                "shooter_id": entity_id,
+                "shooter_id": attacker_id,
                 "damage": damage,
                 "hp": target.hp,
             }
         )
-        if result.killed:
-            target.respawn_at = time.monotonic() + self.respawn_delay
-            self._pending_events.append(
-                {"type": "death", "entity_id": target.entity_id, "killer_id": entity_id}
-            )
-            if shooter.player_id and target.player_id:
-                asyncio.create_task(
-                    self._record_kill_stats(shooter.player_id, target.player_id)
+        if not result.killed:
+            return
+
+        target.respawn_at = time.monotonic() + self.respawn_delay
+        self._pending_events.append(
+            {"type": "death", "entity_id": target.entity_id, "killer_id": attacker_id}
+        )
+        attacker = self.world.entities.get(attacker_id) if attacker_id is not None else None
+        if attacker is not None and attacker.player_id and target.player_id:
+            asyncio.create_task(self._record_kill_stats(attacker.player_id, target.player_id))
+
+    def _resolve_explosives(self, dt: float, now: float | None = None) -> None:
+        """Advance in-flight projectiles and armed deployables, turning
+        their outcomes into damage and audible events."""
+        entities = list(self.world.entities.values())
+        outcomes = self.projectiles.step(entities, self.world.map_data, dt)
+        outcomes += self.deployables.step(entities, self.world.map_data, now)
+
+        for outcome in outcomes:
+            if outcome.kind == "detonated":
+                self._pending_events.append(
+                    {
+                        "type": "explosion",
+                        "weapon_id": outcome.projectile.config.weapon_id,
+                        "x": outcome.x,
+                        "y": outcome.y,
+                        "z": outcome.z,
+                        "radius": outcome.projectile.blast_radius,
+                    }
                 )
+            elif outcome.kind == "expired":
+                self._pending_events.append(
+                    {
+                        "type": "projectile_expired",
+                        "projectile_id": outcome.projectile.projectile_id,
+                        "x": outcome.x,
+                        "y": outcome.y,
+                        "z": outcome.z,
+                    }
+                )
+            for target, damage in outcome.hits:
+                self._apply_hit(target, damage, attacker_id=outcome.projectile.owner_id)
 
     async def _record_kill_stats(self, killer_player_id: str, victim_player_id: str) -> None:
         async with async_session() as session:
@@ -387,12 +468,29 @@ class Server:
                 entity.respawn_at = None
                 self._pending_events.append({"type": "respawn", "entity_id": entity.entity_id})
 
+    def _event_visible_to(self, event: dict, viewer: Entity, visible_ids: set[int]) -> bool:
+        """Interest filtering for one event (Phase 1.4, extended in 2.2).
+
+        Entity-anchored events follow their entity. Explosions and
+        projectiles belong to a *place*, not an entity -- an explosion
+        whose thrower is out of range still has to be heard, or the blast
+        that kills you arrives silently.
+        """
+        if event.get("entity_id") in visible_ids:
+            return True
+        if "x" not in event or "y" not in event:
+            return False
+        distance = get_2d_distance(viewer.x, viewer.y, event["x"], event["y"])
+        # An explosion is audible well beyond its damage radius.
+        return distance <= self.interest.radius + event.get("radius", 0.0)
+
     async def tick_loop(self) -> None:
         interval = 1 / TICK_HZ
         while True:
             await asyncio.sleep(interval)
             self.world.gravity_tick(interval)
             self.world.reset_tick_budgets()
+            self._resolve_explosives(interval)
             self._process_respawns()
             events, self._pending_events = self._pending_events, []
             if not self.clients:
@@ -407,7 +505,7 @@ class Server:
                 visible_ids = {e.entity_id for e in visible}
                 state = StateDelta(
                     entities=[e.to_state() for e in visible],
-                    events=[ev for ev in events if ev.get("entity_id") in visible_ids],
+                    events=[ev for ev in events if self._event_visible_to(ev, viewer, visible_ids)],
                 )
                 await send_secure_message(writer, state, channel)
 
