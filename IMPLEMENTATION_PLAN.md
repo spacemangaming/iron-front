@@ -198,7 +198,7 @@ and stats land in Postgres. Playtested with the screen reader on and the monitor
 
 | # | Task | Donor |
 |---|---|---|
-| 2.1 | `server/content/loader.py` — JSON content registry (weapons, vehicles, maps, ranks, loadouts, loot) with schema validation on load | ZHA `modules/utils/data_loader.py` + `server/data/` layout |
+| 2.1 | **Done.** `server/content/loader.py` — `ContentRegistry` loads/validates `content/weapons/*.json`, indexes maps (parsed lazily + cached), and supports `reload()` for Phase 6.5 hot-reload (a failed reload leaves live content intact). Validation rejects unknown keys (a typo'd `mag_sizee` would otherwise silently mean infinite ammo), wrong types (bool-as-number included), and out-of-range stats, reporting every problem at once. Schema extended past the Phase 1 subset: `thrown` is a nested throw-stats object, `display_name` (ZHA alias `weapon_key`) is supported. Server loads through it at startup; `IRON_FRONT_WEAPON_PATH` is replaced by `IRON_FRONT_CONTENT_DIR` + `IRON_FRONT_DEFAULT_WEAPON`. Vehicles/ranks/loadouts/loot join the registry as those systems land | ZHA `modules/utils/data_loader.py` + `server/data/` layout |
 | 2.2 | Remaining weapon behaviour classes: projectile, explosive, melee, deployable, throwable | ZHA `entities/{weapon,grenade,mine,timebomb}.py`; CoD `explosives.py`, `trap.py` |
 | 2.3 | Full README §7b roster as config (own-IP names) — a data task once 2.2 lands | ZHA weapon JSONs as stat baselines |
 | 2.4 | Vehicles: movement profiles (ground/air/water), seats, mounted weapons reusing the weapon system | ZHA `entities/motor.py`, `bike.py` |

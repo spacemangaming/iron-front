@@ -46,13 +46,21 @@ class WeaponConfig:
     npc_priority: int = 0
     bulletfall_min: int | None = None
     bulletfall_max: int | None = None
+    display_name: str | None = None
+    """Human-facing name (spoken in menus/kill feed). Defaults to the
+    weapon_id when a config doesn't set one."""
+    thrown: dict | None = None
+    """Stats used when the weapon is thrown instead of fired/swung
+    (range, min/max_damage, spread, speedtime). Carried through as data
+    for now -- the throw behavior class is Phase 2.2."""
 
 
-def load_weapon_config(path: str) -> WeaponConfig:
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
+def weapon_config_from_dict(data: dict, weapon_id: str) -> WeaponConfig:
+    """Build a config from already-parsed JSON. Assumes the data has been
+    validated (server/content/loader.py) -- it will raise KeyError on a
+    missing required field rather than guessing a default."""
     return WeaponConfig(
-        weapon_id=Path(path).stem,
+        weapon_id=weapon_id,
         bullet=data["bullet"],
         fire_interval=data["fire_interval"],
         auto=data["auto"],
@@ -66,7 +74,18 @@ def load_weapon_config(path: str) -> WeaponConfig:
         npc_priority=data.get("npc_priority", 0),
         bulletfall_min=data.get("bulletfall_min"),
         bulletfall_max=data.get("bulletfall_max"),
+        display_name=data.get("display_name") or data.get("weapon_key"),
+        thrown=data.get("thrown"),
     )
+
+
+def load_weapon_config(path: str) -> WeaponConfig:
+    """Load a single config file directly, bypassing the registry. Kept
+    for tests and one-off tooling; the server loads through
+    server/content/loader.py so everything gets validated."""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    return weapon_config_from_dict(data, Path(path).stem)
 
 
 @dataclass

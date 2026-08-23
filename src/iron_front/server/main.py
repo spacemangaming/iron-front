@@ -33,7 +33,8 @@ from iron_front.common.crypto import (
 from iron_front.common.mapformat import parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.server.combat.damage import apply_damage, respawn
-from iron_front.server.combat.weapon import WeaponState, load_weapon_config, resolve_hitscan
+from iron_front.server.combat.weapon import WeaponState, resolve_hitscan
+from iron_front.server.content.loader import DEFAULT_CONTENT_DIR, ContentRegistry
 from iron_front.server.db.repo.players import PlayerRepo, UsernameTakenError
 from iron_front.server.db.repo.sessions import SessionRepo
 from iron_front.server.db.repo.stats import StatsRepo
@@ -52,20 +53,24 @@ RESPAWN_DELAY_SECONDS = 3.0
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_MAP_PATH = REPO_ROOT / "content" / "maps" / "proving_ground.map"
 MAP_PATH = Path(os.environ.get("IRON_FRONT_MAP_PATH", DEFAULT_MAP_PATH))
-DEFAULT_WEAPON_PATH = REPO_ROOT / "content" / "weapons" / "grenner_p9.json"
-WEAPON_PATH = Path(os.environ.get("IRON_FRONT_WEAPON_PATH", DEFAULT_WEAPON_PATH))
+CONTENT_DIR = Path(os.environ.get("IRON_FRONT_CONTENT_DIR", DEFAULT_CONTENT_DIR))
+DEFAULT_WEAPON_ID = os.environ.get("IRON_FRONT_DEFAULT_WEAPON", "grenner_p9")
 
 
 class Server:
     def __init__(
         self,
         map_path: Path = MAP_PATH,
-        weapon_path: Path = WEAPON_PATH,
+        content_dir: Path = CONTENT_DIR,
+        default_weapon_id: str = DEFAULT_WEAPON_ID,
         respawn_delay: float = RESPAWN_DELAY_SECONDS,
     ) -> None:
         self.respawn_delay = respawn_delay
         self.world = World(map_data=parse_map_file(str(map_path)))
-        self.default_weapon = load_weapon_config(str(weapon_path))
+        # Validates the whole roster at startup (Phase 2.1) -- a bad
+        # content file must fail here, not mid-fight.
+        self.content = ContentRegistry.load(content_dir)
+        self.default_weapon = self.content.weapon(default_weapon_id)
         self.weapon_states: dict[int, WeaponState] = {}
         self.clients: dict[int, tuple[asyncio.StreamWriter, SecureChannel]] = {}
         self.chat_channels: dict[int, str] = {}

@@ -1,0 +1,272 @@
+"""JSON content registry with load-time validation (Phase 2.1, README §7).
+
+Replaces the Phase 1 arrangement where the server loaded one hardcoded
+weapon file directly. Content lives in content/ as data; this module is
+the single place that reads it, validates it, and hands out typed
+configs -- so a bad content file fails loudly at startup (or at
+hot-reload, Phase 6.5) instead of surfacing as a silent gun mid-fight.
+
+Validation is deliberately strict about *unknown* keys too: a typo like
+"mag_sizee" would otherwise silently fall back to the default and only
+show up as a weapon that never runs out of ammo.
+
+ZHA's data_loader.py is the donor for the content/-directory layout; the
+validation layer is new (ZHA trusts its own JSON).
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from iron_front.common.mapformat import MapData, parse_map_file
+from iron_front.server.combat.weapon import WeaponConfig, weapon_config_from_dict
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+DEFAULT_CONTENT_DIR = REPO_ROOT / "content"
+
+_REQUIRED_WEAPON_FIELDS: dict[str, type | tuple[type, ...]] = {
+    "bullet": bool,
+    "fire_interval": (int, float),
+    "auto": bool,
+    "range": (int, float),
+    "min_damage": (int, float),
+    "max_damage": (int, float),
+    "spread": (int, float),
+}
+_OPTIONAL_WEAPON_FIELDS: dict[str, type | tuple[type, ...]] = {
+    "mag_size": int,
+    "ammo_type": str,
+    "reload_time": (int, float),
+    "npc_priority": int,
+    "bulletfall_min": int,
+    "bulletfall_max": int,
+    "thrown": dict,
+    "display_name": str,
+    # ZHA spells the display-name override `weapon_key` (its S_WModel66.json
+    # carries "S&WModel66", a name no filename can hold). Accepted so its
+    # files keep loading verbatim; our own content uses `display_name`.
+    "weapon_key": str,
+}
+_KNOWN_WEAPON_FIELDS = set(_REQUIRED_WEAPON_FIELDS) | set(_OPTIONAL_WEAPON_FIELDS)
+
+_THROWN_FIELDS: dict[str, type | tuple[type, ...]] = {
+    "range": (int, float),
+    "min_damage": (int, float),
+    "max_damage": (int, float),
+    "spread": (int, float),
+    "speedtime": (int, float),
+}
+"""Stats a weapon uses when thrown rather than swung/fired (ZHA's melee
+weapons carry these). The behavior itself is Phase 2.2 -- validating the
+shape now keeps authored content honest until then."""
+
+
+class ContentError(Exception):
+    """One or more content files failed validation. Carries every problem
+    found, not just the first -- fixing content one error per run is
+    miserable."""
+
+    def __init__(self, errors: list[str]) -> None:
+        self.errors = errors
+        super().__init__("\n".join(errors) if errors else "content validation failed")
+
+
+def _type_name(expected: type | tuple[type, ...]) -> str:
+    if isinstance(expected, tuple):
+        return " or ".join(t.__name__ for t in expected)
+    return expected.__name__
+
+
+def _type_ok(value: object, expected: type | tuple[type, ...]) -> bool:
+    # bool is a subclass of int, so a plain isinstance check would accept
+    # `"range": true`. Only fields declared as bool may be bools.
+    if isinstance(value, bool):
+        return expected is bool
+    return isinstance(value, expected)
+
+
+def validate_weapon_data(data: object, weapon_id: str) -> list[str]:
+    """Every problem with one weapon config, as human-readable strings.
+    An empty list means valid."""
+    where = f"weapon '{weapon_id}'"
+    if not isinstance(data, dict):
+        return [f"{where}: expected a JSON object, got {type(data).__name__}"]
+
+    errors: list[str] = []
+
+    for key in sorted(set(data) - _KNOWN_WEAPON_FIELDS):
+        errors.append(f"{where}: unknown field '{key}'")
+
+    for key, expected in _REQUIRED_WEAPON_FIELDS.items():
+        if key not in data:
+            errors.append(f"{where}: missing required field '{key}'")
+        elif not _type_ok(data[key], expected):
+            errors.append(f"{where}: field '{key}' must be {_type_name(expected)}")
+
+    for key, expected in _OPTIONAL_WEAPON_FIELDS.items():
+        value = data.get(key)
+        if value is not None and not _type_ok(value, expected):
+            errors.append(f"{where}: field '{key}' must be {_type_name(expected)} or null")
+
+    if errors:
+        # The range checks below assume the types are already sound.
+        return errors
+
+    if data["fire_interval"] <= 0:
+        errors.append(f"{where}: fire_interval must be > 0 (milliseconds between shots)")
+    if data["range"] <= 0:
+        errors.append(f"{where}: range must be > 0")
+    if data["min_damage"] < 0:
+        errors.append(f"{where}: min_damage must be >= 0")
+    if data["max_damage"] < data["min_damage"]:
+        errors.append(f"{where}: max_damage ({data['max_damage']}) is below min_damage")
+    if not 0 <= data["spread"] <= 180:
+        errors.append(f"{where}: spread must be between 0 and 180 degrees")
+
+    mag_size = data.get("mag_size")
+    if mag_size is not None:
+        if mag_size <= 0:
+            errors.append(f"{where}: mag_size must be > 0, or null for infinite ammo")
+        if data.get("reload_time") is None:
+            errors.append(f"{where}: mag_size is set but reload_time is missing")
+    if data.get("reload_time") is not None and data["reload_time"] < 0:
+        errors.append(f"{where}: reload_time must be >= 0")
+
+    bulletfall_min = data.get("bulletfall_min")
+    bulletfall_max = data.get("bulletfall_max")
+    if (
+        bulletfall_min is not None
+        and bulletfall_max is not None
+        and bulletfall_max < bulletfall_min
+    ):
+        errors.append(f"{where}: bulletfall_max is below bulletfall_min")
+
+    if data.get("display_name") is not None and data.get("weapon_key") is not None:
+        errors.append(f"{where}: set display_name or weapon_key, not both")
+
+    if data.get("thrown") is not None:
+        errors.extend(_validate_thrown(data["thrown"], where))
+
+    return errors
+
+
+def _validate_thrown(thrown: dict, where: str) -> list[str]:
+    errors: list[str] = []
+    for key in sorted(set(thrown) - set(_THROWN_FIELDS)):
+        errors.append(f"{where}: unknown field 'thrown.{key}'")
+    for key, expected in _THROWN_FIELDS.items():
+        value = thrown.get(key)
+        if value is None:
+            continue
+        if not _type_ok(value, expected):
+            errors.append(f"{where}: field 'thrown.{key}' must be {_type_name(expected)}")
+    if errors:
+        return errors
+
+    if thrown.get("range") is not None and thrown["range"] <= 0:
+        errors.append(f"{where}: thrown.range must be > 0")
+    if thrown.get("min_damage") is not None and thrown["min_damage"] < 0:
+        errors.append(f"{where}: thrown.min_damage must be >= 0")
+    if (
+        thrown.get("min_damage") is not None
+        and thrown.get("max_damage") is not None
+        and thrown["max_damage"] < thrown["min_damage"]
+    ):
+        errors.append(f"{where}: thrown.max_damage is below thrown.min_damage")
+    if thrown.get("spread") is not None and not 0 <= thrown["spread"] <= 180:
+        errors.append(f"{where}: thrown.spread must be between 0 and 180 degrees")
+    return errors
+
+
+class ContentRegistry:
+    """Everything under content/, loaded once and looked up by id.
+
+    Maps are indexed by name but parsed lazily and cached -- listing the
+    roster is cheap, parsing it all is not, and a zone worker only ever
+    needs the map it owns.
+    """
+
+    def __init__(self, content_dir: Path = DEFAULT_CONTENT_DIR) -> None:
+        self.content_dir = Path(content_dir)
+        self.weapons: dict[str, WeaponConfig] = {}
+        self.map_paths: dict[str, Path] = {}
+        self.errors: list[str] = []
+        self._map_cache: dict[str, MapData] = {}
+
+    @classmethod
+    def load(
+        cls, content_dir: Path = DEFAULT_CONTENT_DIR, *, strict: bool = True
+    ) -> ContentRegistry:
+        registry = cls(content_dir)
+        registry.reload(strict=strict)
+        return registry
+
+    def reload(self, *, strict: bool = True) -> list[str]:
+        """Re-read every content file, returning the problems found.
+
+        Safe to call on a running server (Phase 6.5 hot-reload): in
+        strict mode a failure raises before any previously loaded content
+        is replaced, so a bad edit can't take the live roster down.
+        """
+        weapons, errors = self._load_weapons()
+        map_paths = self._index_maps()
+
+        if errors and strict:
+            raise ContentError(errors)
+
+        self.weapons = weapons
+        self.map_paths = map_paths
+        self.errors = errors
+        self._map_cache.clear()
+        return errors
+
+    def _load_weapons(self) -> tuple[dict[str, WeaponConfig], list[str]]:
+        weapons: dict[str, WeaponConfig] = {}
+        errors: list[str] = []
+        weapons_dir = self.content_dir / "weapons"
+        if not weapons_dir.is_dir():
+            return weapons, [f"content: no weapons directory at {weapons_dir}"]
+
+        for path in sorted(weapons_dir.glob("*.json")):
+            weapon_id = path.stem
+            try:
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, json.JSONDecodeError) as exc:
+                errors.append(f"weapon '{weapon_id}': cannot read {path.name}: {exc}")
+                continue
+
+            file_errors = validate_weapon_data(data, weapon_id)
+            if file_errors:
+                errors.extend(file_errors)
+                continue
+            weapons[weapon_id] = weapon_config_from_dict(data, weapon_id)
+
+        if not weapons and not errors:
+            errors.append(f"content: no weapon configs found in {weapons_dir}")
+        return weapons, errors
+
+    def _index_maps(self) -> dict[str, Path]:
+        maps_dir = self.content_dir / "maps"
+        if not maps_dir.is_dir():
+            return {}
+        return {path.stem: path for path in sorted(maps_dir.glob("*.map"))}
+
+    def weapon(self, weapon_id: str) -> WeaponConfig:
+        try:
+            return self.weapons[weapon_id]
+        except KeyError:
+            known = ", ".join(sorted(self.weapons)) or "none loaded"
+            raise ContentError([f"unknown weapon '{weapon_id}' (known: {known})"]) from None
+
+    def map(self, map_name: str) -> MapData:
+        cached = self._map_cache.get(map_name)
+        if cached is not None:
+            return cached
+        path = self.map_paths.get(map_name)
+        if path is None:
+            known = ", ".join(sorted(self.map_paths)) or "none found"
+            raise ContentError([f"unknown map '{map_name}' (known: {known})"])
+        map_data = parse_map_file(str(path))
+        self._map_cache[map_name] = map_data
+        return map_data
