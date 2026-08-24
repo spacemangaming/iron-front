@@ -1,5 +1,6 @@
 {
   "display_name": "Draeger RPG7",
+  "category": "heavy",
   "behavior": "explosive",
   "bullet": false,
   "fire_interval": 3000,

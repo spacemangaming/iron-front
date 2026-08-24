@@ -1,5 +1,6 @@
 {
   "display_name": "Ostmark M67 Frag",
+  "category": "throwable",
   "behavior": "explosive",
   "bullet": false,
   "fire_interval": 1200,

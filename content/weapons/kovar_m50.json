@@ -1,0 +1,16 @@
+{
+  "bullet": true,
+  "behavior": "hitscan",
+  "npc_priority": 10,
+  "display_name": "Kovar M50",
+  "category": "secondary",
+  "fire_interval": 650,
+  "auto": false,
+  "range": 55,
+  "min_damage": 48,
+  "max_damage": 62,
+  "spread": 5,
+  "mag_size": 6,
+  "ammo_type": ".50",
+  "reload_time": 3200
+}

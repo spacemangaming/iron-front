@@ -1,0 +1,19 @@
+{
+  "display_name": "Draeger Incendiary",
+  "category": "throwable",
+  "behavior": "explosive",
+  "bullet": false,
+  "fire_interval": 1500,
+  "auto": false,
+  "range": 22,
+  "min_damage": 20,
+  "max_damage": 75,
+  "spread": 0,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null,
+  "projectile_speed": 16,
+  "blast_radius": 7,
+  "fuse_time": 2000,
+  "npc_priority": 15
+}

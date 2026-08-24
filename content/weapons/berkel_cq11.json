@@ -1,0 +1,16 @@
+{
+  "bullet": true,
+  "behavior": "hitscan",
+  "npc_priority": 10,
+  "display_name": "Berkel CQ11",
+  "category": "primary",
+  "fire_interval": 100,
+  "auto": true,
+  "range": 40,
+  "min_damage": 18,
+  "max_damage": 24,
+  "spread": 6,
+  "mag_size": 30,
+  "ammo_type": "5.56x45mm",
+  "reload_time": 2700
+}

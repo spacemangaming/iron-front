@@ -1,0 +1,16 @@
+{
+  "bullet": true,
+  "behavior": "hitscan",
+  "npc_priority": 10,
+  "display_name": "Stahl G36B",
+  "category": "primary",
+  "fire_interval": 140,
+  "auto": false,
+  "range": 58,
+  "min_damage": 24,
+  "max_damage": 30,
+  "spread": 3,
+  "mag_size": 30,
+  "ammo_type": "5.56x45mm",
+  "reload_time": 3100
+}

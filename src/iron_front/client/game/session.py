@@ -215,6 +215,12 @@ class GameSession:
             self._play_weapon_event(event, "deploy", SoundCategory.COMBAT)
         elif etype == "explosion":
             self._play_explosion(event)
+        elif etype == "weapon_empty":
+            self._handle_weapon_empty(event)
+        elif etype == "reload_started":
+            self._handle_reload_started(event)
+        elif etype == "reload_finished":
+            self._handle_reload_finished(event)
         elif etype == "damage":
             self._handle_damage(event)
         elif etype == "death":
@@ -316,6 +322,41 @@ class GameSession:
         self._play_positioned_one_shot(
             self.sounds_dir / filename, SoundCategory.COMBAT, position, "explosion"
         )
+
+    def _handle_weapon_empty(self, event: dict) -> None:
+        """Dry-fire. Only our own is worth a cue -- someone else's empty
+        click is noise, and speaking it would compete with the sounds
+        that actually matter."""
+        if event.get("entity_id") != self.own.entity_id:
+            return
+        weapon_id = event.get("weapon_id") or "default"
+        filename = self.sound_registry.resolve_weapon_sound(weapon_id, "empty")
+        if filename is not None:
+            self._play_ui_one_shot(filename, "weapon empty")
+        else:
+            self._speak("Empty. Reload.", Priority.COMBAT)
+
+    def _handle_reload_started(self, event: dict) -> None:
+        if event.get("entity_id") != self.own.entity_id:
+            # Someone else reloading is tactically useful *and*
+            # positional -- it says where they are and that they're
+            # briefly harmless.
+            self._play_weapon_event(event, "reload", SoundCategory.COMBAT)
+            return
+        weapon_id = event.get("weapon_id") or "default"
+        filename = self.sound_registry.resolve_weapon_sound(weapon_id, "reload")
+        if filename is not None:
+            self._play_ui_one_shot(filename, "reload")
+        self._speak("Reloading.", Priority.COMBAT)
+
+    def _handle_reload_finished(self, event: dict) -> None:
+        """Only our own completion is announced -- it's the cue that says
+        you can shoot again, which you otherwise have to time in your
+        head."""
+        if event.get("entity_id") != self.own.entity_id:
+            return
+        ammo = event.get("ammo")
+        self._speak(f"Reloaded, {ammo} rounds." if ammo else "Reloaded.", Priority.COMBAT)
 
     def _handle_damage(self, event: dict) -> None:
         if event.get("entity_id") == self.own.entity_id:

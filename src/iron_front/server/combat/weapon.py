@@ -47,6 +47,10 @@ class WeaponConfig:
     npc_priority: int = 0
     bulletfall_min: int | None = None
     bulletfall_max: int | None = None
+    category: str | None = None
+    """Loadout slot this occupies (README §7): primary, secondary, heavy,
+    melee, throwable, deployable. Drives loadout rules and menu grouping
+    rather than combat math."""
     behavior: str | None = None
     """Behavior class this config selects (see combat/behavior.py).
     None means "infer from the ZHA-era fields"."""
@@ -86,6 +90,7 @@ def weapon_config_from_dict(data: dict, weapon_id: str) -> WeaponConfig:
         npc_priority=data.get("npc_priority", 0),
         bulletfall_min=data.get("bulletfall_min"),
         bulletfall_max=data.get("bulletfall_max"),
+        category=data.get("category"),
         behavior=data.get("behavior"),
         projectile_speed=data.get("projectile_speed"),
         blast_radius=data.get("blast_radius"),

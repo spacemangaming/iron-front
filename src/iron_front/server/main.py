@@ -203,6 +203,8 @@ class Server:
             self._handle_fire(entity_id)
         elif intent.kind == "throw":
             self._handle_fire(entity_id, thrown=True)
+        elif intent.kind == "reload":
+            self._handle_reload(entity_id)
         elif intent.kind == "chat":
             await self._handle_chat(entity_id, intent)
         elif intent.kind == "online_players":
@@ -219,6 +221,19 @@ class Server:
             return
         now = time.monotonic()
         if not weapon_state.can_fire(now):
+            # An empty weapon has to *sound* empty. Silence here is
+            # indistinguishable from a weapon that just isn't firing,
+            # which leaves a player with no way to know they need to
+            # reload. Cooldown stays silent -- that one self-corrects.
+            weapon_state.update(now)
+            if not weapon_state.infinite_ammo and weapon_state.ammo <= 0:
+                self._pending_events.append(
+                    {
+                        "type": "weapon_empty",
+                        "entity_id": entity_id,
+                        "weapon_id": weapon_state.config.weapon_id,
+                    }
+                )
             return
         config = weapon_state.config
         weapon_state.consume_shot(now)
@@ -271,6 +286,57 @@ class Server:
         if target is None:
             return
         self._apply_hit(target, damage, attacker_id=entity_id)
+
+    def _handle_reload(self, entity_id: int) -> None:
+        """Start a reload if the weapon can take one.
+
+        Without this every magazine-fed weapon ran dry permanently -- the
+        keybind existed and sent nothing. The 'empty' cue matters as much
+        as the reload itself: dry-firing is otherwise indistinguishable
+        from a weapon that simply isn't shooting.
+        """
+        shooter = self.world.entities.get(entity_id)
+        weapon_state = self.weapon_states.get(entity_id)
+        if shooter is None or weapon_state is None or shooter.state is not EntityState.ALIVE:
+            return
+        if not weapon_state.start_reload():
+            return
+        self._pending_events.append(
+            {
+                "type": "reload_started",
+                "entity_id": entity_id,
+                "weapon_id": weapon_state.config.weapon_id,
+                "duration_ms": weapon_state.config.reload_time or 0,
+                # Positioned so other players hear *where* someone is
+                # reloading -- it says both where they are and that
+                # they're briefly harmless.
+                "x": shooter.x,
+                "y": shooter.y,
+                "z": shooter.z,
+            }
+        )
+
+    def _process_reloads(self) -> None:
+        """Finish reloads whose timer has run out, announcing each once.
+
+        The completion cue is what tells a player they can shoot again --
+        counting seconds in your head is not a reasonable substitute.
+        """
+        now = time.monotonic()
+        for entity_id, weapon_state in self.weapon_states.items():
+            if not weapon_state.reloading:
+                continue
+            weapon_state.update(now)
+            if weapon_state.reloading:
+                continue
+            self._pending_events.append(
+                {
+                    "type": "reload_finished",
+                    "entity_id": entity_id,
+                    "weapon_id": weapon_state.config.weapon_id,
+                    "ammo": weapon_state.ammo,
+                }
+            )
 
     def _apply_hit(self, target: Entity, damage: float, attacker_id: int | None) -> None:
         """Damage one entity and emit the resulting events. Shared by
@@ -505,6 +571,7 @@ class Server:
             self.world.gravity_tick(interval)
             self.world.reset_tick_budgets()
             self._resolve_explosives(interval)
+            self._process_reloads()
             self._process_respawns()
             events, self._pending_events = self._pending_events, []
             if not self.clients:

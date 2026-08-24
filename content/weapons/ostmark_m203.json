@@ -1,0 +1,18 @@
+{
+  "display_name": "Ostmark M203",
+  "category": "heavy",
+  "behavior": "explosive",
+  "bullet": false,
+  "fire_interval": 2500,
+  "auto": false,
+  "range": 60,
+  "min_damage": 35,
+  "max_damage": 120,
+  "spread": 0,
+  "mag_size": 1,
+  "ammo_type": "40mm",
+  "reload_time": 3500,
+  "projectile_speed": 35,
+  "blast_radius": 7,
+  "npc_priority": 20
+}

@@ -1,0 +1,16 @@
+{
+  "bullet": true,
+  "behavior": "hitscan",
+  "npc_priority": 10,
+  "display_name": "Roskam BR10",
+  "category": "primary",
+  "fire_interval": 220,
+  "auto": false,
+  "range": 75,
+  "min_damage": 34,
+  "max_damage": 44,
+  "spread": 3,
+  "mag_size": 20,
+  "ammo_type": "7.62x51mm",
+  "reload_time": 3400
+}

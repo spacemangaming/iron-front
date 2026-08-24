@@ -42,6 +42,7 @@ _OPTIONAL_WEAPON_FIELDS: dict[str, type | tuple[type, ...]] = {
     "bulletfall_max": int,
     "thrown": dict,
     "behavior": str,
+    "category": str,
     "projectile_speed": (int, float),
     "blast_radius": (int, float),
     "fuse_time": (int, float),
@@ -169,6 +170,11 @@ _POSITIVE_BEHAVIOR_FIELDS = (
 )
 
 
+WEAPON_CATEGORIES = frozenset(
+    {"primary", "secondary", "heavy", "melee", "throwable", "deployable"}
+)
+
+
 def _validate_behavior(data: dict, where: str) -> list[str]:
     """Behavior class + its parameters (Phase 2.2).
 
@@ -179,6 +185,11 @@ def _validate_behavior(data: dict, where: str) -> list[str]:
     from iron_front.server.combat.behavior import WeaponBehavior
 
     errors: list[str] = []
+    category = data.get("category")
+    if category is not None and category not in WEAPON_CATEGORIES:
+        known = ", ".join(sorted(WEAPON_CATEGORIES))
+        errors.append(f"{where}: unknown category '{category}' (known: {known})")
+
     behavior = data.get("behavior")
     if behavior is not None and behavior not in set(WeaponBehavior):
         known = ", ".join(b.value for b in WeaponBehavior)

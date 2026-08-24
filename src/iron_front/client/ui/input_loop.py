@@ -33,6 +33,7 @@ brisk walk); sprint (1.8x, common/tuning.py) is ~3.6 m/s, a jog."""
 _PRESS_INTENT_KINDS: dict[Action, str] = {
     Action.FIRE: "fire",
     Action.JUMP: "jump",
+    Action.RELOAD: "reload",
 }
 
 

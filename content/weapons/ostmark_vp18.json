@@ -1,0 +1,16 @@
+{
+  "bullet": true,
+  "behavior": "hitscan",
+  "npc_priority": 10,
+  "display_name": "Ostmark VP18",
+  "category": "secondary",
+  "fire_interval": 90,
+  "auto": true,
+  "range": 30,
+  "min_damage": 12,
+  "max_damage": 18,
+  "spread": 8,
+  "mag_size": 18,
+  "ammo_type": "9mm",
+  "reload_time": 2000
+}

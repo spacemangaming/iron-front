@@ -1,0 +1,16 @@
+{
+  "bullet": true,
+  "behavior": "hitscan",
+  "npc_priority": 10,
+  "display_name": "Roskam M240",
+  "category": "primary",
+  "fire_interval": 105,
+  "auto": true,
+  "range": 70,
+  "min_damage": 22,
+  "max_damage": 29,
+  "spread": 7,
+  "mag_size": 100,
+  "ammo_type": "7.62x51mm",
+  "reload_time": 6000
+}

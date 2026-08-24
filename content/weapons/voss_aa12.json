@@ -1,0 +1,16 @@
+{
+  "bullet": true,
+  "behavior": "hitscan",
+  "npc_priority": 10,
+  "display_name": "Voss AA12",
+  "category": "primary",
+  "fire_interval": 300,
+  "auto": true,
+  "range": 14,
+  "min_damage": 32,
+  "max_damage": 48,
+  "spread": 16,
+  "mag_size": 20,
+  "ammo_type": "12 gauge",
+  "reload_time": 4600
+}

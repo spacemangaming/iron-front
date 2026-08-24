@@ -1,4 +1,6 @@
 {
+  "display_name": "Grenner P9",
+  "category": "secondary",
   "bullet": true,
   "fire_interval": 350,
   "auto": false,

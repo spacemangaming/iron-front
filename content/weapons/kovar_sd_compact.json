@@ -1,0 +1,16 @@
+{
+  "bullet": true,
+  "behavior": "hitscan",
+  "npc_priority": 10,
+  "display_name": "Kovar SD Compact",
+  "category": "secondary",
+  "fire_interval": 1100,
+  "auto": false,
+  "range": 9,
+  "min_damage": 60,
+  "max_damage": 95,
+  "spread": 25,
+  "mag_size": 2,
+  "ammo_type": "12 gauge",
+  "reload_time": 3000
+}
