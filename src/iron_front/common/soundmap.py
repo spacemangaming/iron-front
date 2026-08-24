@@ -42,8 +42,15 @@ class SoundRegistry:
             return None
         return (rng or random).choice(candidates)
 
-    def resolve_weapon_fire(self, weapon_id: str, rng: random.Random | None = None) -> str | None:
-        candidates = self._weapons.get(weapon_id, {}).get("fire")
+    def resolve_weapon_sound(
+        self, weapon_id: str, key: str, rng: random.Random | None = None
+    ) -> str | None:
+        """A random real filename for this weapon's `key` sound (e.g.
+        "fire", "explode", "deploy"), or None if unmapped."""
+        candidates = self._weapons.get(weapon_id, {}).get(key)
         if not candidates:
             return None
         return (rng or random).choice(candidates)
+
+    def resolve_weapon_fire(self, weapon_id: str, rng: random.Random | None = None) -> str | None:
+        return self.resolve_weapon_sound(weapon_id, "fire", rng)

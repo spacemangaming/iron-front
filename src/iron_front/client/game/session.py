@@ -39,6 +39,15 @@ from iron_front.common.mapformat import MapData, parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.common.soundmap import SoundRegistry
 
+# Same reasoning as map_data below: the weapon roster is shared static
+# content, read directly off disk rather than synced over the network,
+# so the weapon-select list (Action.WEAPON_SELECT) knows every id/name
+# without a round trip. ContentRegistry/WeaponConfig are pure data +
+# disk I/O (no asyncio/DB/socket deps), so importing them here doesn't
+# pull anything server-only into the client.
+from iron_front.server.combat.weapon import WeaponConfig
+from iron_front.server.content.loader import DEFAULT_CONTENT_DIR, ContentRegistry
+
 log = logging.getLogger("iron_front.client.game.session")
 
 MOVE_SEND_HZ = 20
@@ -74,6 +83,7 @@ class ChatMode(StrEnum):
     COMPOSE_GLOBAL = "compose_global"
     COMPOSE_MAP = "compose_map"
     CHANNEL_SELECT = "channel_select"
+    WEAPON_SELECT = "weapon_select"
 
 
 _CHAT_SCOPE_SOUNDS: dict[str, str] = {
@@ -123,6 +133,8 @@ class GameSession:
         map_data: MapData,
         sounds_dir: Path = SOUNDS_DIR,
         sound_registry: SoundRegistry | None = None,
+        weapon_registry: dict[str, WeaponConfig] | None = None,
+        default_weapon_id: str = "grenner_p9",
     ) -> None:
         self.network = network
         self.reader = reader
@@ -134,6 +146,9 @@ class GameSession:
         self.map_data = map_data
         self.sounds_dir = sounds_dir
         self.sound_registry = sound_registry or SoundRegistry()
+        self.weapon_registry: dict[str, WeaponConfig] = weapon_registry or {}
+        self.current_weapon_id = default_weapon_id
+        self._weapon_select_index = 0
         self.entities: dict[int, dict] = {}
         self.incoming: queue.Queue = queue.Queue()
         self.engine: AudioEngine | None = None
@@ -205,6 +220,10 @@ class GameSession:
             self._handle_death(event)
         elif etype == "respawn" and event.get("entity_id") == self.own.entity_id:
             self._speak("You have respawned.", Priority.COMBAT)
+        elif etype == "explosion":
+            self._play_weapon_positioned_sound(event, "explode", SoundCategory.COMBAT, "explosion")
+        elif etype == "deployable_placed":
+            self._play_weapon_positioned_sound(event, "deploy", SoundCategory.COMBAT, "deploy")
 
     def _play_positioned_one_shot(
         self,
@@ -253,6 +272,25 @@ class GameSession:
             SoundCategory.COMBAT,
             (shooter["x"], shooter["y"], shooter["z"]),
             "gunshot",
+        )
+
+    def _play_weapon_positioned_sound(
+        self, event: dict, sound_key: str, category: SoundCategory, label: str
+    ) -> None:
+        """Explosions/deployable placements are anchored to a place (the
+        event carries its own x/y/z), not an entity -- unlike gunshots,
+        they can be audible even when whoever caused them is out of
+        interest range (server/main.py's _event_visible_to)."""
+        weapon_id = event.get("weapon_id") or "default"
+        filename = self.sound_registry.resolve_weapon_sound(weapon_id, sound_key)
+        if filename is None:
+            log.warning("no %s sound mapped for weapon_id %r", sound_key, weapon_id)
+            return
+        self._play_positioned_one_shot(
+            self.sounds_dir / filename,
+            category,
+            (event.get("x", 0.0), event.get("y", 0.0), event.get("z", 0.0)),
+            label,
         )
 
     def _handle_damage(self, event: dict) -> None:
@@ -323,6 +361,9 @@ class GameSession:
         if self.chat_mode is ChatMode.CHANNEL_SELECT:
             self._handle_channel_select_key(pg_key)
             return
+        if self.chat_mode is ChatMode.WEAPON_SELECT:
+            self._handle_weapon_select_key(pg_key)
+            return
         if self.chat_mode is not ChatMode.NONE:
             self._handle_compose_key(pg_key)
             return
@@ -366,6 +407,12 @@ class GameSession:
         if action is Action.PING:
             self.send_intent(Intent(kind="ping", data={"sent_at": time.monotonic()}))
             return
+        if action is Action.WEAPON_SELECT:
+            self._start_weapon_select()
+            return
+        if action is Action.THROW:
+            self.send_intent(Intent(kind="throw"))
+            return
 
         intent = intent_for_key_press(key_name, self.keymap, self.own.facing)
         if intent is not None:
@@ -385,7 +432,7 @@ class GameSession:
         """Route a pygame.TEXTINPUT event's unicode text into the active
         compose buffer, echoing each chunk back as speech -- there's no
         visible text field for a screen reader to read from otherwise."""
-        if self.chat_mode in (ChatMode.NONE, ChatMode.CHANNEL_SELECT):
+        if self.chat_mode in (ChatMode.NONE, ChatMode.CHANNEL_SELECT, ChatMode.WEAPON_SELECT):
             return
         if self._suppress_next_text_input:
             self._suppress_next_text_input = False
@@ -486,6 +533,51 @@ class GameSession:
             )
             self._speak(LANGUAGE_CHANNELS[self._channel_codes[self._channel_select_index]])
 
+    def _sorted_weapon_ids(self) -> list[str]:
+        return [
+            w.weapon_id
+            for w in sorted(
+                self.weapon_registry.values(),
+                key=lambda w: w.display_name or w.weapon_id,
+            )
+        ]
+
+    def _weapon_label(self, weapon_id: str) -> str:
+        config = self.weapon_registry.get(weapon_id)
+        return (config.display_name or weapon_id) if config is not None else weapon_id
+
+    def _start_weapon_select(self) -> None:
+        weapon_ids = self._sorted_weapon_ids()
+        if not weapon_ids:
+            self._speak("No weapons available.")
+            return
+        self.chat_mode = ChatMode.WEAPON_SELECT
+        self._weapon_select_index = (
+            weapon_ids.index(self.current_weapon_id) if self.current_weapon_id in weapon_ids else 0
+        )
+        self._speak(
+            "Select weapon. "
+            f"{self._weapon_label(weapon_ids[self._weapon_select_index])}. "
+            "Up and down arrows to browse, Enter to equip, Escape to cancel."
+        )
+
+    def _handle_weapon_select_key(self, pg_key: int) -> None:
+        weapon_ids = self._sorted_weapon_ids()
+        if pg_key == pygame.K_ESCAPE:
+            self.chat_mode = ChatMode.NONE
+            self._speak("Cancelled.")
+        elif pg_key == pygame.K_RETURN:
+            self.current_weapon_id = weapon_ids[self._weapon_select_index]
+            self.chat_mode = ChatMode.NONE
+            self.send_intent(Intent(kind="switch_weapon", data={"weapon_id": self.current_weapon_id}))
+            self._speak(f"Equipped {self._weapon_label(self.current_weapon_id)}.")
+        elif pg_key == pygame.K_UP:
+            self._weapon_select_index = (self._weapon_select_index - 1) % len(weapon_ids)
+            self._speak(self._weapon_label(weapon_ids[self._weapon_select_index]))
+        elif pg_key == pygame.K_DOWN:
+            self._weapon_select_index = (self._weapon_select_index + 1) % len(weapon_ids)
+            self._speak(self._weapon_label(weapon_ids[self._weapon_select_index]))
+
     # -- main loop ------------------------------------------------------
 
     def run(self) -> None:
@@ -579,6 +671,7 @@ def run_game_session(
     keymap: KeyMap | None = None,
 ) -> None:
     map_data = parse_map_file(str(MAP_PATH))
+    weapon_registry = ContentRegistry.load(DEFAULT_CONTENT_DIR).weapons
     session = GameSession(
         network=network,
         reader=reader,
@@ -591,5 +684,6 @@ def run_game_session(
         keymap=keymap or KeyMap(),
         speech=speech,
         map_data=map_data,
+        weapon_registry=weapon_registry,
     )
     session.run()

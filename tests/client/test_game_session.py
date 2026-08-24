@@ -16,6 +16,7 @@ from iron_front.client.ui.keymap import KeyMap
 from iron_front.common.mapformat import parse_map
 from iron_front.common.protocol import Announce, StateDelta
 from iron_front.common.soundmap import SoundRegistry
+from iron_front.server.combat.weapon import WeaponConfig
 
 MAP_TEXT = "mapname:t\nmaxx:60\nmaxy:60\nmaxz:10\nplatform:0:60:0:60:0:grass\nzone:0:60:0:60:0:10:the field\n"
 
@@ -40,9 +41,32 @@ def _single_candidate_registry(tmp_path) -> SoundRegistry:
     weapons_path = tmp_path / "weapons.json"
     footsteps_path.write_text(json.dumps({"grass": ["footstep_grass.wav"]}))
     weapons_path.write_text(
-        json.dumps({"grenner_p9": {"fire": ["weapon_grenner_p9_fire.wav"]}})
+        json.dumps(
+            {
+                "grenner_p9": {"fire": ["weapon_grenner_p9_fire.wav"]},
+                "draeger_rpg7": {"explode": ["weapon_draeger_rpg7_explode.wav"]},
+                "kovar_claymore": {"deploy": ["weapon_kovar_claymore_deploy.wav"]},
+            }
+        )
     )
     return SoundRegistry(footsteps_path=footsteps_path, weapons_path=weapons_path)
+
+
+def _weapon_config(weapon_id: str, display_name: str) -> WeaponConfig:
+    return WeaponConfig(
+        weapon_id=weapon_id,
+        bullet=True,
+        fire_interval=300,
+        auto=False,
+        range=30,
+        min_damage=10,
+        max_damage=20,
+        spread=5,
+        mag_size=10,
+        ammo_type="9mm",
+        reload_time=1000,
+        display_name=display_name,
+    )
 
 
 @pytest.fixture
@@ -60,6 +84,11 @@ def session(tmp_path):
         speech=MagicMock(),
         map_data=parse_map(MAP_TEXT),
         sound_registry=_single_candidate_registry(tmp_path),
+        weapon_registry={
+            "grenner_p9": _weapon_config("grenner_p9", "Grenner P9"),
+            "berkel_ar15": _weapon_config("berkel_ar15", "Berkel AR15"),
+        },
+        default_weapon_id="grenner_p9",
     )
 
 
@@ -181,6 +210,74 @@ class TestGunshotAudio:
         )
         session.process_message(state)
         session.engine.play.assert_not_called()
+
+
+class TestExplosionAndDeployableAudio:
+    def test_explosion_plays_a_positioned_sound_at_the_event_location(self, session):
+        session.engine = MagicMock()
+        state = StateDelta(
+            entities=[],
+            events=[
+                {
+                    "type": "explosion",
+                    "weapon_id": "draeger_rpg7",
+                    "x": 12.0,
+                    "y": 8.0,
+                    "z": 0.0,
+                    "radius": 10.0,
+                }
+            ],
+        )
+        session.process_message(state)
+        session.engine.play.assert_called_once_with(
+            str(session.sounds_dir / "weapon_draeger_rpg7_explode.wav"),
+            SoundCategory.COMBAT,
+            position=(12.0, 8.0, 0.0),
+            loop=False,
+        )
+
+    def test_explosion_is_audible_even_with_no_matching_entity(self, session):
+        # Explosions are place-anchored, not entity-anchored (server's
+        # _event_visible_to) -- unlike a gunshot, there's no "shooter
+        # entity" lookup required for the sound to play.
+        session.engine = MagicMock()
+        state = StateDelta(
+            entities=[],
+            events=[{"type": "explosion", "weapon_id": "draeger_rpg7", "x": 1.0, "y": 1.0, "z": 0.0}],
+        )
+        session.process_message(state)
+        session.engine.play.assert_called_once()
+
+    def test_explosion_with_unmapped_weapon_is_silently_skipped(self, session):
+        session.engine = MagicMock()
+        state = StateDelta(
+            entities=[],
+            events=[{"type": "explosion", "weapon_id": "unmapped", "x": 0.0, "y": 0.0, "z": 0.0}],
+        )
+        session.process_message(state)
+        session.engine.play.assert_not_called()
+
+    def test_deployable_placed_plays_a_positioned_sound(self, session):
+        session.engine = MagicMock()
+        state = StateDelta(
+            entities=[],
+            events=[
+                {
+                    "type": "deployable_placed",
+                    "weapon_id": "kovar_claymore",
+                    "x": 3.0,
+                    "y": 4.0,
+                    "z": 0.0,
+                }
+            ],
+        )
+        session.process_message(state)
+        session.engine.play.assert_called_once_with(
+            str(session.sounds_dir / "weapon_kovar_claymore_deploy.wav"),
+            SoundCategory.COMBAT,
+            position=(3.0, 4.0, 0.0),
+            loop=False,
+        )
 
 
 class TestDamageFeedback:
@@ -603,6 +700,44 @@ class TestChatAndStatusKeys:
         session.handle_keydown(pygame.K_RETURN)
         intent = session.send_intent.call_args[0][0]
         assert intent.data["channel"] == chosen_channel
+
+    def test_weapon_select_key_opens_selection_mode_and_speaks_current_weapon(self, session):
+        session.handle_keydown(pygame.K_v)
+        assert session.chat_mode is ChatMode.WEAPON_SELECT
+        session.speech.output.assert_called_once()
+        assert "Grenner P9" in session.speech.output.call_args[0][0]
+
+    def test_weapon_select_down_then_enter_equips_and_sends_switch_intent(self, session):
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_v)
+        session.handle_keydown(pygame.K_DOWN)
+        session.handle_keydown(pygame.K_RETURN)
+        assert session.chat_mode is ChatMode.NONE
+        assert session.current_weapon_id == "berkel_ar15"
+        intent = session.send_intent.call_args[0][0]
+        assert intent.kind == "switch_weapon"
+        assert intent.data == {"weapon_id": "berkel_ar15"}
+
+    def test_weapon_select_escape_leaves_current_weapon_unchanged(self, session):
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_v)
+        session.handle_keydown(pygame.K_DOWN)
+        session.handle_keydown(pygame.K_ESCAPE)
+        assert session.chat_mode is ChatMode.NONE
+        assert session.current_weapon_id == "grenner_p9"
+        session.send_intent.assert_not_called()
+
+    def test_weapon_select_with_empty_registry_speaks_and_does_not_enter_mode(self, session):
+        session.weapon_registry = {}
+        session.handle_keydown(pygame.K_v)
+        assert session.chat_mode is ChatMode.NONE
+        assert "No weapons" in session.speech.output.call_args[0][0]
+
+    def test_throw_key_sends_throw_intent(self, session):
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_g)
+        intent = session.send_intent.call_args[0][0]
+        assert intent.kind == "throw"
 
 
 def test_cleanup_closes_the_connection(session):

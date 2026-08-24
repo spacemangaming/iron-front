@@ -203,6 +203,8 @@ class Server:
             self._handle_fire(entity_id)
         elif intent.kind == "throw":
             self._handle_fire(entity_id, thrown=True)
+        elif intent.kind == "switch_weapon":
+            self._handle_switch_weapon(entity_id, intent)
         elif intent.kind == "chat":
             await self._handle_chat(entity_id, intent)
         elif intent.kind == "online_players":
@@ -271,6 +273,23 @@ class Server:
         if target is None:
             return
         self._apply_hit(target, damage, attacker_id=entity_id)
+
+    def _handle_switch_weapon(self, entity_id: int, intent: Intent) -> None:
+        """Equip a different weapon from the content roster (Phase 2.3 --
+        without this, adding weapons to content/weapons/ is content
+        theater, since every player spawns hardcoded to one). A fresh
+        WeaponState means a full mag and no cooldown carried over from
+        whatever was equipped before.
+
+        Silently ignores an unknown weapon_id rather than surfacing an
+        error: the client only ever offers ids from the same registry it
+        read off disk (server/content/loader.py), so a miss here means a
+        stale client build, not a user mistake worth narrating."""
+        weapon_id = intent.data.get("weapon_id")
+        config = self.content.weapons.get(weapon_id)
+        if config is None:
+            return
+        self.weapon_states[entity_id] = WeaponState(config=config)
 
     def _apply_hit(self, target: Entity, damage: float, attacker_id: int | None) -> None:
         """Damage one entity and emit the resulting events. Shared by

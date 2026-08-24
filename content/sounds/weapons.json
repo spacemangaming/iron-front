@@ -1,5 +1,20 @@
 {
   "grenner_p9": {
     "fire": ["berettaM9fire1.ogg", "berettaM9fire2.ogg", "berettaM9fire3.ogg"]
+  },
+  "draeger_rpg7": {
+    "fire": ["rocket_57mm_weap_fire1.wav", "rocket_57mm_weap_fire2.wav", "rocket_57mm_weap_fire3.wav"],
+    "explode": ["motorexplode.ogg", "bunkerbombexplode.ogg"]
+  },
+  "falken_combat_knife": {
+    "fire": ["knifefire1.ogg", "knifefire2.ogg", "knifefire3.ogg"]
+  },
+  "kovar_claymore": {
+    "deploy": ["mineplace.ogg", "claymore_wpfoly_plant.wav"],
+    "explode": ["mineexplode.ogg", "mineexplodedist.ogg"]
+  },
+  "ostmark_m67_frag": {
+    "fire": ["fraggrenadethrow.ogg", "grenadethrow.ogg"],
+    "explode": ["fraggrenadeexplode.ogg", "grenadeexplode.ogg"]
   }
 }
