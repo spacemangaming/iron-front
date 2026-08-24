@@ -87,6 +87,7 @@ class AudioEngine:
         self.groups: dict[SoundCategory, Any] = {}
         self.echo_dsp: Any = None
         self.lowpass_dsp: Any = None
+        self.limiter_dsp: Any = None
         self._sound_cache: dict[str, Any] = {}
 
     def init(self, max_channels: int = 1024) -> None:
@@ -113,6 +114,15 @@ class AudioEngine:
         self.lowpass_dsp = self.system.create_dsp_by_type(DSP_TYPE.LOWPASS)
         self.lowpass_dsp.bypass = True
         self.system.master_channel_group.add_dsp(1, self.lowpass_dsp)
+
+        # Always on (not bypassed): with several loud one-shots able to
+        # land in the same instant now (explosions, gunfire, footsteps,
+        # hit cues), the summed signal can exceed 0dB with nothing to
+        # catch it -- heard live as crackling/popping (2026-08-23). A
+        # limiter on the master bus is the standard fix: it smoothly caps
+        # peaks instead of letting them hard-clip.
+        self.limiter_dsp = self.system.create_dsp_by_type(DSP_TYPE.LIMITER)
+        self.system.master_channel_group.add_dsp(2, self.limiter_dsp)
 
         for category in SoundCategory:
             self.groups[category] = self.system.create_channel_group(category.value)
