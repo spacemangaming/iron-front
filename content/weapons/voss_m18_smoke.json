@@ -1,0 +1,21 @@
+{
+  "display_name": "Voss M18 Smoke",
+  "category": "throwable",
+  "behavior": "explosive",
+  "bullet": false,
+  "fire_interval": 1500,
+  "auto": false,
+  "range": 22,
+  "min_damage": 0,
+  "max_damage": 0,
+  "spread": 0,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null,
+  "projectile_speed": 16,
+  "blast_radius": 1,
+  "fuse_time": 2000,
+  "smoke_radius": 10,
+  "smoke_duration": 20000,
+  "npc_priority": 4
+}

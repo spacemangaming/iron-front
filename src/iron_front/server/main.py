@@ -33,6 +33,7 @@ from iron_front.common.crypto import (
 from iron_front.common.mapformat import parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.common.rotation import get_2d_distance
+from iron_front.common.smoke import SmokeCloud
 from iron_front.server.combat.behavior import WeaponBehavior, behavior_for
 from iron_front.server.combat.damage import apply_damage, respawn
 from iron_front.server.combat.projectile import DeployableSim, ProjectileSim
@@ -77,6 +78,8 @@ class Server:
         self.weapon_states: dict[int, WeaponState] = {}
         self.projectiles = ProjectileSim()
         self.deployables = DeployableSim()
+        self.smoke: list[SmokeCloud] = []
+        self._next_cloud_id = 1
         self.clients: dict[int, tuple[asyncio.StreamWriter, SecureChannel]] = {}
         self.chat_channels: dict[int, str] = {}
         self.interest = InterestGrid()
@@ -419,6 +422,43 @@ class Server:
             return
         self.weapon_states[entity_id] = WeaponState(config=config)
 
+    def _spawn_smoke(self, outcome, config) -> None:
+        cloud = SmokeCloud(
+            cloud_id=self._next_cloud_id,
+            x=outcome.x,
+            y=outcome.y,
+            z=outcome.z,
+            radius=config.smoke_radius,
+            expires_at=time.monotonic() + (config.smoke_duration or 0) / 1000.0,
+        )
+        self.smoke.append(cloud)
+        self._next_cloud_id += 1
+        self._pending_events.append(
+            {
+                "type": "smoke_spawned",
+                "weapon_id": config.weapon_id,
+                "cloud_id": cloud.cloud_id,
+                "x": cloud.x,
+                "y": cloud.y,
+                "z": cloud.z,
+                "radius": cloud.radius,
+            }
+        )
+
+    def _expire_smoke(self) -> None:
+        now = time.monotonic()
+        for cloud in [c for c in self.smoke if now >= c.expires_at]:
+            self.smoke.remove(cloud)
+            self._pending_events.append(
+                {
+                    "type": "smoke_cleared",
+                    "cloud_id": cloud.cloud_id,
+                    "x": cloud.x,
+                    "y": cloud.y,
+                    "z": cloud.z,
+                }
+            )
+
     def _apply_stun(self, target: Entity, stun_ms: float) -> None:
         """Disorient an entity for a while. The event is what the client
         turns into the actual experience -- a stun nobody can hear is
@@ -509,6 +549,9 @@ class Server:
                         "z": outcome.z,
                     }
                 )
+            config = outcome.projectile.config
+            if outcome.kind == "detonated" and config.smoke_radius:
+                self._spawn_smoke(outcome, config)
             for target in outcome.stunned:
                 self._apply_stun(target, outcome.projectile.stun_time)
             for target, damage in outcome.hits:
@@ -677,6 +720,7 @@ class Server:
             self.world.reset_tick_budgets()
             self._resolve_explosives(interval)
             self._process_reloads()
+            self._expire_smoke()
             self._process_respawns()
             events, self._pending_events = self._pending_events, []
             if not self.clients:
@@ -692,6 +736,12 @@ class Server:
                 state = StateDelta(
                     entities=[e.to_state() for e in visible],
                     events=[ev for ev in events if self._event_visible_to(ev, viewer, visible_ids)],
+                    smoke=[
+                        c.state()
+                        for c in self.smoke
+                        if get_2d_distance(viewer.x, viewer.y, c.x, c.y)
+                        <= self.interest.radius + c.radius
+                    ],
                 )
                 await send_secure_message(writer, state, channel)
 

@@ -278,3 +278,59 @@ def test_a_spent_crate_disappears(server):
 
     asyncio.run(server.handle_intent(entity.entity_id, Intent(kind="interact")))
     assert crate.deployable_id not in server.deployables.deployables
+
+
+# --- smoke (server side) ----------------------------------------------------
+
+
+def test_a_smoke_grenade_leaves_a_cloud_behind(server):
+    config = server.content.weapon("voss_m18_smoke")
+    thrower = server.world.spawn()
+    server.projectiles.spawn(thrower, config)
+
+    for _ in range(80):
+        server._resolve_explosives(0.1)
+        if server.smoke:
+            break
+
+    assert server.smoke, "detonation left no cloud"
+    assert server.smoke[0].radius == config.smoke_radius
+    assert "smoke_spawned" in [e["type"] for e in server._pending_events]
+
+
+def test_a_frag_grenade_leaves_no_cloud(server):
+    config = server.content.weapon("ostmark_m67_frag")
+    thrower = server.world.spawn()
+    server.projectiles.spawn(thrower, config)
+    for _ in range(80):
+        server._resolve_explosives(0.1)
+    assert server.smoke == []
+
+
+def test_a_cloud_clears_when_it_expires(server):
+    from iron_front.common.smoke import SmokeCloud
+
+    server.smoke.append(
+        SmokeCloud(cloud_id=1, x=0, y=0, z=0, radius=10, expires_at=time.monotonic() - 1)
+    )
+    server._expire_smoke()
+    assert server.smoke == []
+    assert "smoke_cleared" in [e["type"] for e in server._pending_events]
+
+
+def test_a_live_cloud_is_not_cleared_early(server):
+    from iron_front.common.smoke import SmokeCloud
+
+    server.smoke.append(
+        SmokeCloud(cloud_id=1, x=0, y=0, z=0, radius=10, expires_at=time.monotonic() + 60)
+    )
+    server._expire_smoke()
+    assert len(server.smoke) == 1
+
+
+def test_smoke_does_no_damage(server):
+    """It's a concealment tool, not a weapon -- damage would make it a
+    worse frag rather than a different thing."""
+    config = server.content.weapon("voss_m18_smoke")
+    assert config.max_damage == 0
+    assert not config.stun_time

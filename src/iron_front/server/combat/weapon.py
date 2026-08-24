@@ -81,6 +81,9 @@ class WeaponConfig:
     existed when the field was introduced."""
     cover_radius: float | None = None
     """How much space a "cover" deployable occupies, for line-of-sight."""
+    smoke_radius: float | None = None
+    """Set = detonating leaves a muffling cloud behind (common/smoke.py)."""
+    smoke_duration: float | None = None  # milliseconds the cloud lasts
     stun_time: float | None = None
     """Milliseconds a blast disorients anyone caught in it. Independent
     of damage -- a stun grenade is meant to take someone out of the fight
@@ -126,6 +129,8 @@ def weapon_config_from_dict(data: dict, weapon_id: str) -> WeaponConfig:
         trigger_radius=data.get("trigger_radius"),
         deployable_kind=data.get("deployable_kind"),
         cover_radius=data.get("cover_radius"),
+        smoke_radius=data.get("smoke_radius"),
+        smoke_duration=data.get("smoke_duration"),
         stun_time=data.get("stun_time"),
         uses=data.get("uses"),
         lifetime=data.get("lifetime"),

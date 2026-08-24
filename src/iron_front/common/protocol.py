@@ -40,6 +40,10 @@ class Intent:
 class StateDelta:
     entities: list[dict[str, Any]] = field(default_factory=list)
     events: list[dict[str, Any]] = field(default_factory=list)
+    smoke: list[dict[str, Any]] = field(default_factory=list)
+    """Active smoke clouds. State rather than events because a cloud is a
+    standing condition -- a client that connects mid-cloud still has to
+    know it's there."""
     category: Category = field(default=Category.STATE_DELTA, init=False)
 
 

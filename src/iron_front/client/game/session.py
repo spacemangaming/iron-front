@@ -38,6 +38,7 @@ from iron_front.common.chat import DEFAULT_CHANNEL, LANGUAGE_CHANNELS
 from iron_front.common.crypto import SecureChannel, read_secure_message, send_secure_message
 from iron_front.common.mapformat import MapData, parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta
+from iron_front.common.smoke import occlusion_between
 from iron_front.common.soundmap import SoundRegistry
 
 # Same reasoning as map_data below: the weapon roster is shared static
@@ -159,6 +160,7 @@ class GameSession:
         self._weapon_select_index = 0
         self._footstep_sound_cache: dict[str, str] = {}
         self.entities: dict[int, dict] = {}
+        self.smoke: list[dict] = []
         self.incoming: queue.Queue = queue.Queue()
         self.engine: AudioEngine | None = None
         self.pool: SoundPool | None = None
@@ -205,6 +207,7 @@ class GameSession:
     def process_message(self, message: StateDelta | Announce | Intent) -> None:
         if isinstance(message, StateDelta):
             self.entities = {e["id"]: e for e in message.entities}
+            self.smoke = message.smoke
             own = self.entities.get(self.own.entity_id)
             if own is not None:
                 self.own.x, self.own.y, self.own.z = own["x"], own["y"], own["z"]
@@ -258,7 +261,8 @@ class GameSession:
         if self.engine is None:
             return
         try:
-            self.engine.play(str(path), category, position=position, loop=False)
+            channel = self.engine.play(str(path), category, position=position, loop=False)
+            self._apply_smoke_occlusion(channel, position)
         except Exception:
             # Content pipeline (README §7/§7a) isn't built yet -- not every
             # sound key resolves to a real file on disk. Missing/bad audio
@@ -306,6 +310,23 @@ class GameSession:
             (shooter["x"], shooter["y"], shooter["z"]),
             "gunshot",
         )
+
+    def _apply_smoke_occlusion(
+        self, channel: Any, position: tuple[float, float, float]
+    ) -> None:
+        """Muffle a sound by however much smoke sits between it and the
+        listener. Never total -- see common/smoke.py for why."""
+        if not self.smoke or channel is None:
+            return
+        amount = occlusion_between(
+            (self.own.x, self.own.y, self.own.z), position, self.smoke
+        )
+        if amount <= 0:
+            return
+        try:
+            self.engine.set_occlusion(channel, amount)
+        except Exception:
+            log.debug("could not apply smoke occlusion", exc_info=True)
 
     def _play_weapon_event(self, event: dict, key: str, category: SoundCategory) -> None:
         """Play a weapon sound at wherever the event happened.

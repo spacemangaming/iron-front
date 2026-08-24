@@ -443,5 +443,23 @@
     "use": [
       "ammobag_bf01_gadgets_ammorecieved_markers_01.wav"
     ]
+  },
+  "voss_m18_smoke": {
+    "fire": [
+      "grenade_smoke_grenade5d_22k.wav"
+    ],
+    "throw": [
+      "grenade_smoke_grenade5d_22k.wav"
+    ],
+    "land": [
+      "grenadedrop1.ogg",
+      "grenadedrop2.ogg"
+    ],
+    "explode": [
+      "smokegrenade_bf01_gadgets_explosion_markers_01.wav"
+    ],
+    "explode_far": [
+      "smokegrenade_bf01_gadgets_explosion_markers_01_2.wav"
+    ]
   }
 }

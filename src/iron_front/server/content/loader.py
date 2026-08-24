@@ -52,6 +52,8 @@ _OPTIONAL_WEAPON_FIELDS: dict[str, type | tuple[type, ...]] = {
     "cover_radius": (int, float),
     "uses": int,
     "stun_time": (int, float),
+    "smoke_radius": (int, float),
+    "smoke_duration": (int, float),
     "lifetime": (int, float),
     "display_name": str,
     # ZHA spells the display-name override `weapon_key` (its S_WModel66.json
@@ -170,6 +172,8 @@ _POSITIVE_BEHAVIOR_FIELDS = (
     "cover_radius",
     "uses",
     "stun_time",
+    "smoke_radius",
+    "smoke_duration",
     "projectile_speed",
     "blast_radius",
     "fuse_time",
@@ -225,6 +229,9 @@ def _validate_behavior(data: dict, where: str) -> list[str]:
             errors.append(f"{where}: cover deployables need a cover_radius")
     if kind is not None and data.get("behavior") != "deployable":
         errors.append(f"{where}: deployable_kind is only meaningful on a deployable")
+    if (data.get("smoke_radius") is None) != (data.get("smoke_duration") is None):
+        errors.append(f"{where}: smoke_radius and smoke_duration must be set together")
+
     if data.get("fuse_time") is not None and data.get("blast_radius") is None:
         errors.append(f"{where}: fuse_time is set but the weapon has no blast_radius")
 
