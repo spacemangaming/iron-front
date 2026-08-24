@@ -34,6 +34,8 @@ class Action(StrEnum):
     ONLINE_PLAYERS = "online_players"
     SERVER_UPTIME = "server_uptime"
     PING = "ping"
+    WEAPON_SELECT = "weapon_select"  # browse/equip from the content roster (Phase 2.3)
+    THROW = "throw"  # alt-fire for weapons with `thrown` stats (e.g. a thrown knife)
 
 
 DEFAULT_BINDINGS: dict[Action, str] = {
@@ -55,6 +57,8 @@ DEFAULT_BINDINGS: dict[Action, str] = {
     Action.ONLINE_PLAYERS: "f1",
     Action.SERVER_UPTIME: "f2",
     Action.PING: "f3",
+    Action.WEAPON_SELECT: "v",
+    Action.THROW: "g",
 }
 
 LOCK_ON_ASSIST_CONE_DEGREES = 15.0

@@ -57,7 +57,8 @@
   },
   "ostmark_m67_frag": {
     "fire": [
-      "fraggrenadethrow.ogg"
+      "fraggrenadethrow.ogg",
+      "grenadethrow.ogg"
     ],
     "throw": [
       "fraggrenadethrow.ogg"
@@ -68,7 +69,8 @@
       "grenadedrop2.ogg"
     ],
     "explode": [
-      "fraggrenadeexplode.ogg"
+      "fraggrenadeexplode.ogg",
+      "grenadeexplode.ogg"
     ],
     "explode_far": [
       "fraggrenadedist.ogg"
@@ -77,16 +79,19 @@
   "draeger_rpg7": {
     "fire": [
       "rocket_57mm_weap_fire1.wav",
-      "rocket_57mm_weap_fire2.wav"
+      "rocket_57mm_weap_fire2.wav",
+      "rocket_57mm_weap_fire3.wav"
     ],
     "travel": [
       "rocket_57mm_weap_trail_close.wav"
     ],
     "explode": [
-      "grenadeexplode.ogg"
+      "motorexplode.ogg",
+      "bunkerbombexplode.ogg"
     ],
     "explode_far": [
-      "grenadeexplodedist.ogg"
+      "motorexplodedist.ogg",
+      "bunkerbombdist.ogg"
     ],
     "reload": [
       "rpg7_weap_sl_2.wav"
@@ -100,13 +105,14 @@
       "claymore_wpfoly_plant.wav"
     ],
     "deploy": [
+      "mineplace.ogg",
       "claymore_wpfoly_plant.wav"
     ],
     "explode": [
-      "fraggrenadeexplode.ogg"
+      "mineexplode.ogg"
     ],
     "explode_far": [
-      "fraggrenadedist.ogg"
+      "mineexplodedist.ogg"
     ]
   },
   "kovar_m50": {

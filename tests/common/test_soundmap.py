@@ -53,6 +53,26 @@ def test_resolve_weapon_fire_weapon_with_no_fire_key_returns_none(tmp_path):
     assert registry.resolve_weapon_fire("melee_knife") is None
 
 
+def test_resolve_weapon_sound_returns_one_of_the_candidates(tmp_path):
+    registry = make_registry(
+        tmp_path, weapons={"kovar_claymore": {"deploy": ["a.wav"], "explode": ["b.wav", "c.wav"]}}
+    )
+    assert registry.resolve_weapon_sound("kovar_claymore", "deploy") == "a.wav"
+    assert registry.resolve_weapon_sound("kovar_claymore", "explode") in {"b.wav", "c.wav"}
+
+
+def test_resolve_weapon_sound_unmapped_key_returns_none(tmp_path):
+    registry = make_registry(tmp_path, weapons={"kovar_claymore": {"deploy": ["a.wav"]}})
+    assert registry.resolve_weapon_sound("kovar_claymore", "explode") is None
+
+
+def test_resolve_weapon_fire_is_a_thin_wrapper_over_resolve_weapon_sound(tmp_path):
+    registry = make_registry(tmp_path, weapons={"grenner_p9": {"fire": ["x.ogg"]}})
+    assert registry.resolve_weapon_fire("grenner_p9") == registry.resolve_weapon_sound(
+        "grenner_p9", "fire"
+    )
+
+
 def test_missing_registry_files_produce_empty_but_working_registry(tmp_path):
     registry = SoundRegistry(
         footsteps_path=tmp_path / "nope.json", weapons_path=tmp_path / "nope2.json"
@@ -68,3 +88,29 @@ def test_real_content_files_load_and_resolve_grass_and_grenner_p9():
     assert registry.resolve_footstep("concrete") is not None
     assert registry.resolve_footstep("hardwood") is not None
     assert registry.resolve_weapon_fire("grenner_p9") is not None
+
+
+def test_real_content_covers_every_weapon_config():
+    """Every weapon under content/weapons/ should have at least a "fire"
+    sound mapped, and an explosive/deployable one an "explode"/"deploy"
+    too -- a weapon content authors can equip but that plays no sound at
+    all is exactly the accessibility bug README §7's validator exists to
+    catch (once it's built, Phase 2.6); this is the same check by hand
+    for the sound-key side specifically."""
+    from pathlib import Path
+
+    from iron_front.server.combat.behavior import WeaponBehavior, behavior_for
+    from iron_front.server.combat.weapon import load_weapon_config
+
+    weapons_dir = Path(__file__).resolve().parents[2] / "content" / "weapons"
+    registry = SoundRegistry()
+    for path in sorted(weapons_dir.glob("*.json")):
+        weapon_id = path.stem
+        config = load_weapon_config(str(path))
+        behavior = behavior_for(config)
+        if behavior is WeaponBehavior.DEPLOYABLE:
+            assert registry.resolve_weapon_sound(weapon_id, "deploy") is not None, weapon_id
+        else:
+            assert registry.resolve_weapon_sound(weapon_id, "fire") is not None, weapon_id
+        if behavior in (WeaponBehavior.EXPLOSIVE, WeaponBehavior.DEPLOYABLE):
+            assert registry.resolve_weapon_sound(weapon_id, "explode") is not None, weapon_id

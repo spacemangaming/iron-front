@@ -64,21 +64,44 @@ async def test_register_move_receive_state_delta(running_server, db_session):
         assert welcome.kind == "welcome"
         assert "entity_id" in welcome.data
         start_x = welcome.data["x"]
-
-        await send_secure_message(
-            writer, Intent(kind="move", data={"dx": 1.0, "dy": 0.0}), channel
-        )
-
-        state = await asyncio.wait_for(read_secure_message(reader, channel), timeout=5)
-        assert isinstance(state, StateDelta)
         entity_id = welcome.data["entity_id"]
-        moved = next(e for e in state.entities if e["id"] == entity_id)
-        assert moved["x"] == pytest.approx(start_x + 1.0)
 
-        assert any(
-            ev["type"] == "footstep" and ev["entity_id"] == entity_id and ev["tiletype"]
-            for ev in state.events
+        # Two moves under MAX_MOVE_PER_TICK (2.0), spaced past a tick
+        # interval so the anti-cheat move budget resets between them --
+        # together they cross FOOTSTEP_STEP_DISTANCE (2.2), which a
+        # single one no longer would.
+        await send_secure_message(
+            writer, Intent(kind="move", data={"dx": 1.2, "dy": 0.0}), channel
         )
+        await asyncio.sleep(0.1)
+        await send_secure_message(
+            writer, Intent(kind="move", data={"dx": 1.2, "dy": 0.0}), channel
+        )
+
+        loop = asyncio.get_event_loop()
+        deadline = loop.time() + 1.0
+        last_x = None
+        saw_footstep = False
+        while loop.time() < deadline:
+            try:
+                state = await asyncio.wait_for(
+                    read_secure_message(reader, channel), timeout=deadline - loop.time()
+                )
+            except TimeoutError:
+                break
+            assert isinstance(state, StateDelta)
+            moved = next((e for e in state.entities if e["id"] == entity_id), None)
+            if moved is not None:
+                last_x = moved["x"]
+            if any(
+                ev["type"] == "footstep" and ev["entity_id"] == entity_id and ev["tiletype"]
+                for ev in state.events
+            ):
+                saw_footstep = True
+                break
+
+        assert last_x == pytest.approx(start_x + 2.4)
+        assert saw_footstep
     finally:
         writer.close()
         # confirm the player actually landed in Postgres, not just in-memory
