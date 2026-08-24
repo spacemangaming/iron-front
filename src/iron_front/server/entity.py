@@ -25,12 +25,15 @@ MAX_STEP_UP = 1.5
 """Height difference (world units) a horizontal move may climb instantly
 (a curb/step), vs. requiring a staircase or turning into a fall."""
 
-FOOTSTEP_STEP_DISTANCE = 0.9
-"""World units between footstep sound events (~an adult stride length,
-map units ~= metres). Without this, a footstep event fires on every
+FOOTSTEP_STEP_DISTANCE = 2.2
+"""World units between footstep sound events (~a stride length, map
+units ~= metres). Without this, a footstep event fires on every
 successful move tick (20/s) regardless of how little ground was actually
 covered -- audibly a machine-gun rattle rather than footsteps, reported
-live during testing (session 2026-08-19)."""
+live during testing (session 2026-08-19). Scaled up from 0.9 alongside
+the base move speed increase to ~6 m/s (client/ui/input_loop.py,
+2026-08-23) -- at the old stride length the new speed cadenced at
+~6.7 steps/sec, absurdly fast; 2.2 gives ~2.7 steps/sec, a jog."""
 
 GRAVITY = 20.0
 JUMP_VELOCITY = 6.0

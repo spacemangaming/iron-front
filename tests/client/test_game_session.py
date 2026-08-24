@@ -146,6 +146,26 @@ def test_footstep_with_unmapped_tiletype_is_silently_skipped(session):
     session.engine.play.assert_not_called()
 
 
+def test_footstep_sound_is_consistent_across_repeated_steps_on_the_same_tiletype(session):
+    # Picking a fresh random variant every step reads as the surface
+    # itself changing underfoot -- misleading feedback for someone
+    # navigating by ear (reported live 2026-08-23). One tiletype should
+    # always resolve to the same filename for the rest of the session.
+    session.engine = MagicMock()
+    session.sound_registry.resolve_footstep = MagicMock(
+        side_effect=["footstep_grass_a.wav", "footstep_grass_b.wav", "footstep_grass_c.wav"]
+    )
+    for _ in range(3):
+        state = StateDelta(
+            entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}],
+            events=[{"type": "footstep", "entity_id": 1, "tiletype": "grass"}],
+        )
+        session.process_message(state)
+    session.sound_registry.resolve_footstep.assert_called_once()  # only resolved once, then cached
+    played_paths = {call.args[0] for call in session.engine.play.call_args_list}
+    assert played_paths == {str(session.sounds_dir / "footstep_grass_a.wav")}
+
+
 def test_death_event_speaks_combat_priority(session):
     state = StateDelta(entities=[], events=[{"type": "death", "entity_id": 2, "killer_id": 1}])
     session.process_message(state)

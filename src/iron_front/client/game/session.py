@@ -149,6 +149,7 @@ class GameSession:
         self.weapon_registry: dict[str, WeaponConfig] = weapon_registry or {}
         self.current_weapon_id = default_weapon_id
         self._weapon_select_index = 0
+        self._footstep_sound_cache: dict[str, str] = {}
         self.entities: dict[int, dict] = {}
         self.incoming: queue.Queue = queue.Queue()
         self.engine: AudioEngine | None = None
@@ -247,7 +248,17 @@ class GameSession:
         if entity is None:
             return
         tiletype = event.get("tiletype") or "default"
-        filename = self.sound_registry.resolve_footstep(tiletype)
+        # Resolved once per tiletype and reused from then on -- picking a
+        # fresh random variant every single step (the content library has
+        # several per surface) read as the ground itself changing type
+        # underfoot, which is actively misleading feedback for a player
+        # navigating by ear. One consistent sound per surface for the
+        # session instead (reported live 2026-08-23).
+        filename = self._footstep_sound_cache.get(tiletype)
+        if filename is None:
+            filename = self.sound_registry.resolve_footstep(tiletype)
+            if filename is not None:
+                self._footstep_sound_cache[tiletype] = filename
         if filename is None:
             log.warning("no footstep sound mapped for tiletype %r", tiletype)
             return

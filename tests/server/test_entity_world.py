@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from iron_front.common.mapformat import parse_map
-from iron_front.server.entity import EntityState, World
+from iron_front.server.entity import FOOTSTEP_STEP_DISTANCE, EntityState, World
 
 SYNTHETIC_MAP_TEXT = """\
 mapname:synthetic
@@ -58,8 +58,16 @@ class TestFootstepThrottling:
     FOOTSTEP_STEP_DISTANCE."""
 
     def test_first_move_past_the_threshold_triggers_a_footstep(self, world):
+        # FOOTSTEP_STEP_DISTANCE (2.2) now exceeds MAX_MOVE_PER_TICK (2.0),
+        # so crossing it always takes at least two ticks -- a single
+        # over-threshold apply_move call would just get rate-limited,
+        # which is also true of any real client (it never sends a move
+        # that big in one intent either).
         e = world.spawn()
-        result = world.apply_move(e.entity_id, 1.0, 0.0)  # >= FOOTSTEP_STEP_DISTANCE (0.9)
+        step = 1.5  # under MAX_MOVE_PER_TICK; two of these cross FOOTSTEP_STEP_DISTANCE
+        world.apply_move(e.entity_id, step, 0.0)
+        world.reset_tick_budgets()
+        result = world.apply_move(e.entity_id, step, 0.0)
         assert result.footstep is True
 
     def test_small_move_below_threshold_does_not_trigger_a_footstep(self, world):
@@ -69,34 +77,52 @@ class TestFootstepThrottling:
 
     def test_accumulated_small_moves_eventually_trigger_a_footstep(self, world):
         e = world.spawn()
+        step = 0.1
         results = []
-        for _ in range(20):
+        for _ in range(40):
             world.reset_tick_budgets()
-            results.append(world.apply_move(e.entity_id, 0.1, 0.0))
+            results.append(world.apply_move(e.entity_id, step, 0.0))
         assert any(r.footstep for r in results)
-        # 0.1 * 9 accumulates to just under 0.9 (float precision), so it
-        # actually takes 10 steps (index 9), not the naive 9, to cross the
-        # FOOTSTEP_STEP_DISTANCE threshold.
         first_footstep_index = next(i for i, r in enumerate(results) if r.footstep)
-        assert first_footstep_index == 9
+        # Cross-checked against a plain float accumulation of the same
+        # steps rather than a hand-computed constant, so this doesn't
+        # silently stop testing the actual threshold comparison the next
+        # time FOOTSTEP_STEP_DISTANCE is retuned.
+        total = 0.0
+        expected_index = next(
+            i for i in range(40) if (total := total + step) >= FOOTSTEP_STEP_DISTANCE
+        )
+        assert first_footstep_index == expected_index
 
     def test_footstep_cadence_repeats_over_a_long_walk(self, world):
         e = world.spawn()
+        step = 0.1
+        iterations = 100
         footstep_count = 0
-        for _ in range(40):  # 40 * 0.1 = 4.0 units -- expect floor(4.0/0.9) = 4 footsteps
+        for _ in range(iterations):
             world.reset_tick_budgets()
-            if world.apply_move(e.entity_id, 0.1, 0.0).footstep:
+            if world.apply_move(e.entity_id, step, 0.0).footstep:
                 footstep_count += 1
-        assert footstep_count == 4
+        assert footstep_count == int(iterations * step / FOOTSTEP_STEP_DISTANCE)
 
     def test_remainder_distance_carries_over_not_reset_to_zero(self, world):
-        # 0.9 exactly triggers with 0 remainder; the next call starts fresh
-        # from 0, so a move of 0.9 immediately followed by another 0.9
-        # should trigger a footstep both times, not just the first.
+        # Exactly crossing the threshold triggers with 0 remainder; the
+        # next stride starts fresh from 0, so covering
+        # FOOTSTEP_STEP_DISTANCE again right after should trigger a
+        # footstep both times, not just the first. Each stride is split
+        # across two ticks to stay under MAX_MOVE_PER_TICK.
         e = world.spawn()
-        r1 = world.apply_move(e.entity_id, 0.9, 0.0)
-        world.reset_tick_budgets()
-        r2 = world.apply_move(e.entity_id, 0.9, 0.0)
+        half = FOOTSTEP_STEP_DISTANCE / 2
+
+        def one_stride():
+            world.apply_move(e.entity_id, half, 0.0)
+            world.reset_tick_budgets()
+            result = world.apply_move(e.entity_id, half, 0.0)
+            world.reset_tick_budgets()
+            return result
+
+        r1 = one_stride()
+        r2 = one_stride()
         assert r1.footstep is True
         assert r2.footstep is True
 
