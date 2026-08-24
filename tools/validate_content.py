@@ -28,10 +28,18 @@ REQUIRED_SOUNDS: dict[WeaponBehavior, tuple[str, ...]] = {
     WeaponBehavior.MELEE: ("fire",),
     WeaponBehavior.PROJECTILE: ("fire",),
     WeaponBehavior.EXPLOSIVE: ("fire", "explode"),
-    WeaponBehavior.DEPLOYABLE: ("deploy", "explode"),
+    WeaponBehavior.DEPLOYABLE: ("deploy",),
 }
 """What each behavior class must be able to make a noise for. Anything a
 player needs to react to has to be audible."""
+
+DEPLOYABLE_KIND_SOUNDS: dict[str, tuple[str, ...]] = {
+    "mine": ("explode",),
+    "cover": (),
+    "resupply": ("use",),
+}
+"""Extra sounds a deployable needs for its kind. Only mines detonate --
+requiring an explosion from a ballistic shield would be nonsense."""
 
 
 def validate(content_dir: Path, sounds_dir: Path) -> list[str]:
@@ -58,6 +66,10 @@ def validate(content_dir: Path, sounds_dir: Path) -> list[str]:
     for weapon_id, config in sorted(registry.weapons.items()):
         behavior = behavior_for(config)
         keys = list(REQUIRED_SOUNDS.get(behavior, ("fire",)))
+        if behavior is WeaponBehavior.DEPLOYABLE:
+            keys += list(DEPLOYABLE_KIND_SOUNDS.get(config.deployable_kind or "mine", ()))
+        if config.stun_time:
+            keys.append("stun")
         if is_throwable(config):
             keys.append("throw")
         for key in keys:

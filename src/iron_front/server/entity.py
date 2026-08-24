@@ -62,6 +62,13 @@ class Entity:
     respawn_at: float | None = field(default=None, repr=False)
     """time.monotonic() timestamp when a dead entity should auto-respawn."""
     distance_since_footstep: float = field(default=0.0, repr=False)
+    stunned_until: float | None = field(default=None, repr=False)
+    """time.monotonic() timestamp until which this entity can't act. A
+    flash-stun in an audio game can't be a screen-white -- it's a
+    disorientation the player has to hear and wait out."""
+
+    def is_stunned(self, now: float) -> bool:
+        return self.stunned_until is not None and now < self.stunned_until
 
     def to_state(self) -> dict:
         return {

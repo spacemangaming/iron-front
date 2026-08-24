@@ -181,7 +181,18 @@ class Server:
             del self.clients[entity.entity_id]
             writer.close()
 
+    COMBAT_INTENTS = frozenset({"fire", "throw", "reload", "switch_weapon", "interact"})
+    """Actions a stunned player can't take. Movement, turning and chat
+    stay available deliberately -- a stun that also froze you in place
+    would be indistinguishable from a disconnect, and stumbling away from
+    where the flash went off is the counterplay."""
+
     async def handle_intent(self, entity_id: int, intent: Intent) -> None:
+        if intent.kind in self.COMBAT_INTENTS:
+            entity = self.world.entities.get(entity_id)
+            if entity is not None and entity.is_stunned(time.monotonic()):
+                return
+
         if intent.kind == "move":
             result = self.world.apply_move(
                 entity_id,
@@ -207,6 +218,8 @@ class Server:
             self._handle_reload(entity_id)
         elif intent.kind == "switch_weapon":
             self._handle_switch_weapon(entity_id, intent)
+        elif intent.kind == "interact":
+            await self._handle_interact(entity_id)
         elif intent.kind == "chat":
             await self._handle_chat(entity_id, intent)
         elif intent.kind == "online_players":
@@ -283,7 +296,11 @@ class Server:
         # HITSCAN and MELEE both resolve instantly; only their range,
         # spread and sound differ, and those are config.
         target, damage = resolve_hitscan(
-            shooter, list(self.world.entities.values()), config, self.world.map_data
+            shooter,
+            list(self.world.entities.values()),
+            config,
+            self.world.map_data,
+            cover=self.deployables.cover(),
         )
         if target is None:
             return
@@ -340,6 +357,51 @@ class Server:
                 }
             )
 
+    async def _handle_interact(self, entity_id: int) -> None:
+        """Use whatever is in reach. Currently only resupply crates.
+
+        Always answers, even with nothing nearby: pressing use and
+        hearing silence gives a player no way to tell "there's nothing
+        here" from "the key isn't working".
+        """
+        entity = self.world.entities.get(entity_id)
+        weapon_state = self.weapon_states.get(entity_id)
+        if entity is None or weapon_state is None or entity.state is not EntityState.ALIVE:
+            return
+
+        crate = self.deployables.resupply_near(entity)
+        if crate is None:
+            await self._send_announce(
+                entity_id, Announce(kind="interact", text="Nothing here to use.")
+            )
+            return
+        if weapon_state.infinite_ammo:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="interact", text="This weapon does not use ammunition."),
+            )
+            return
+
+        weapon_state.refill()
+        crate.uses_remaining -= 1
+        if crate.uses_remaining <= 0:
+            self.deployables.consume(crate.deployable_id)
+        self._pending_events.append(
+            {
+                "type": "resupplied",
+                "entity_id": entity_id,
+                "weapon_id": weapon_state.config.weapon_id,
+                "x": crate.x,
+                "y": crate.y,
+                "z": crate.z,
+                "depleted": crate.uses_remaining <= 0,
+            }
+        )
+        await self._send_announce(
+            entity_id,
+            Announce(kind="interact", text=f"Resupplied, {weapon_state.ammo} rounds."),
+        )
+
     def _handle_switch_weapon(self, entity_id: int, intent: Intent) -> None:
         """Equip a different weapon from the content roster (Phase 2.3 --
         without this, adding weapons to content/weapons/ is content
@@ -356,6 +418,28 @@ class Server:
         if config is None:
             return
         self.weapon_states[entity_id] = WeaponState(config=config)
+
+    def _apply_stun(self, target: Entity, stun_ms: float) -> None:
+        """Disorient an entity for a while. The event is what the client
+        turns into the actual experience -- a stun nobody can hear is
+        indistinguishable from the game freezing."""
+        if stun_ms <= 0:
+            return
+        now = time.monotonic()
+        until = now + stun_ms / 1000.0
+        # Never shorten an existing stun: a second flash should not be a
+        # way to rescue someone from the first.
+        target.stunned_until = max(target.stunned_until or 0.0, until)
+        self._pending_events.append(
+            {
+                "type": "stunned",
+                "entity_id": target.entity_id,
+                "duration_ms": stun_ms,
+                "x": target.x,
+                "y": target.y,
+                "z": target.z,
+            }
+        )
 
     def _apply_hit(self, target: Entity, damage: float, attacker_id: int | None) -> None:
         """Damage one entity and emit the resulting events. Shared by
@@ -425,6 +509,8 @@ class Server:
                         "z": outcome.z,
                     }
                 )
+            for target in outcome.stunned:
+                self._apply_stun(target, outcome.projectile.stun_time)
             for target, damage in outcome.hits:
                 self._apply_hit(target, damage, attacker_id=outcome.projectile.owner_id)
 

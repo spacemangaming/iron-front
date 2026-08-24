@@ -231,6 +231,10 @@ class GameSession:
             self._play_weapon_event(event, "deploy", SoundCategory.COMBAT)
         elif etype == "explosion":
             self._play_explosion(event)
+        elif etype == "stunned":
+            self._handle_stunned(event)
+        elif etype == "resupplied":
+            self._handle_resupplied(event)
         elif etype == "weapon_empty":
             self._handle_weapon_empty(event)
         elif etype == "reload_started":
@@ -348,6 +352,35 @@ class GameSession:
         self._play_positioned_one_shot(
             self.sounds_dir / filename, SoundCategory.COMBAT, position, "explosion"
         )
+
+    def _handle_stunned(self, event: dict) -> None:
+        """A flash-stun has to be *heard*, not seen.
+
+        The sighted version of this effect is a white screen; here the
+        equivalent is a disorienting ring plus an explicit announcement,
+        because a player whose inputs have stopped working with no
+        explanation would reasonably assume the game had frozen.
+        """
+        if event.get("entity_id") != self.own.entity_id:
+            return
+        filename = self.sound_registry.resolve_weapon_sound(
+            event.get("weapon_id") or "default", "stun"
+        )
+        if filename is not None:
+            self._play_ui_one_shot(filename, "stun")
+        seconds = round(event.get("duration_ms", 0) / 1000)
+        self._speak(f"Stunned for {seconds} seconds!", Priority.COMBAT)
+
+    def _handle_resupplied(self, event: dict) -> None:
+        if event.get("entity_id") != self.own.entity_id:
+            return
+        filename = self.sound_registry.resolve_weapon_sound(
+            event.get("weapon_id") or "default", "resupply"
+        )
+        if filename is None:
+            filename = self.sound_registry.resolve_weapon_sound("_default", "resupply")
+        if filename is not None:
+            self._play_ui_one_shot(filename, "resupply")
 
     def _handle_weapon_empty(self, event: dict) -> None:
         """Dry-fire. Only our own is worth a cue -- someone else's empty

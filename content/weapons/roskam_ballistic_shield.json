@@ -1,0 +1,19 @@
+{
+  "display_name": "Roskam Ballistic Shield",
+  "category": "deployable",
+  "behavior": "deployable",
+  "deployable_kind": "cover",
+  "bullet": false,
+  "fire_interval": 2000,
+  "auto": false,
+  "range": 1,
+  "min_damage": 0,
+  "max_damage": 0,
+  "spread": 0,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null,
+  "cover_radius": 1.6,
+  "lifetime": 120000,
+  "npc_priority": 1
+}

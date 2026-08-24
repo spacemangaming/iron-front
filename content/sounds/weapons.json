@@ -21,6 +21,9 @@
     ],
     "deploy": [
       "claymore_wpfoly_plant.wav"
+    ],
+    "resupply": [
+      "ammobag_bf01_gadgets_ammorecieved_markers_01.wav"
     ]
   },
   "grenner_p9": {
@@ -397,6 +400,48 @@
     ],
     "explode_far": [
       "fraggrenadedist.ogg"
+    ]
+  },
+  "stahl_flash_stun": {
+    "fire": [
+      "flashbangput.ogg"
+    ],
+    "throw": [
+      "flashbangput.ogg"
+    ],
+    "land": [
+      "flashbangbeep.ogg"
+    ],
+    "explode": [
+      "flashbangexplode.ogg",
+      "flashbangexplode2.ogg"
+    ],
+    "explode_far": [
+      "grenadeexplodedist.ogg"
+    ],
+    "stun": [
+      "flashbangcount.ogg"
+    ]
+  },
+  "roskam_ballistic_shield": {
+    "fire": [
+      "ballisticshield_bf01_gadgets_deploy_markers_01.wav"
+    ],
+    "deploy": [
+      "ballisticshield_bf01_gadgets_deploy_markers_01.wav",
+      "ballisticshield_bf01_gadgets_deploy_markers_01_2.wav"
+    ]
+  },
+  "falken_resupply_crate": {
+    "fire": [
+      "ammobag_bf01_gadgets_deploy_markers_01.wav"
+    ],
+    "deploy": [
+      "ammobag_bf01_gadgets_deploy_markers_01.wav",
+      "ammobag_bf01_gadgets_deploy_markers_01_2.wav"
+    ],
+    "use": [
+      "ammobag_bf01_gadgets_ammorecieved_markers_01.wav"
     ]
   }
 }

@@ -36,6 +36,7 @@ _PRESS_INTENT_KINDS: dict[Action, str] = {
     Action.FIRE: "fire",
     Action.JUMP: "jump",
     Action.RELOAD: "reload",
+    Action.INTERACT: "interact",
 }
 
 
