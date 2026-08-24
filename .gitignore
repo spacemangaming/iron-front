@@ -9,3 +9,9 @@ __pycache__/
 # Raw sound assets (§7a): large binary source dir, not shipped raw --
 # packed into sounds.dat by the packer script instead. Not fit for git.
 /sounds/
+
+# Archives of the raw sound library (however they arrive on a dev box) --
+# same reasoning as /sounds/ above, and a stray one is over a gigabyte.
+*.7z
+*.zip
+sounds-*.tar*

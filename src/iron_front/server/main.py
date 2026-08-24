@@ -304,6 +304,19 @@ class Server:
         outcomes = self.projectiles.step(entities, self.world.map_data, dt)
         outcomes += self.deployables.step(entities, self.world.map_data, now)
 
+        for projectile in self.projectiles.projectiles.values():
+            if projectile.landed_this_step:
+                self._pending_events.append(
+                    {
+                        "type": "projectile_landed",
+                        "projectile_id": projectile.projectile_id,
+                        "weapon_id": projectile.config.weapon_id,
+                        "x": projectile.x,
+                        "y": projectile.y,
+                        "z": projectile.z,
+                    }
+                )
+
         for outcome in outcomes:
             if outcome.kind == "detonated":
                 self._pending_events.append(
@@ -321,6 +334,7 @@ class Server:
                     {
                         "type": "projectile_expired",
                         "projectile_id": outcome.projectile.projectile_id,
+                        "weapon_id": outcome.projectile.config.weapon_id,
                         "x": outcome.x,
                         "y": outcome.y,
                         "z": outcome.z,

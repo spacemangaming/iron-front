@@ -203,9 +203,9 @@ and stats land in Postgres. Playtested with the screen reader on and the monitor
 | 2.3 | Full README §7b roster as config (own-IP names) — a data task once 2.2 lands | ZHA weapon JSONs as stat baselines |
 | 2.4 | Vehicles: movement profiles (ground/air/water), seats, mounted weapons reusing the weapon system | ZHA `entities/motor.py`, `bike.py` |
 | 2.5 | README §7c vehicle roster as config, incl. the hard case — fixed-wing audio design | — |
-| 2.6 | `tools/validate_content.py` — every referenced sound key exists; stat ranges sane; every map's sounds/tiletypes resolve. Runs in CI and pre-pack | ZHA `utils/packchecker.py`, `audio/sound_len_checker.py` |
+| 2.6 | **Done.** `tools/validate_content.py` checks every referenced sound file exists in `sounds/`, every weapon has the sounds its behavior class needs (explosive needs `explode`, deployable needs `deploy`+`explode`, throwable needs `throw`), and every map's walkable surfaces and ambience files resolve. Weapon configs are validated through the 2.1 registry in the same pass. Exit code 1 on any problem, so it drops straight into CI and pre-pack; 12 tests cover the negative cases, since a validator that only passes on good content is worthless | ZHA `utils/packchecker.py`, `audio/sound_len_checker.py` |
 | 2.7 | `tools/pack_sounds.py` — `SFPv`-style archive **plus** the README §7a keyed obfuscation layer; FMOD loads from it via custom file callbacks, never unpacking to disk | ZHA `utils/pack_file.py`, `pack_sounds.py`, `unpack_sounds.py` |
-| 2.8 | Sound naming convention enforced by the packer (`weapon_<id>_fire.ogg`, `vehicle_<id>_engine_loop.ogg`, `footstep_<surface>.ogg`) | README §6 |
+| 2.8 | **Superseded — the asset library doesn't follow a constructible convention.** Its real names are `fraggrenadeexplode.ogg`, `rocket_57mm_weap_fire1.wav`, `concrete14step3.ogg`. Rather than mass-renaming 5,300 files, `content/sounds/*.json` maps event key -> list of real filenames (multiple candidates per key, picked at random so a repeated action doesn't machine-gun one waveform), with a `_default` entry so a new weapon is audible rather than silent. 2.6 enforces the mapping instead of the packer enforcing names | README §6 |
 
 **Exit test:** adding a weapon means adding one JSON file and its sounds — zero code changes,
 validator green, weapon usable in game.

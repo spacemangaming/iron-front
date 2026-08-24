@@ -1,5 +1,38 @@
 {
+  "_default": {
+    "fire": ["berettaM9fire1.ogg", "berettaM9fire2.ogg", "berettaM9fire3.ogg"],
+    "explode": ["grenadeexplode.ogg"],
+    "explode_far": ["grenadeexplodedist.ogg"],
+    "land": ["grenadedrop1.ogg", "grenadedrop2.ogg", "grenadedrop3.ogg"],
+    "throw": ["grenadethrow.ogg"],
+    "deploy": ["claymore_wpfoly_plant.wav"]
+  },
   "grenner_p9": {
     "fire": ["berettaM9fire1.ogg", "berettaM9fire2.ogg", "berettaM9fire3.ogg"]
+  },
+  "falken_combat_knife": {
+    "fire": ["knifefire1.ogg", "knifefire2.ogg", "knifefire3.ogg"],
+    "hit": ["knifehit1.ogg", "knifehit2.ogg", "knifehit3.ogg"],
+    "throw": ["melee_h2h_knife_swing1.wav", "melee_h2h_knife_swing2.wav"],
+    "land": ["knifedrop.ogg"]
+  },
+  "ostmark_m67_frag": {
+    "fire": ["fraggrenadethrow.ogg"],
+    "throw": ["fraggrenadethrow.ogg"],
+    "land": ["fraggrenadeland.ogg", "grenadedrop1.ogg", "grenadedrop2.ogg"],
+    "explode": ["fraggrenadeexplode.ogg"],
+    "explode_far": ["fraggrenadedist.ogg"]
+  },
+  "draeger_rpg7": {
+    "fire": ["rocket_57mm_weap_fire1.wav", "rocket_57mm_weap_fire2.wav"],
+    "travel": ["rocket_57mm_weap_trail_close.wav"],
+    "explode": ["grenadeexplode.ogg"],
+    "explode_far": ["grenadeexplodedist.ogg"]
+  },
+  "kovar_claymore": {
+    "fire": ["claymore_wpfoly_plant.wav"],
+    "deploy": ["claymore_wpfoly_plant.wav"],
+    "explode": ["fraggrenadeexplode.ogg"],
+    "explode_far": ["fraggrenadedist.ogg"]
   }
 }

@@ -58,6 +58,10 @@ class Projectile:
     stopped: bool = False
     """A fused projectile that has landed but not yet gone off -- a
     grenade on the ground still ticking."""
+    landed_this_step: bool = False
+    """Set for the one step on which it came to rest, so the server can
+    emit the landing sound. A grenade you can hear land is a grenade you
+    can still run from."""
 
     def state(self) -> dict:
         return {
@@ -138,6 +142,7 @@ def step_projectile(
 ) -> ProjectileOutcome | None:
     """Advance one projectile by `dt` seconds. Returns an outcome when it
     resolves this step, or None while it's still in flight."""
+    projectile.landed_this_step = False
     if projectile.fuse_remaining is not None:
         projectile.fuse_remaining -= dt
         if projectile.fuse_remaining <= 0:
@@ -196,6 +201,8 @@ def _on_impact(
             # A fused explosive that lands keeps ticking where it fell --
             # this is what makes a grenade "cookable" and audible on the
             # ground before it goes off.
+            if not projectile.stopped:
+                projectile.landed_this_step = True
             projectile.stopped = True
             return None
         return _detonate(projectile, entities, map_data)

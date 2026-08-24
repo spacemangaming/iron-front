@@ -15,6 +15,7 @@ the actual logic and are fully unit-testable via dependency injection
 from __future__ import annotations
 
 import logging
+import math
 import os
 import queue
 import time
@@ -90,6 +91,13 @@ _COMPOSE_PROMPTS: dict[ChatMode, str] = {
     ChatMode.COMPOSE_MAP: "Map chat, everyone within 100 meters. Type your message, "
     "Enter to send, Escape to cancel.",
 }
+
+def _event_position(event: dict) -> tuple[float, float, float] | None:
+    """The world position an event carries, if any. Explosions, landings
+    and placements are anchored to a place rather than to an entity."""
+    if "x" not in event or "y" not in event:
+        return None
+    return (event["x"], event["y"], event.get("z", 0.0))
 
 
 @dataclass
@@ -199,6 +207,14 @@ class GameSession:
             self._play_footstep(event)
         elif etype == "shot_fired":
             self._play_gunshot(event)
+        elif etype == "projectile_spawned":
+            self._play_weapon_event(event, "throw", SoundCategory.COMBAT)
+        elif etype in ("projectile_landed", "projectile_expired"):
+            self._play_weapon_event(event, "land", SoundCategory.COMBAT)
+        elif etype == "deployable_placed":
+            self._play_weapon_event(event, "deploy", SoundCategory.COMBAT)
+        elif etype == "explosion":
+            self._play_explosion(event)
         elif etype == "damage":
             self._handle_damage(event)
         elif etype == "death":
@@ -253,6 +269,52 @@ class GameSession:
             SoundCategory.COMBAT,
             (shooter["x"], shooter["y"], shooter["z"]),
             "gunshot",
+        )
+
+    def _play_weapon_event(self, event: dict, key: str, category: SoundCategory) -> None:
+        """Play a weapon sound at wherever the event happened.
+
+        Position comes from the event itself rather than from an entity:
+        a grenade landing or a mine going off isn't anchored to whoever
+        threw it, and by the time it matters that player may be nowhere
+        near it.
+        """
+        position = _event_position(event)
+        if position is None:
+            return
+        weapon_id = event.get("weapon_id") or "default"
+        filename = self.sound_registry.resolve_weapon_sound(weapon_id, key)
+        if filename is None:
+            log.warning("no %s sound mapped for weapon_id %r", key, weapon_id)
+            return
+        self._play_positioned_one_shot(
+            self.sounds_dir / filename, category, position, f"weapon {key}"
+        )
+
+    def _play_explosion(self, event: dict) -> None:
+        """Explosions get a near and a far variant.
+
+        Outside the blast an explosion should read as a distant boom, not
+        as the same close-up sample played quietly -- distance is one of
+        the few cues available for judging whether a blast was a threat
+        to you, so it has to survive attenuation.
+        """
+        position = _event_position(event)
+        if position is None:
+            return
+        distance = math.dist((self.own.x, self.own.y, self.own.z), position)
+        radius = event.get("radius", 0.0) or 0.0
+        key = "explode" if distance <= radius else "explode_far"
+
+        weapon_id = event.get("weapon_id") or "default"
+        filename = self.sound_registry.resolve_weapon_sound(weapon_id, key)
+        if filename is None and key == "explode_far":
+            filename = self.sound_registry.resolve_weapon_sound(weapon_id, "explode")
+        if filename is None:
+            log.warning("no explosion sound mapped for weapon_id %r", weapon_id)
+            return
+        self._play_positioned_one_shot(
+            self.sounds_dir / filename, SoundCategory.COMBAT, position, "explosion"
         )
 
     def _handle_damage(self, event: dict) -> None:
