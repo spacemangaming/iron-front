@@ -15,6 +15,7 @@ the actual logic and are fully unit-testable via dependency injection
 from __future__ import annotations
 
 import logging
+import math
 import os
 import queue
 import time
@@ -37,6 +38,7 @@ from iron_front.common.chat import DEFAULT_CHANNEL, LANGUAGE_CHANNELS
 from iron_front.common.crypto import SecureChannel, read_secure_message, send_secure_message
 from iron_front.common.mapformat import MapData, parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta
+from iron_front.common.smoke import occlusion_between
 from iron_front.common.soundmap import SoundRegistry
 
 # Same reasoning as map_data below: the weapon roster is shared static
@@ -102,6 +104,13 @@ _COMPOSE_PROMPTS: dict[ChatMode, str] = {
     "Enter to send, Escape to cancel.",
 }
 
+def _event_position(event: dict) -> tuple[float, float, float] | None:
+    """The world position an event carries, if any. Explosions, landings
+    and placements are anchored to a place rather than to an entity."""
+    if "x" not in event or "y" not in event:
+        return None
+    return (event["x"], event["y"], event.get("z", 0.0))
+
 
 @dataclass
 class OwnState:
@@ -152,6 +161,7 @@ class GameSession:
         self._weapon_select_index = 0
         self._footstep_sound_cache: dict[str, str] = {}
         self.entities: dict[int, dict] = {}
+        self.smoke: list[dict] = []
         self.incoming: queue.Queue = queue.Queue()
         self.engine: AudioEngine | None = None
         self.pool: SoundPool | None = None
@@ -198,6 +208,7 @@ class GameSession:
     def process_message(self, message: StateDelta | Announce | Intent) -> None:
         if isinstance(message, StateDelta):
             self.entities = {e["id"]: e for e in message.entities}
+            self.smoke = message.smoke
             own = self.entities.get(self.own.entity_id)
             if own is not None:
                 self.own.x, self.own.y, self.own.z = own["x"], own["y"], own["z"]
@@ -216,16 +227,30 @@ class GameSession:
             self._play_footstep(event)
         elif etype == "shot_fired":
             self._play_gunshot(event)
+        elif etype == "projectile_spawned":
+            self._play_weapon_event(event, "throw", SoundCategory.COMBAT)
+        elif etype in ("projectile_landed", "projectile_expired"):
+            self._play_weapon_event(event, "land", SoundCategory.COMBAT)
+        elif etype == "deployable_placed":
+            self._play_weapon_event(event, "deploy", SoundCategory.COMBAT)
+        elif etype == "explosion":
+            self._play_explosion(event)
+        elif etype == "stunned":
+            self._handle_stunned(event)
+        elif etype == "resupplied":
+            self._handle_resupplied(event)
+        elif etype == "weapon_empty":
+            self._handle_weapon_empty(event)
+        elif etype == "reload_started":
+            self._handle_reload_started(event)
+        elif etype == "reload_finished":
+            self._handle_reload_finished(event)
         elif etype == "damage":
             self._handle_damage(event)
         elif etype == "death":
             self._handle_death(event)
         elif etype == "respawn" and event.get("entity_id") == self.own.entity_id:
             self._speak("You have respawned.", Priority.COMBAT)
-        elif etype == "explosion":
-            self._play_weapon_positioned_sound(event, "explode", SoundCategory.COMBAT, "explosion")
-        elif etype == "deployable_placed":
-            self._play_weapon_positioned_sound(event, "deploy", SoundCategory.COMBAT, "deploy")
 
     def _play_positioned_one_shot(
         self,
@@ -237,7 +262,8 @@ class GameSession:
         if self.engine is None:
             return
         try:
-            self.engine.play(str(path), category, position=position, loop=False)
+            channel = self.engine.play(str(path), category, position=position, loop=False)
+            self._apply_smoke_occlusion(channel, position)
         except Exception:
             # Content pipeline (README §7/§7a) isn't built yet -- not every
             # sound key resolves to a real file on disk. Missing/bad audio
@@ -286,24 +312,132 @@ class GameSession:
             "gunshot",
         )
 
-    def _play_weapon_positioned_sound(
-        self, event: dict, sound_key: str, category: SoundCategory, label: str
+    def _apply_smoke_occlusion(
+        self, channel: Any, position: tuple[float, float, float]
     ) -> None:
-        """Explosions/deployable placements are anchored to a place (the
-        event carries its own x/y/z), not an entity -- unlike gunshots,
-        they can be audible even when whoever caused them is out of
-        interest range (server/main.py's _event_visible_to)."""
+        """Muffle a sound by however much smoke sits between it and the
+        listener. Never total -- see common/smoke.py for why."""
+        if not self.smoke or channel is None:
+            return
+        amount = occlusion_between(
+            (self.own.x, self.own.y, self.own.z), position, self.smoke
+        )
+        if amount <= 0:
+            return
+        try:
+            self.engine.set_occlusion(channel, amount)
+        except Exception:
+            log.debug("could not apply smoke occlusion", exc_info=True)
+
+    def _play_weapon_event(self, event: dict, key: str, category: SoundCategory) -> None:
+        """Play a weapon sound at wherever the event happened.
+
+        Position comes from the event itself rather than from an entity:
+        a grenade landing or a mine going off isn't anchored to whoever
+        threw it, and by the time it matters that player may be nowhere
+        near it.
+        """
+        position = _event_position(event)
+        if position is None:
+            return
         weapon_id = event.get("weapon_id") or "default"
-        filename = self.sound_registry.resolve_weapon_sound(weapon_id, sound_key)
+        filename = self.sound_registry.resolve_weapon_sound(weapon_id, key)
         if filename is None:
-            log.warning("no %s sound mapped for weapon_id %r", sound_key, weapon_id)
+            log.warning("no %s sound mapped for weapon_id %r", key, weapon_id)
             return
         self._play_positioned_one_shot(
-            self.sounds_dir / filename,
-            category,
-            (event.get("x", 0.0), event.get("y", 0.0), event.get("z", 0.0)),
-            label,
+            self.sounds_dir / filename, category, position, f"weapon {key}"
         )
+
+    def _play_explosion(self, event: dict) -> None:
+        """Explosions get a near and a far variant.
+
+        Outside the blast an explosion should read as a distant boom, not
+        as the same close-up sample played quietly -- distance is one of
+        the few cues available for judging whether a blast was a threat
+        to you, so it has to survive attenuation.
+        """
+        position = _event_position(event)
+        if position is None:
+            return
+        distance = math.dist((self.own.x, self.own.y, self.own.z), position)
+        radius = event.get("radius", 0.0) or 0.0
+        key = "explode" if distance <= radius else "explode_far"
+
+        weapon_id = event.get("weapon_id") or "default"
+        filename = self.sound_registry.resolve_weapon_sound(weapon_id, key)
+        if filename is None and key == "explode_far":
+            filename = self.sound_registry.resolve_weapon_sound(weapon_id, "explode")
+        if filename is None:
+            log.warning("no explosion sound mapped for weapon_id %r", weapon_id)
+            return
+        self._play_positioned_one_shot(
+            self.sounds_dir / filename, SoundCategory.COMBAT, position, "explosion"
+        )
+
+    def _handle_stunned(self, event: dict) -> None:
+        """A flash-stun has to be *heard*, not seen.
+
+        The sighted version of this effect is a white screen; here the
+        equivalent is a disorienting ring plus an explicit announcement,
+        because a player whose inputs have stopped working with no
+        explanation would reasonably assume the game had frozen.
+        """
+        if event.get("entity_id") != self.own.entity_id:
+            return
+        filename = self.sound_registry.resolve_weapon_sound(
+            event.get("weapon_id") or "default", "stun"
+        )
+        if filename is not None:
+            self._play_ui_one_shot(filename, "stun")
+        seconds = round(event.get("duration_ms", 0) / 1000)
+        self._speak(f"Stunned for {seconds} seconds!", Priority.COMBAT)
+
+    def _handle_resupplied(self, event: dict) -> None:
+        if event.get("entity_id") != self.own.entity_id:
+            return
+        filename = self.sound_registry.resolve_weapon_sound(
+            event.get("weapon_id") or "default", "resupply"
+        )
+        if filename is None:
+            filename = self.sound_registry.resolve_weapon_sound("_default", "resupply")
+        if filename is not None:
+            self._play_ui_one_shot(filename, "resupply")
+
+    def _handle_weapon_empty(self, event: dict) -> None:
+        """Dry-fire. Only our own is worth a cue -- someone else's empty
+        click is noise, and speaking it would compete with the sounds
+        that actually matter."""
+        if event.get("entity_id") != self.own.entity_id:
+            return
+        weapon_id = event.get("weapon_id") or "default"
+        filename = self.sound_registry.resolve_weapon_sound(weapon_id, "empty")
+        if filename is not None:
+            self._play_ui_one_shot(filename, "weapon empty")
+        else:
+            self._speak("Empty. Reload.", Priority.COMBAT)
+
+    def _handle_reload_started(self, event: dict) -> None:
+        if event.get("entity_id") != self.own.entity_id:
+            # Someone else reloading is tactically useful *and*
+            # positional -- it says where they are and that they're
+            # briefly harmless.
+            self._play_weapon_event(event, "reload", SoundCategory.COMBAT)
+            return
+        weapon_id = event.get("weapon_id") or "default"
+        filename = self.sound_registry.resolve_weapon_sound(weapon_id, "reload")
+        if filename is not None:
+            self._play_ui_one_shot(filename, "reload")
+        self._speak("Reloading.", Priority.COMBAT)
+
+    def _handle_reload_finished(self, event: dict) -> None:
+        """Only our own completion is announced -- it's the cue that says
+        you can shoot again, which you otherwise have to time in your
+        head."""
+        if event.get("entity_id") != self.own.entity_id:
+            return
+        ammo = event.get("ammo")
+        self._speak(f"Reloaded, {ammo} rounds." if ammo else "Reloaded.", Priority.COMBAT)
 
     def _handle_damage(self, event: dict) -> None:
         if event.get("entity_id") == self.own.entity_id:

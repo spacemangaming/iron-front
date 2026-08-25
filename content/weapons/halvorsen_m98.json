@@ -1,0 +1,18 @@
+{
+  "bullet": true,
+  "behavior": "hitscan",
+  "npc_priority": 10,
+  "display_name": "Halvorsen M98",
+  "category": "primary",
+  "fire_interval": 1500,
+  "auto": false,
+  "range": 120,
+  "min_damage": 85,
+  "max_damage": 110,
+  "spread": 1,
+  "mag_size": 5,
+  "ammo_type": "7.62x54mmR",
+  "reload_time": 4800,
+  "bulletfall_min": 1,
+  "bulletfall_max": 2
+}

@@ -1,0 +1,16 @@
+{
+  "bullet": true,
+  "behavior": "hitscan",
+  "npc_priority": 25,
+  "display_name": "Roskam M2HB",
+  "category": "heavy",
+  "fire_interval": 150,
+  "auto": true,
+  "range": 110,
+  "min_damage": 45,
+  "max_damage": 60,
+  "spread": 6,
+  "mag_size": 100,
+  "ammo_type": ".50",
+  "reload_time": 7000
+}

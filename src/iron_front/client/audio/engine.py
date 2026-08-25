@@ -170,6 +170,22 @@ class AudioEngine:
         channel.paused = False
         return channel
 
+    def set_occlusion(self, channel: Any, amount: float) -> None:
+        """Muffle one playing channel, 0.0 (clear) to 1.0 (fully blocked).
+
+        Uses FMOD's own 3D occlusion rather than a hand-rolled lowpass so
+        the filtering stays consistent with its distance/rolloff model --
+        an occluded sound should still read as coming from where it is,
+        just muffled.
+        """
+        if channel is None:
+            return
+        amount = max(0.0, min(1.0, amount))
+        # Reverb occlusion is left at zero: damping the reverb tail as
+        # well makes a smoked room sound *smaller*, which is misleading
+        # when room size is a navigation cue.
+        channel.set_3d_occlusion(amount, 0.0)
+
     def clear_sound_cache(self) -> None:
         for sound in self._sound_cache.values():
             sound.release()

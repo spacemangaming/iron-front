@@ -1,6 +1,7 @@
 """Damage -> death -> respawn (Phase 1.5), plus area damage (Phase 2.2)."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from iron_front.common.mapformat import MapData
@@ -63,6 +64,7 @@ def entities_in_blast(
     min_damage: float,
     max_damage: float,
     map_data: MapData | None = None,
+    cover: Sequence[object] = (),
 ) -> list[tuple[Entity, float]]:
     """Alive entities inside the blast, each with the damage it takes.
 
@@ -78,7 +80,7 @@ def entities_in_blast(
         distance = get_3d_distance(x, y, z, entity.x, entity.y, entity.z)
         if distance > radius:
             continue
-        if map_data is not None and not blast_reaches(map_data, x, y, z, entity):
+        if map_data is not None and not blast_reaches(map_data, x, y, z, entity, cover):
             continue
         damage = blast_damage_at(distance, radius, min_damage, max_damage)
         if damage > 0:
@@ -89,7 +91,14 @@ def entities_in_blast(
 BLAST_LOS_SAMPLES = 8
 
 
-def blast_reaches(map_data: MapData, x: float, y: float, z: float, entity: Entity) -> bool:
+def blast_reaches(
+    map_data: MapData,
+    x: float,
+    y: float,
+    z: float,
+    entity: Entity,
+    cover: Sequence[object] = (),
+) -> bool:
     for i in range(1, BLAST_LOS_SAMPLES):
         t = i / BLAST_LOS_SAMPLES
         sample_x = x + (entity.x - x) * t
@@ -97,4 +106,8 @@ def blast_reaches(map_data: MapData, x: float, y: float, z: float, entity: Entit
         sample_z = z + (entity.z - z) * t
         if map_data.is_blocked(sample_x, sample_y, sample_z):
             return False
+        for piece in cover:
+            radius = getattr(piece, "cover_radius", 0.0)
+            if (sample_x - piece.x) ** 2 + (sample_y - piece.y) ** 2 <= radius**2:
+                return False
     return True

@@ -43,9 +43,18 @@ def _single_candidate_registry(tmp_path) -> SoundRegistry:
     weapons_path.write_text(
         json.dumps(
             {
+                "_default": {"explode": ["default_explode.wav"]},
                 "grenner_p9": {"fire": ["weapon_grenner_p9_fire.wav"]},
+                "ostmark_m67_frag": {
+                    "throw": ["frag_throw.wav"],
+                    "land": ["frag_land.wav"],
+                    "explode": ["frag_explode.wav"],
+                    "explode_far": ["frag_explode_far.wav"],
+                },
                 "draeger_rpg7": {"explode": ["weapon_draeger_rpg7_explode.wav"]},
-                "kovar_claymore": {"deploy": ["weapon_kovar_claymore_deploy.wav"]},
+                "kovar_claymore": {
+                    "deploy": ["weapon_kovar_claymore_deploy.wav"],
+                },
             }
         )
     )
@@ -288,7 +297,28 @@ class TestExplosionAndDeployableAudio:
         session.process_message(state)
         session.engine.play.assert_called_once()
 
-    def test_explosion_with_unmapped_weapon_is_silently_skipped(self, session):
+    def test_explosion_with_unmapped_weapon_falls_back_to_the_default(self, session):
+        """An unmapped weapon takes the `_default` entry rather than going
+        silent. Silence is the failure mode this whole layer exists to
+        avoid -- an inaudible explosion is one a player cannot react to.
+        tools/validate_content.py separately enforces that real content
+        never *relies* on the fallback."""
+        session.engine = MagicMock()
+        state = StateDelta(
+            entities=[],
+            events=[{"type": "explosion", "weapon_id": "unmapped", "x": 0.0, "y": 0.0, "z": 0.0}],
+        )
+        session.process_message(state)
+        assert session.engine.play.call_args[0][0].endswith("default_explode.wav")
+
+    def test_explosion_is_skipped_when_even_the_default_is_missing(self, session, tmp_path):
+        """With nothing mapped at all there is genuinely nothing to play
+        -- that must not raise."""
+        import json
+
+        weapons_path = tmp_path / "empty_weapons.json"
+        weapons_path.write_text(json.dumps({}))
+        session.sound_registry = SoundRegistry(weapons_path=weapons_path)
         session.engine = MagicMock()
         state = StateDelta(
             entities=[],
@@ -799,3 +829,160 @@ class TestChatAndStatusKeys:
 def test_cleanup_closes_the_connection(session):
     session._cleanup()  # pygame.quit() is safe to call without init()
     assert len(session.network.submitted) == 1
+
+
+# --- Phase 2.2 event sounds ------------------------------------------------
+
+
+def _play_args(engine):
+    """(filename, category, position) of the single play() call."""
+    args, kwargs = engine.play.call_args
+    return args[0], args[1], kwargs.get("position")
+
+
+def test_thrown_projectile_plays_a_throw_sound_where_it_was_thrown(session):
+    session.engine = MagicMock()
+    state = StateDelta(
+        events=[
+            {
+                "type": "projectile_spawned",
+                "entity_id": 1,
+                "weapon_id": "ostmark_m67_frag",
+                "x": 5.0,
+                "y": 5.0,
+                "z": 0.0,
+            }
+        ]
+    )
+    session.process_message(state)
+    filename, category, position = _play_args(session.engine)
+    assert filename.endswith("frag_throw.wav")
+    assert category is SoundCategory.COMBAT
+    assert position == (5.0, 5.0, 0.0)
+
+
+def test_a_landing_grenade_is_audible_where_it_landed(session):
+    """The landing cue is the warning -- a grenade you can hear land is
+    one you can still run from."""
+    session.engine = MagicMock()
+    state = StateDelta(
+        events=[
+            {
+                "type": "projectile_landed",
+                "projectile_id": 1,
+                "weapon_id": "ostmark_m67_frag",
+                "x": 12.0,
+                "y": 20.0,
+                "z": 0.0,
+            }
+        ]
+    )
+    session.process_message(state)
+    filename, _, position = _play_args(session.engine)
+    assert filename.endswith("frag_land.wav")
+    assert position == (12.0, 20.0, 0.0)
+
+
+def test_explosion_inside_the_blast_uses_the_near_sample(session):
+    session.engine = MagicMock()
+    session.own.x, session.own.y, session.own.z = 5.0, 5.0, 0.0
+    state = StateDelta(
+        events=[
+            {
+                "type": "explosion",
+                "weapon_id": "ostmark_m67_frag",
+                "x": 7.0,
+                "y": 5.0,
+                "z": 0.0,
+                "radius": 8.0,
+            }
+        ]
+    )
+    session.process_message(state)
+    assert _play_args(session.engine)[0].endswith("frag_explode.wav")
+
+
+def test_explosion_outside_the_blast_uses_the_distant_sample(session):
+    """Outside the blast it should read as a distant boom, not the same
+    close-up sample played quietly -- distance is a cue, not just volume."""
+    session.engine = MagicMock()
+    session.own.x, session.own.y, session.own.z = 5.0, 5.0, 0.0
+    state = StateDelta(
+        events=[
+            {
+                "type": "explosion",
+                "weapon_id": "ostmark_m67_frag",
+                "x": 60.0,
+                "y": 5.0,
+                "z": 0.0,
+                "radius": 8.0,
+            }
+        ]
+    )
+    session.process_message(state)
+    assert _play_args(session.engine)[0].endswith("frag_explode_far.wav")
+
+
+def test_explosion_falls_back_to_the_near_sample_without_a_distant_one(session):
+    session.engine = MagicMock()
+    session.own.x, session.own.y, session.own.z = 0.0, 0.0, 0.0
+    state = StateDelta(
+        events=[
+            {
+                "type": "explosion",
+                "weapon_id": "kovar_claymore",
+                "x": 90.0,
+                "y": 0.0,
+                "z": 0.0,
+                "radius": 9.0,
+            }
+        ]
+    )
+    session.process_message(state)
+    # No claymore mapping for either explode key -> the _default entry.
+    assert _play_args(session.engine)[0].endswith("default_explode.wav")
+
+
+def test_deployable_placement_is_audible(session):
+    session.engine = MagicMock()
+    state = StateDelta(
+        events=[
+            {
+                "type": "deployable_placed",
+                "entity_id": 1,
+                "weapon_id": "kovar_claymore",
+                "x": 3.0,
+                "y": 4.0,
+                "z": 0.0,
+            }
+        ]
+    )
+    session.process_message(state)
+    assert _play_args(session.engine)[0].endswith("weapon_kovar_claymore_deploy.wav")
+
+
+def test_an_event_without_a_position_is_ignored(session):
+    """Position-anchored sounds have nowhere to play without coordinates;
+    playing them at the listener would put a distant blast in your ear."""
+    session.engine = MagicMock()
+    state = StateDelta(events=[{"type": "explosion", "weapon_id": "ostmark_m67_frag"}])
+    session.process_message(state)
+    session.engine.play.assert_not_called()
+
+
+def test_explosion_playback_error_does_not_raise(session):
+    session.engine = MagicMock()
+    session.engine.play.side_effect = RuntimeError("fmod exploded")
+    state = StateDelta(
+        events=[
+            {
+                "type": "explosion",
+                "weapon_id": "ostmark_m67_frag",
+                "x": 5.0,
+                "y": 5.0,
+                "z": 0.0,
+                "radius": 8.0,
+            }
+        ]
+    )
+    session.process_message(state)  # must not raise

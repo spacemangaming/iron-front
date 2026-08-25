@@ -15,12 +15,25 @@ from __future__ import annotations
 import json
 import random
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Protocol
 
 from iron_front.common.mapformat import MapData
 from iron_front.common.rotation import calculate_x_y_angle, get_2d_distance
 from iron_front.server.entity import Entity, EntityState
+
+
+class CoverLike(Protocol):
+    """Anything that occupies space and blocks shots. Structural so
+    combat/weapon.py doesn't have to import the deployable sim (which
+    imports back into this module)."""
+
+    x: float
+    y: float
+    cover_radius: float
+
 
 LOS_SAMPLE_COUNT = 8
 """Points sampled along the shooter->target line to check for wall
@@ -47,6 +60,10 @@ class WeaponConfig:
     npc_priority: int = 0
     bulletfall_min: int | None = None
     bulletfall_max: int | None = None
+    category: str | None = None
+    """Loadout slot this occupies (README §7): primary, secondary, heavy,
+    melee, throwable, deployable. Drives loadout rules and menu grouping
+    rather than combat math."""
     behavior: str | None = None
     """Behavior class this config selects (see combat/behavior.py).
     None means "infer from the ZHA-era fields"."""
@@ -57,6 +74,23 @@ class WeaponConfig:
     fuse_time: float | None = None  # milliseconds; None = detonate on impact
     arm_time: float | None = None  # milliseconds a deployable takes to go live
     trigger_radius: float | None = None  # deployable proximity trigger
+    deployable_kind: str | None = None
+    """What a placed deployable actually does: "mine" detonates on
+    proximity, "cover" is inert geometry that blocks shots, "resupply"
+    refills ammo on interact. Defaults to "mine" -- the only kind that
+    existed when the field was introduced."""
+    cover_radius: float | None = None
+    """How much space a "cover" deployable occupies, for line-of-sight."""
+    smoke_radius: float | None = None
+    """Set = detonating leaves a muffling cloud behind (common/smoke.py)."""
+    smoke_duration: float | None = None  # milliseconds the cloud lasts
+    stun_time: float | None = None
+    """Milliseconds a blast disorients anyone caught in it. Independent
+    of damage -- a stun grenade is meant to take someone out of the fight
+    without killing them."""
+    uses: int | None = None
+    """How many times a "resupply" deployable can be used before it's
+    spent."""
     lifetime: float | None = None  # milliseconds a deployable persists
     display_name: str | None = None
     """Human-facing name (spoken in menus/kill feed). Defaults to the
@@ -86,12 +120,19 @@ def weapon_config_from_dict(data: dict, weapon_id: str) -> WeaponConfig:
         npc_priority=data.get("npc_priority", 0),
         bulletfall_min=data.get("bulletfall_min"),
         bulletfall_max=data.get("bulletfall_max"),
+        category=data.get("category"),
         behavior=data.get("behavior"),
         projectile_speed=data.get("projectile_speed"),
         blast_radius=data.get("blast_radius"),
         fuse_time=data.get("fuse_time"),
         arm_time=data.get("arm_time"),
         trigger_radius=data.get("trigger_radius"),
+        deployable_kind=data.get("deployable_kind"),
+        cover_radius=data.get("cover_radius"),
+        smoke_radius=data.get("smoke_radius"),
+        smoke_duration=data.get("smoke_duration"),
+        stun_time=data.get("stun_time"),
+        uses=data.get("uses"),
         lifetime=data.get("lifetime"),
         display_name=data.get("display_name") or data.get("weapon_key"),
         thrown=data.get("thrown"),
@@ -154,6 +195,15 @@ class WeaponState:
             return False
         return self.infinite_ammo or self.ammo > 0
 
+    def refill(self) -> None:
+        """Top the magazine straight back up, cancelling any reload in
+        flight -- a crate hands you a full one rather than making you
+        wait out a reload you no longer need."""
+        if self.infinite_ammo:
+            return
+        self.ammo = self.config.mag_size or 0
+        self.reload_ends_at = None
+
     def consume_shot(self, now: float | None = None) -> None:
         now = now if now is not None else time.monotonic()
         self.last_fire_time = now
@@ -169,13 +219,29 @@ class HitResult:
     reason: str | None = None  # "cooldown" | "no_ammo" | "reloading" | "no_target"
 
 
-def _line_of_sight_clear(map_data: MapData, x1: float, y1: float, x2: float, y2: float) -> bool:
+def _line_of_sight_clear(
+    map_data: MapData,
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    cover: Sequence[CoverLike] = (),
+) -> bool:
+    """Whether a shot from (x1,y1) to (x2,y2) is unobstructed.
+
+    `cover` is player-placed geometry (a deployed ballistic shield):
+    sampled the same way as map walls, so taking cover behind one works
+    exactly like taking cover behind a building.
+    """
     for i in range(1, LOS_SAMPLE_COUNT):
         t = i / LOS_SAMPLE_COUNT
         x = x1 + (x2 - x1) * t
         y = y1 + (y2 - y1) * t
         if map_data.is_blocked(x, y, 1.0):  # sampled at roughly chest height
             return False
+        for piece in cover:
+            if (x - piece.x) ** 2 + (y - piece.y) ** 2 <= piece.cover_radius**2:
+                return False
     return True
 
 
@@ -185,6 +251,7 @@ def resolve_hitscan(
     config: WeaponConfig,
     map_data: MapData,
     rng: random.Random | None = None,
+    cover: Sequence[CoverLike] = (),
 ) -> tuple[Entity | None, float]:
     """Nearest alive target within the weapon's range/spread cone and with
     clear line of sight, or (None, 0.0) if nothing qualifies."""
@@ -204,7 +271,9 @@ def resolve_hitscan(
         angular_offset = bearing_offset if bearing_offset <= 180 else 360 - bearing_offset
         if angular_offset > config.spread:
             continue
-        if not _line_of_sight_clear(map_data, shooter.x, shooter.y, target.x, target.y):
+        if not _line_of_sight_clear(
+            map_data, shooter.x, shooter.y, target.x, target.y, cover
+        ):
             continue
         candidates.append((distance, target))
 

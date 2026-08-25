@@ -1,0 +1,23 @@
+{
+  "display_name": "Kovar Tomahawk",
+  "category": "melee",
+  "behavior": "melee",
+  "bullet": false,
+  "fire_interval": 900,
+  "auto": false,
+  "range": 2.5,
+  "min_damage": 55,
+  "max_damage": 80,
+  "spread": 30,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null,
+  "thrown": {
+    "range": 22,
+    "min_damage": 70,
+    "max_damage": 120,
+    "speedtime": 40,
+    "spread": 3
+  },
+  "npc_priority": 6
+}

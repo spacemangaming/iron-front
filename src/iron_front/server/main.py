@@ -33,6 +33,7 @@ from iron_front.common.crypto import (
 from iron_front.common.mapformat import parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.common.rotation import get_2d_distance
+from iron_front.common.smoke import SmokeCloud
 from iron_front.server.combat.behavior import WeaponBehavior, behavior_for
 from iron_front.server.combat.damage import apply_damage, respawn
 from iron_front.server.combat.projectile import DeployableSim, ProjectileSim
@@ -77,6 +78,8 @@ class Server:
         self.weapon_states: dict[int, WeaponState] = {}
         self.projectiles = ProjectileSim()
         self.deployables = DeployableSim()
+        self.smoke: list[SmokeCloud] = []
+        self._next_cloud_id = 1
         self.clients: dict[int, tuple[asyncio.StreamWriter, SecureChannel]] = {}
         self.chat_channels: dict[int, str] = {}
         self.interest = InterestGrid()
@@ -181,7 +184,18 @@ class Server:
             del self.clients[entity.entity_id]
             writer.close()
 
+    COMBAT_INTENTS = frozenset({"fire", "throw", "reload", "switch_weapon", "interact"})
+    """Actions a stunned player can't take. Movement, turning and chat
+    stay available deliberately -- a stun that also froze you in place
+    would be indistinguishable from a disconnect, and stumbling away from
+    where the flash went off is the counterplay."""
+
     async def handle_intent(self, entity_id: int, intent: Intent) -> None:
+        if intent.kind in self.COMBAT_INTENTS:
+            entity = self.world.entities.get(entity_id)
+            if entity is not None and entity.is_stunned(time.monotonic()):
+                return
+
         if intent.kind == "move":
             result = self.world.apply_move(
                 entity_id,
@@ -203,8 +217,12 @@ class Server:
             self._handle_fire(entity_id)
         elif intent.kind == "throw":
             self._handle_fire(entity_id, thrown=True)
+        elif intent.kind == "reload":
+            self._handle_reload(entity_id)
         elif intent.kind == "switch_weapon":
             self._handle_switch_weapon(entity_id, intent)
+        elif intent.kind == "interact":
+            await self._handle_interact(entity_id)
         elif intent.kind == "chat":
             await self._handle_chat(entity_id, intent)
         elif intent.kind == "online_players":
@@ -221,6 +239,19 @@ class Server:
             return
         now = time.monotonic()
         if not weapon_state.can_fire(now):
+            # An empty weapon has to *sound* empty. Silence here is
+            # indistinguishable from a weapon that just isn't firing,
+            # which leaves a player with no way to know they need to
+            # reload. Cooldown stays silent -- that one self-corrects.
+            weapon_state.update(now)
+            if not weapon_state.infinite_ammo and weapon_state.ammo <= 0:
+                self._pending_events.append(
+                    {
+                        "type": "weapon_empty",
+                        "entity_id": entity_id,
+                        "weapon_id": weapon_state.config.weapon_id,
+                    }
+                )
             return
         config = weapon_state.config
         weapon_state.consume_shot(now)
@@ -268,11 +299,111 @@ class Server:
         # HITSCAN and MELEE both resolve instantly; only their range,
         # spread and sound differ, and those are config.
         target, damage = resolve_hitscan(
-            shooter, list(self.world.entities.values()), config, self.world.map_data
+            shooter,
+            list(self.world.entities.values()),
+            config,
+            self.world.map_data,
+            cover=self.deployables.cover(),
         )
         if target is None:
             return
         self._apply_hit(target, damage, attacker_id=entity_id)
+
+    def _handle_reload(self, entity_id: int) -> None:
+        """Start a reload if the weapon can take one.
+
+        Without this every magazine-fed weapon ran dry permanently -- the
+        keybind existed and sent nothing. The 'empty' cue matters as much
+        as the reload itself: dry-firing is otherwise indistinguishable
+        from a weapon that simply isn't shooting.
+        """
+        shooter = self.world.entities.get(entity_id)
+        weapon_state = self.weapon_states.get(entity_id)
+        if shooter is None or weapon_state is None or shooter.state is not EntityState.ALIVE:
+            return
+        if not weapon_state.start_reload():
+            return
+        self._pending_events.append(
+            {
+                "type": "reload_started",
+                "entity_id": entity_id,
+                "weapon_id": weapon_state.config.weapon_id,
+                "duration_ms": weapon_state.config.reload_time or 0,
+                # Positioned so other players hear *where* someone is
+                # reloading -- it says both where they are and that
+                # they're briefly harmless.
+                "x": shooter.x,
+                "y": shooter.y,
+                "z": shooter.z,
+            }
+        )
+
+    def _process_reloads(self) -> None:
+        """Finish reloads whose timer has run out, announcing each once.
+
+        The completion cue is what tells a player they can shoot again --
+        counting seconds in your head is not a reasonable substitute.
+        """
+        now = time.monotonic()
+        for entity_id, weapon_state in self.weapon_states.items():
+            if not weapon_state.reloading:
+                continue
+            weapon_state.update(now)
+            if weapon_state.reloading:
+                continue
+            self._pending_events.append(
+                {
+                    "type": "reload_finished",
+                    "entity_id": entity_id,
+                    "weapon_id": weapon_state.config.weapon_id,
+                    "ammo": weapon_state.ammo,
+                }
+            )
+
+    async def _handle_interact(self, entity_id: int) -> None:
+        """Use whatever is in reach. Currently only resupply crates.
+
+        Always answers, even with nothing nearby: pressing use and
+        hearing silence gives a player no way to tell "there's nothing
+        here" from "the key isn't working".
+        """
+        entity = self.world.entities.get(entity_id)
+        weapon_state = self.weapon_states.get(entity_id)
+        if entity is None or weapon_state is None or entity.state is not EntityState.ALIVE:
+            return
+
+        crate = self.deployables.resupply_near(entity)
+        if crate is None:
+            await self._send_announce(
+                entity_id, Announce(kind="interact", text="Nothing here to use.")
+            )
+            return
+        if weapon_state.infinite_ammo:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="interact", text="This weapon does not use ammunition."),
+            )
+            return
+
+        weapon_state.refill()
+        crate.uses_remaining -= 1
+        if crate.uses_remaining <= 0:
+            self.deployables.consume(crate.deployable_id)
+        self._pending_events.append(
+            {
+                "type": "resupplied",
+                "entity_id": entity_id,
+                "weapon_id": weapon_state.config.weapon_id,
+                "x": crate.x,
+                "y": crate.y,
+                "z": crate.z,
+                "depleted": crate.uses_remaining <= 0,
+            }
+        )
+        await self._send_announce(
+            entity_id,
+            Announce(kind="interact", text=f"Resupplied, {weapon_state.ammo} rounds."),
+        )
 
     def _handle_switch_weapon(self, entity_id: int, intent: Intent) -> None:
         """Equip a different weapon from the content roster (Phase 2.3 --
@@ -290,6 +421,65 @@ class Server:
         if config is None:
             return
         self.weapon_states[entity_id] = WeaponState(config=config)
+
+    def _spawn_smoke(self, outcome, config) -> None:
+        cloud = SmokeCloud(
+            cloud_id=self._next_cloud_id,
+            x=outcome.x,
+            y=outcome.y,
+            z=outcome.z,
+            radius=config.smoke_radius,
+            expires_at=time.monotonic() + (config.smoke_duration or 0) / 1000.0,
+        )
+        self.smoke.append(cloud)
+        self._next_cloud_id += 1
+        self._pending_events.append(
+            {
+                "type": "smoke_spawned",
+                "weapon_id": config.weapon_id,
+                "cloud_id": cloud.cloud_id,
+                "x": cloud.x,
+                "y": cloud.y,
+                "z": cloud.z,
+                "radius": cloud.radius,
+            }
+        )
+
+    def _expire_smoke(self) -> None:
+        now = time.monotonic()
+        for cloud in [c for c in self.smoke if now >= c.expires_at]:
+            self.smoke.remove(cloud)
+            self._pending_events.append(
+                {
+                    "type": "smoke_cleared",
+                    "cloud_id": cloud.cloud_id,
+                    "x": cloud.x,
+                    "y": cloud.y,
+                    "z": cloud.z,
+                }
+            )
+
+    def _apply_stun(self, target: Entity, stun_ms: float) -> None:
+        """Disorient an entity for a while. The event is what the client
+        turns into the actual experience -- a stun nobody can hear is
+        indistinguishable from the game freezing."""
+        if stun_ms <= 0:
+            return
+        now = time.monotonic()
+        until = now + stun_ms / 1000.0
+        # Never shorten an existing stun: a second flash should not be a
+        # way to rescue someone from the first.
+        target.stunned_until = max(target.stunned_until or 0.0, until)
+        self._pending_events.append(
+            {
+                "type": "stunned",
+                "entity_id": target.entity_id,
+                "duration_ms": stun_ms,
+                "x": target.x,
+                "y": target.y,
+                "z": target.z,
+            }
+        )
 
     def _apply_hit(self, target: Entity, damage: float, attacker_id: int | None) -> None:
         """Damage one entity and emit the resulting events. Shared by
@@ -323,6 +513,19 @@ class Server:
         outcomes = self.projectiles.step(entities, self.world.map_data, dt)
         outcomes += self.deployables.step(entities, self.world.map_data, now)
 
+        for projectile in self.projectiles.projectiles.values():
+            if projectile.landed_this_step:
+                self._pending_events.append(
+                    {
+                        "type": "projectile_landed",
+                        "projectile_id": projectile.projectile_id,
+                        "weapon_id": projectile.config.weapon_id,
+                        "x": projectile.x,
+                        "y": projectile.y,
+                        "z": projectile.z,
+                    }
+                )
+
         for outcome in outcomes:
             if outcome.kind == "detonated":
                 self._pending_events.append(
@@ -340,11 +543,17 @@ class Server:
                     {
                         "type": "projectile_expired",
                         "projectile_id": outcome.projectile.projectile_id,
+                        "weapon_id": outcome.projectile.config.weapon_id,
                         "x": outcome.x,
                         "y": outcome.y,
                         "z": outcome.z,
                     }
                 )
+            config = outcome.projectile.config
+            if outcome.kind == "detonated" and config.smoke_radius:
+                self._spawn_smoke(outcome, config)
+            for target in outcome.stunned:
+                self._apply_stun(target, outcome.projectile.stun_time)
             for target, damage in outcome.hits:
                 self._apply_hit(target, damage, attacker_id=outcome.projectile.owner_id)
 
@@ -510,6 +719,8 @@ class Server:
             self.world.gravity_tick(interval)
             self.world.reset_tick_budgets()
             self._resolve_explosives(interval)
+            self._process_reloads()
+            self._expire_smoke()
             self._process_respawns()
             events, self._pending_events = self._pending_events, []
             if not self.clients:
@@ -525,6 +736,12 @@ class Server:
                 state = StateDelta(
                     entities=[e.to_state() for e in visible],
                     events=[ev for ev in events if self._event_visible_to(ev, viewer, visible_ids)],
+                    smoke=[
+                        c.state()
+                        for c in self.smoke
+                        if get_2d_distance(viewer.x, viewer.y, c.x, c.y)
+                        <= self.interest.radius + c.radius
+                    ],
                 )
                 await send_secure_message(writer, state, channel)
 

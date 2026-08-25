@@ -1,0 +1,16 @@
+{
+  "bullet": true,
+  "behavior": "hitscan",
+  "npc_priority": 10,
+  "display_name": "Halvorsen SR9-S",
+  "category": "primary",
+  "fire_interval": 110,
+  "auto": true,
+  "range": 38,
+  "min_damage": 15,
+  "max_damage": 21,
+  "spread": 4,
+  "mag_size": 30,
+  "ammo_type": "9mm",
+  "reload_time": 2800
+}

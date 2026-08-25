@@ -1,0 +1,16 @@
+{
+  "bullet": true,
+  "behavior": "hitscan",
+  "npc_priority": 10,
+  "display_name": "Voss MX4",
+  "category": "primary",
+  "fire_interval": 75,
+  "auto": true,
+  "range": 28,
+  "min_damage": 13,
+  "max_damage": 19,
+  "spread": 7,
+  "mag_size": 25,
+  "ammo_type": "9mm",
+  "reload_time": 2200
+}

@@ -1,0 +1,16 @@
+{
+  "bullet": true,
+  "behavior": "hitscan",
+  "npc_priority": 10,
+  "display_name": "Stahl MG3H",
+  "category": "primary",
+  "fire_interval": 70,
+  "auto": true,
+  "range": 65,
+  "min_damage": 20,
+  "max_damage": 26,
+  "spread": 10,
+  "mag_size": 150,
+  "ammo_type": "7.62x51mm",
+  "reload_time": 8000
+}

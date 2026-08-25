@@ -1,0 +1,20 @@
+{
+  "display_name": "Stahl Flash-Stun",
+  "category": "throwable",
+  "behavior": "explosive",
+  "bullet": false,
+  "fire_interval": 1500,
+  "auto": false,
+  "range": 20,
+  "min_damage": 0,
+  "max_damage": 0,
+  "spread": 0,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null,
+  "projectile_speed": 17,
+  "blast_radius": 9,
+  "fuse_time": 1800,
+  "stun_time": 4000,
+  "npc_priority": 8
+}

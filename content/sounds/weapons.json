@@ -1,20 +1,465 @@
 {
-  "grenner_p9": {
-    "fire": ["berettaM9fire1.ogg", "berettaM9fire2.ogg", "berettaM9fire3.ogg"]
+  "_default": {
+    "fire": [
+      "berettaM9fire1.ogg",
+      "berettaM9fire2.ogg",
+      "berettaM9fire3.ogg"
+    ],
+    "explode": [
+      "grenadeexplode.ogg"
+    ],
+    "explode_far": [
+      "grenadeexplodedist.ogg"
+    ],
+    "land": [
+      "grenadedrop1.ogg",
+      "grenadedrop2.ogg",
+      "grenadedrop3.ogg"
+    ],
+    "throw": [
+      "grenadethrow.ogg"
+    ],
+    "deploy": [
+      "claymore_wpfoly_plant.wav"
+    ],
+    "resupply": [
+      "ammobag_bf01_gadgets_ammorecieved_markers_01.wav"
+    ]
   },
-  "draeger_rpg7": {
-    "fire": ["rocket_57mm_weap_fire1.wav", "rocket_57mm_weap_fire2.wav", "rocket_57mm_weap_fire3.wav"],
-    "explode": ["motorexplode.ogg", "bunkerbombexplode.ogg"]
+  "grenner_p9": {
+    "fire": [
+      "berettaM9fire1.ogg",
+      "berettaM9fire2.ogg",
+      "berettaM9fire3.ogg"
+    ],
+    "reload": [
+      "berettaM9reload.ogg"
+    ],
+    "empty": [
+      "berettaM9empty.ogg"
+    ]
   },
   "falken_combat_knife": {
-    "fire": ["knifefire1.ogg", "knifefire2.ogg", "knifefire3.ogg"]
-  },
-  "kovar_claymore": {
-    "deploy": ["mineplace.ogg", "claymore_wpfoly_plant.wav"],
-    "explode": ["mineexplode.ogg", "mineexplodedist.ogg"]
+    "fire": [
+      "knifefire1.ogg",
+      "knifefire2.ogg",
+      "knifefire3.ogg"
+    ],
+    "hit": [
+      "knifehit1.ogg",
+      "knifehit2.ogg",
+      "knifehit3.ogg"
+    ],
+    "throw": [
+      "melee_h2h_knife_swing1.wav",
+      "melee_h2h_knife_swing2.wav"
+    ],
+    "land": [
+      "knifedrop.ogg"
+    ]
   },
   "ostmark_m67_frag": {
-    "fire": ["fraggrenadethrow.ogg", "grenadethrow.ogg"],
-    "explode": ["fraggrenadeexplode.ogg", "grenadeexplode.ogg"]
+    "fire": [
+      "fraggrenadethrow.ogg",
+      "grenadethrow.ogg"
+    ],
+    "throw": [
+      "fraggrenadethrow.ogg"
+    ],
+    "land": [
+      "fraggrenadeland.ogg",
+      "grenadedrop1.ogg",
+      "grenadedrop2.ogg"
+    ],
+    "explode": [
+      "fraggrenadeexplode.ogg",
+      "grenadeexplode.ogg"
+    ],
+    "explode_far": [
+      "fraggrenadedist.ogg"
+    ]
+  },
+  "draeger_rpg7": {
+    "fire": [
+      "rocket_57mm_weap_fire1.wav",
+      "rocket_57mm_weap_fire2.wav",
+      "rocket_57mm_weap_fire3.wav"
+    ],
+    "travel": [
+      "rocket_57mm_weap_trail_close.wav"
+    ],
+    "explode": [
+      "motorexplode.ogg",
+      "bunkerbombexplode.ogg"
+    ],
+    "explode_far": [
+      "motorexplodedist.ogg",
+      "bunkerbombdist.ogg"
+    ],
+    "reload": [
+      "rpg7_weap_sl_2.wav"
+    ],
+    "empty": [
+      "weap_dryfire_rifle.wav"
+    ]
+  },
+  "kovar_claymore": {
+    "fire": [
+      "claymore_wpfoly_plant.wav"
+    ],
+    "deploy": [
+      "mineplace.ogg",
+      "claymore_wpfoly_plant.wav"
+    ],
+    "explode": [
+      "mineexplode.ogg"
+    ],
+    "explode_far": [
+      "mineexplodedist.ogg"
+    ]
+  },
+  "kovar_m50": {
+    "fire": [
+      "S&WModel66fire1.ogg",
+      "S&WModel66fire2.ogg",
+      "S&WModel66fire3.ogg"
+    ],
+    "reload": [
+      "S&WModel66reload.ogg"
+    ],
+    "empty": [
+      "S&WModel66empty.ogg"
+    ]
+  },
+  "ostmark_vp18": {
+    "fire": [
+      "mkek_yavuz16fire1.ogg",
+      "mkek_yavuz16fire2.ogg",
+      "mkek_yavuz16fire3.ogg"
+    ],
+    "reload": [
+      "mkek_yavuz16reload.ogg"
+    ],
+    "empty": [
+      "mkek_yavuz16empty.ogg"
+    ]
+  },
+  "draeger_sc9": {
+    "fire": [
+      "gsg5fire1.ogg",
+      "gsg5fire2.ogg",
+      "gsg5fire3.ogg"
+    ],
+    "reload": [
+      "gsg5reload.ogg"
+    ],
+    "empty": [
+      "gsg5empty.ogg"
+    ]
+  },
+  "voss_mx4": {
+    "fire": [
+      "KelTecP318fire1.ogg",
+      "KelTecP318fire2.ogg",
+      "KelTecP318fire3.ogg"
+    ],
+    "reload": [
+      "KelTecP318reload.ogg"
+    ],
+    "empty": [
+      "KelTecP318empty.ogg"
+    ]
+  },
+  "halvorsen_sr9s": {
+    "fire": [
+      "msilenced1.ogg",
+      "msilenced2.ogg"
+    ],
+    "reload": [
+      "gsg5reload.ogg"
+    ],
+    "empty": [
+      "gsg5empty.ogg"
+    ]
+  },
+  "berkel_ar15": {
+    "fire": [
+      "m4fire1.ogg",
+      "m4fire2.ogg",
+      "m4fire3.ogg"
+    ],
+    "reload": [
+      "m4reload.ogg"
+    ],
+    "empty": [
+      "m4empty.ogg"
+    ]
+  },
+  "stahl_g36b": {
+    "fire": [
+      "mpt76fire1.ogg",
+      "mpt76fire2.ogg",
+      "mpt76fire3.ogg"
+    ],
+    "reload": [
+      "mpt76reload.ogg"
+    ],
+    "empty": [
+      "mpt76empty.ogg"
+    ]
+  },
+  "berkel_cq11": {
+    "fire": [
+      "mkek_mpt76kfire1.ogg",
+      "mkek_mpt76kfire2.ogg",
+      "mkek_mpt76kfire3.ogg"
+    ],
+    "reload": [
+      "mkek_mpt76kreload.ogg"
+    ],
+    "empty": [
+      "mkek_mpt76kempty.ogg"
+    ]
+  },
+  "roskam_br10": {
+    "fire": [
+      "m1garantbattleriflefire1.ogg",
+      "m1garantbattleriflefire2.ogg",
+      "m1garantbattleriflefire3.ogg"
+    ],
+    "reload": [
+      "m4reload.ogg"
+    ],
+    "empty": [
+      "m1garantbattlerifleempty.ogg"
+    ]
+  },
+  "falken_870p": {
+    "fire": [
+      "IthicaM37fire1.ogg",
+      "IthicaM37fire2.ogg",
+      "IthicaM37fire3.ogg"
+    ],
+    "reload": [
+      "IthicaM37reload.ogg"
+    ],
+    "empty": [
+      "IthicaM37empty.ogg"
+    ]
+  },
+  "voss_aa12": {
+    "fire": [
+      "ks123shotgunfire1.ogg",
+      "ks123shotgunfire2.ogg",
+      "ks123shotgunfire3.ogg"
+    ],
+    "reload": [
+      "IthicaM37reload.ogg"
+    ],
+    "empty": [
+      "IthicaM37empty.ogg"
+    ]
+  },
+  "kovar_sd_compact": {
+    "fire": [
+      "maverick88fire1.ogg",
+      "maverick88fire2.ogg",
+      "maverick88fire3.ogg"
+    ],
+    "reload": [
+      "maverick88reload.ogg"
+    ],
+    "empty": [
+      "maverick88empty.ogg"
+    ]
+  },
+  "roskam_m240": {
+    "fire": [
+      "ak47fire1.ogg",
+      "ak47fire2.ogg",
+      "ak47fire3.ogg"
+    ],
+    "reload": [
+      "ak47reload.ogg"
+    ],
+    "empty": [
+      "ak47empty.ogg"
+    ]
+  },
+  "stahl_mg3h": {
+    "fire": [
+      "tayfunfire1.ogg",
+      "tayfunfire2.ogg",
+      "tayfunfire3.ogg"
+    ],
+    "reload": [
+      "ak47reload.ogg"
+    ],
+    "empty": [
+      "ak47empty.ogg"
+    ]
+  },
+  "halvorsen_m98": {
+    "fire": [
+      "MosinNagantfire1.ogg",
+      "MosinNagantfire2.ogg",
+      "MosinNagantfire3.ogg"
+    ],
+    "reload": [
+      "MosinNagantreload.ogg"
+    ],
+    "empty": [
+      "MosinNagantempty.ogg"
+    ]
+  },
+  "berkel_sr25": {
+    "fire": [
+      "dragunov_pslfire1.ogg",
+      "dragunov_pslfire2.ogg",
+      "dragunov_pslfire3.ogg"
+    ],
+    "reload": [
+      "dragunov_pslreload.ogg"
+    ],
+    "empty": [
+      "dragunov_pslempty.ogg"
+    ]
+  },
+  "ostmark_m203": {
+    "fire": [
+      "m203_weap_sl_1b.wav"
+    ],
+    "explode": [
+      "grenadeexplode.ogg"
+    ],
+    "explode_far": [
+      "grenadeexplodedist.ogg"
+    ],
+    "reload": [
+      "shared_weapons_bf01_vehicles_utilitypod_40mmgl_reload_markers_0.wav"
+    ],
+    "empty": [
+      "weap_dryfire_rifle.wav"
+    ]
+  },
+  "roskam_m2hb": {
+    "fire": [
+      "weaponfire1.ogg",
+      "weaponfire2.ogg",
+      "weaponfire3.ogg"
+    ],
+    "reload": [
+      "ak47reload.ogg"
+    ],
+    "empty": [
+      "ak47empty.ogg"
+    ]
+  },
+  "kovar_tomahawk": {
+    "fire": [
+      "clawfire1.ogg",
+      "clawfire2.ogg",
+      "clawfire3.ogg"
+    ],
+    "hit": [
+      "melee_hit01.wav",
+      "melee_hit02.wav"
+    ],
+    "throw": [
+      "melee_swing01.wav",
+      "melee_swing03.wav"
+    ],
+    "land": [
+      "knifedrop.ogg"
+    ]
+  },
+  "halvorsen_baton": {
+    "fire": [
+      "punchfire1.ogg",
+      "punchfire2.ogg",
+      "punchfire3.ogg"
+    ],
+    "hit": [
+      "melee_hit01.wav",
+      "melee_hit02.wav"
+    ]
+  },
+  "draeger_incendiary": {
+    "fire": [
+      "grenade_toss.wav"
+    ],
+    "throw": [
+      "grenade_toss.wav"
+    ],
+    "land": [
+      "fraggrenadeland.ogg",
+      "grenadedrop1.ogg"
+    ],
+    "explode": [
+      "incendiarygrenade_bf01_gadgets_explosion_markers_01.wav"
+    ],
+    "explode_far": [
+      "fraggrenadedist.ogg"
+    ]
+  },
+  "stahl_flash_stun": {
+    "fire": [
+      "flashbangput.ogg"
+    ],
+    "throw": [
+      "flashbangput.ogg"
+    ],
+    "land": [
+      "flashbangbeep.ogg"
+    ],
+    "explode": [
+      "flashbangexplode.ogg",
+      "flashbangexplode2.ogg"
+    ],
+    "explode_far": [
+      "grenadeexplodedist.ogg"
+    ],
+    "stun": [
+      "flashbangcount.ogg"
+    ]
+  },
+  "roskam_ballistic_shield": {
+    "fire": [
+      "ballisticshield_bf01_gadgets_deploy_markers_01.wav"
+    ],
+    "deploy": [
+      "ballisticshield_bf01_gadgets_deploy_markers_01.wav",
+      "ballisticshield_bf01_gadgets_deploy_markers_01_2.wav"
+    ]
+  },
+  "falken_resupply_crate": {
+    "fire": [
+      "ammobag_bf01_gadgets_deploy_markers_01.wav"
+    ],
+    "deploy": [
+      "ammobag_bf01_gadgets_deploy_markers_01.wav",
+      "ammobag_bf01_gadgets_deploy_markers_01_2.wav"
+    ],
+    "use": [
+      "ammobag_bf01_gadgets_ammorecieved_markers_01.wav"
+    ]
+  },
+  "voss_m18_smoke": {
+    "fire": [
+      "grenade_smoke_grenade5d_22k.wav"
+    ],
+    "throw": [
+      "grenade_smoke_grenade5d_22k.wav"
+    ],
+    "land": [
+      "grenadedrop1.ogg",
+      "grenadedrop2.ogg"
+    ],
+    "explode": [
+      "smokegrenade_bf01_gadgets_explosion_markers_01.wav"
+    ],
+    "explode_far": [
+      "smokegrenade_bf01_gadgets_explosion_markers_01_2.wav"
+    ]
   }
 }

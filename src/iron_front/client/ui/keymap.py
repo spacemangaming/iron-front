@@ -36,6 +36,7 @@ class Action(StrEnum):
     PING = "ping"
     WEAPON_SELECT = "weapon_select"  # browse/equip from the content roster (Phase 2.3)
     THROW = "throw"  # alt-fire for weapons with `thrown` stats (e.g. a thrown knife)
+    INTERACT = "interact"  # use whatever is in reach (e.g. a resupply crate)
 
 
 DEFAULT_BINDINGS: dict[Action, str] = {
@@ -59,6 +60,7 @@ DEFAULT_BINDINGS: dict[Action, str] = {
     Action.PING: "f3",
     Action.WEAPON_SELECT: "v",
     Action.THROW: "g",
+    Action.INTERACT: "f",
 }
 
 LOCK_ON_ASSIST_CONE_DEGREES = 15.0

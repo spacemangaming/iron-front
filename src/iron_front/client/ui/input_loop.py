@@ -35,6 +35,8 @@ not a walk. Sprint (1.8x, common/tuning.py) is ~10.8 m/s, a fast run."""
 _PRESS_INTENT_KINDS: dict[Action, str] = {
     Action.FIRE: "fire",
     Action.JUMP: "jump",
+    Action.RELOAD: "reload",
+    Action.INTERACT: "interact",
 }
 
 

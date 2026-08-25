@@ -1,0 +1,16 @@
+{
+  "bullet": true,
+  "behavior": "hitscan",
+  "npc_priority": 10,
+  "display_name": "Berkel SR25",
+  "category": "primary",
+  "fire_interval": 450,
+  "auto": false,
+  "range": 100,
+  "min_damage": 52,
+  "max_damage": 68,
+  "spread": 2,
+  "mag_size": 10,
+  "ammo_type": "7.62x51mm",
+  "reload_time": 3600
+}

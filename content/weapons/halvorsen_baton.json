@@ -1,0 +1,16 @@
+{
+  "display_name": "Halvorsen Baton",
+  "category": "melee",
+  "behavior": "melee",
+  "bullet": false,
+  "fire_interval": 600,
+  "auto": false,
+  "range": 2.0,
+  "min_damage": 12,
+  "max_damage": 20,
+  "spread": 35,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null,
+  "npc_priority": 2
+}

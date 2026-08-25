@@ -1,0 +1,16 @@
+{
+  "bullet": true,
+  "behavior": "hitscan",
+  "npc_priority": 10,
+  "display_name": "Draeger SC9",
+  "category": "primary",
+  "fire_interval": 95,
+  "auto": true,
+  "range": 42,
+  "min_damage": 16,
+  "max_damage": 22,
+  "spread": 5,
+  "mag_size": 30,
+  "ammo_type": "9mm",
+  "reload_time": 2600
+}

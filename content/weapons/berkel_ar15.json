@@ -1,0 +1,16 @@
+{
+  "bullet": true,
+  "behavior": "hitscan",
+  "npc_priority": 10,
+  "display_name": "Berkel AR15",
+  "category": "primary",
+  "fire_interval": 110,
+  "auto": true,
+  "range": 60,
+  "min_damage": 20,
+  "max_damage": 27,
+  "spread": 4,
+  "mag_size": 30,
+  "ammo_type": "5.56x45mm",
+  "reload_time": 3000
+}

@@ -42,11 +42,18 @@ _OPTIONAL_WEAPON_FIELDS: dict[str, type | tuple[type, ...]] = {
     "bulletfall_max": int,
     "thrown": dict,
     "behavior": str,
+    "category": str,
     "projectile_speed": (int, float),
     "blast_radius": (int, float),
     "fuse_time": (int, float),
     "arm_time": (int, float),
     "trigger_radius": (int, float),
+    "deployable_kind": str,
+    "cover_radius": (int, float),
+    "uses": int,
+    "stun_time": (int, float),
+    "smoke_radius": (int, float),
+    "smoke_duration": (int, float),
     "lifetime": (int, float),
     "display_name": str,
     # ZHA spells the display-name override `weapon_key` (its S_WModel66.json
@@ -159,13 +166,25 @@ def validate_weapon_data(data: object, weapon_id: str) -> list[str]:
     return errors
 
 
+DEPLOYABLE_KINDS = frozenset({"mine", "cover", "resupply"})
+
 _POSITIVE_BEHAVIOR_FIELDS = (
+    "cover_radius",
+    "uses",
+    "stun_time",
+    "smoke_radius",
+    "smoke_duration",
     "projectile_speed",
     "blast_radius",
     "fuse_time",
     "arm_time",
     "trigger_radius",
     "lifetime",
+)
+
+
+WEAPON_CATEGORIES = frozenset(
+    {"primary", "secondary", "heavy", "melee", "throwable", "deployable"}
 )
 
 
@@ -179,6 +198,11 @@ def _validate_behavior(data: dict, where: str) -> list[str]:
     from iron_front.server.combat.behavior import WeaponBehavior
 
     errors: list[str] = []
+    category = data.get("category")
+    if category is not None and category not in WEAPON_CATEGORIES:
+        known = ", ".join(sorted(WEAPON_CATEGORIES))
+        errors.append(f"{where}: unknown category '{category}' (known: {known})")
+
     behavior = data.get("behavior")
     if behavior is not None and behavior not in set(WeaponBehavior):
         known = ", ".join(b.value for b in WeaponBehavior)
@@ -194,8 +218,20 @@ def _validate_behavior(data: dict, where: str) -> list[str]:
 
     if behavior == WeaponBehavior.EXPLOSIVE and data.get("blast_radius") is None:
         errors.append(f"{where}: explosive weapons need a blast_radius")
-    if behavior == WeaponBehavior.DEPLOYABLE and data.get("trigger_radius") is None:
-        errors.append(f"{where}: deployable weapons need a trigger_radius")
+    kind = data.get("deployable_kind")
+    if kind is not None and kind not in DEPLOYABLE_KINDS:
+        known = ", ".join(sorted(DEPLOYABLE_KINDS))
+        errors.append(f"{where}: unknown deployable_kind '{kind}' (known: {known})")
+    elif behavior == WeaponBehavior.DEPLOYABLE:
+        if kind in (None, "mine") and data.get("trigger_radius") is None:
+            errors.append(f"{where}: proximity-triggered deployables need a trigger_radius")
+        if kind == "cover" and data.get("cover_radius") is None:
+            errors.append(f"{where}: cover deployables need a cover_radius")
+    if kind is not None and data.get("behavior") != "deployable":
+        errors.append(f"{where}: deployable_kind is only meaningful on a deployable")
+    if (data.get("smoke_radius") is None) != (data.get("smoke_duration") is None):
+        errors.append(f"{where}: smoke_radius and smoke_duration must be set together")
+
     if data.get("fuse_time") is not None and data.get("blast_radius") is None:
         errors.append(f"{where}: fuse_time is set but the weapon has no blast_radius")
 

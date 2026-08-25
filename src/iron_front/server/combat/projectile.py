@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from iron_front.common.mapformat import MapData
@@ -55,9 +56,15 @@ class Projectile:
     detonates/expires on impact or at end of range)."""
     min_damage: float = 0.0
     max_damage: float = 0.0
+    stun_time: float = 0.0
+    """Milliseconds of disorientation this inflicts on detonation."""
     stopped: bool = False
     """A fused projectile that has landed but not yet gone off -- a
     grenade on the ground still ticking."""
+    landed_this_step: bool = False
+    """Set for the one step on which it came to rest, so the server can
+    emit the landing sound. A grenade you can hear land is a grenade you
+    can still run from."""
 
     def state(self) -> dict:
         return {
@@ -79,6 +86,9 @@ class ProjectileOutcome:
     projectile: Projectile
     kind: str  # "direct_hit" | "detonated" | "expired"
     hits: list[tuple[Entity, float]] = field(default_factory=list)
+    stunned: list[Entity] = field(default_factory=list)
+    """Everyone caught in a stun blast. Separate from `hits` because a
+    stun lands on people it does no damage to."""
     x: float = 0.0
     y: float = 0.0
     z: float = 0.0
@@ -116,6 +126,7 @@ def projectile_from_config(
         fuse_remaining=fuse,
         min_damage=min_damage,
         max_damage=max_damage,
+        stun_time=config.stun_time or 0.0,
     )
 
 
@@ -138,6 +149,7 @@ def step_projectile(
 ) -> ProjectileOutcome | None:
     """Advance one projectile by `dt` seconds. Returns an outcome when it
     resolves this step, or None while it's still in flight."""
+    projectile.landed_this_step = False
     if projectile.fuse_remaining is not None:
         projectile.fuse_remaining -= dt
         if projectile.fuse_remaining <= 0:
@@ -196,6 +208,8 @@ def _on_impact(
             # A fused explosive that lands keeps ticking where it fell --
             # this is what makes a grenade "cookable" and audible on the
             # ground before it goes off.
+            if not projectile.stopped:
+                projectile.landed_this_step = True
             projectile.stopped = True
             return None
         return _detonate(projectile, entities, map_data)
@@ -220,7 +234,10 @@ def _on_impact(
 
 
 def _detonate(
-    projectile: Projectile, entities: list[Entity], map_data: MapData
+    projectile: Projectile,
+    entities: list[Entity],
+    map_data: MapData,
+    cover: Sequence[object] = (),
 ) -> ProjectileOutcome:
     from iron_front.server.combat.damage import entities_in_blast
 
@@ -233,15 +250,44 @@ def _detonate(
         projectile.min_damage,
         projectile.max_damage,
         map_data,
+        cover,
     )
+    stunned: list[Entity] = []
+    if projectile.stun_time > 0:
+        # A stun ignores the damage falloff -- being at the edge of a
+        # flash still disorients you, and it lands on people the blast
+        # does no damage to at all.
+        stunned = [
+            entity
+            for entity in entities
+            if entity.state is EntityState.ALIVE
+            and get_3d_distance(
+                projectile.x, projectile.y, projectile.z, entity.x, entity.y, entity.z
+            )
+            <= projectile.blast_radius
+            and (
+                map_data is None
+                or blast_reaches_entity(map_data, projectile, entity, cover)
+            )
+        ]
+
     return ProjectileOutcome(
         projectile=projectile,
         kind="detonated",
         hits=hits,
+        stunned=stunned,
         x=projectile.x,
         y=projectile.y,
         z=projectile.z,
     )
+
+
+def blast_reaches_entity(
+    map_data: MapData, projectile: Projectile, entity: Entity, cover: Sequence[object] = ()
+) -> bool:
+    from iron_front.server.combat.damage import blast_reaches
+
+    return blast_reaches(map_data, projectile.x, projectile.y, projectile.z, entity, cover)
 
 
 @dataclass
@@ -274,8 +320,13 @@ class ProjectileSim:
 
 @dataclass
 class Deployable:
-    """A placed mine/claymore: arms after a delay, then detonates when an
-    entity other than its owner comes within trigger range."""
+    """Something a player placed in the world.
+
+    Three kinds, per config (`deployable_kind`): a "mine" arms after a
+    delay and detonates on proximity; "cover" is inert geometry that
+    blocks shots; "resupply" refills ammo when someone interacts with it.
+    Only mines tick -- the other two just sit there being useful.
+    """
 
     deployable_id: int
     owner_id: int
@@ -290,6 +341,19 @@ class Deployable:
     min_damage: float = 0.0
     max_damage: float = 0.0
     expires_at: float | None = None
+    kind: str = "mine"
+    cover_radius: float = 0.0
+    uses_remaining: int = 1
+    """Resupply crates are consumable; a crate with unlimited uses would
+    make ammo management meaningless."""
+
+    @property
+    def is_mine(self) -> bool:
+        return self.kind == "mine"
+
+    @property
+    def blocks_line_of_sight(self) -> bool:
+        return self.kind == "cover" and self.cover_radius > 0
 
     def is_armed(self, now: float) -> bool:
         return now >= self.armed_at
@@ -302,6 +366,7 @@ class Deployable:
             "x": self.x,
             "y": self.y,
             "z": self.z,
+            "kind": self.kind,
         }
 
 
@@ -329,6 +394,9 @@ class DeployableSim:
             min_damage=config.min_damage,
             max_damage=config.max_damage,
             expires_at=None if lifetime is None else now + lifetime,
+            kind=config.deployable_kind or "mine",
+            cover_radius=config.cover_radius or 0.0,
+            uses_remaining=config.uses or 1,
         )
         self.deployables[deployable.deployable_id] = deployable
         self._next_id += 1
@@ -348,7 +416,7 @@ class DeployableSim:
             if deployable.expires_at is not None and now >= deployable.expires_at:
                 del self.deployables[deployable_id]
                 continue
-            if not deployable.is_armed(now):
+            if not deployable.is_mine or not deployable.is_armed(now):
                 continue
 
             triggered = any(
@@ -398,3 +466,26 @@ class DeployableSim:
 
     def states(self) -> list[dict]:
         return [d.state() for d in self.deployables.values()]
+
+    def resupply_near(self, entity: Entity, reach: float = 3.0) -> Deployable | None:
+        """The nearest resupply crate within reach, if any."""
+        candidates = [
+            d
+            for d in self.deployables.values()
+            if d.kind == "resupply"
+            and get_3d_distance(d.x, d.y, d.z, entity.x, entity.y, entity.z) <= reach
+        ]
+        if not candidates:
+            return None
+        return min(
+            candidates,
+            key=lambda d: get_3d_distance(d.x, d.y, d.z, entity.x, entity.y, entity.z),
+        )
+
+    def consume(self, deployable_id: int) -> None:
+        self.deployables.pop(deployable_id, None)
+
+    def cover(self) -> list[Deployable]:
+        """Placed deployables that block shots. Passed into hit
+        resolution so a shield is real cover rather than decoration."""
+        return [d for d in self.deployables.values() if d.blocks_line_of_sight]
