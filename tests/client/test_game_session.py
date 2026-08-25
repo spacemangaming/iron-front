@@ -69,6 +69,25 @@ def _weapon_config(weapon_id: str, display_name: str) -> WeaponConfig:
     )
 
 
+def _explosive_weapon_config(weapon_id: str, display_name: str) -> WeaponConfig:
+    return WeaponConfig(
+        weapon_id=weapon_id,
+        bullet=False,
+        fire_interval=1200,
+        auto=False,
+        range=25,
+        min_damage=25,
+        max_damage=110,
+        spread=0,
+        mag_size=None,
+        ammo_type=None,
+        reload_time=None,
+        display_name=display_name,
+        behavior="explosive",
+        blast_radius=8,
+    )
+
+
 @pytest.fixture
 def session(tmp_path):
     return GameSession(
@@ -87,6 +106,7 @@ def session(tmp_path):
         weapon_registry={
             "grenner_p9": _weapon_config("grenner_p9", "Grenner P9"),
             "berkel_ar15": _weapon_config("berkel_ar15", "Berkel AR15"),
+            "ostmark_m67_frag": _explosive_weapon_config("ostmark_m67_frag", "Ostmark M67 Frag"),
         },
         default_weapon_id="grenner_p9",
     )
@@ -727,10 +747,13 @@ class TestChatAndStatusKeys:
         session.speech.output.assert_called_once()
         assert "Grenner P9" in session.speech.output.call_args[0][0]
 
-    def test_weapon_select_down_then_enter_equips_and_sends_switch_intent(self, session):
+    def test_weapon_select_up_then_enter_equips_and_sends_switch_intent(self, session):
+        # Sorted by display_name: Berkel AR15, Grenner P9 (the fixture's
+        # default), Ostmark M67 Frag -- Up from the default lands on
+        # Berkel AR15.
         session.send_intent = MagicMock()
         session.handle_keydown(pygame.K_v)
-        session.handle_keydown(pygame.K_DOWN)
+        session.handle_keydown(pygame.K_UP)
         session.handle_keydown(pygame.K_RETURN)
         assert session.chat_mode is ChatMode.NONE
         assert session.current_weapon_id == "berkel_ar15"
@@ -753,11 +776,24 @@ class TestChatAndStatusKeys:
         assert session.chat_mode is ChatMode.NONE
         assert "No weapons" in session.speech.output.call_args[0][0]
 
-    def test_throw_key_sends_throw_intent(self, session):
+    def test_throw_key_sends_throw_intent_for_an_explosive_weapon(self, session):
+        session.current_weapon_id = "ostmark_m67_frag"
         session.send_intent = MagicMock()
         session.handle_keydown(pygame.K_g)
         intent = session.send_intent.call_args[0][0]
         assert intent.kind == "throw"
+
+    def test_throw_key_does_nothing_for_a_non_explosive_weapon(self, session):
+        # Regression: the server's "throw" handling falls back to a
+        # weapon's own fire stats when it has no dedicated thrown mode
+        # (meant for a melee weapon's alt-throw), so sending "throw" for
+        # the equipped hitscan pistol fired it a second time alongside
+        # a normal Control press -- reported live as "one keypress, two
+        # shots" (2026-08-23).
+        assert session.current_weapon_id == "grenner_p9"  # the fixture's default, hitscan
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_g)
+        session.send_intent.assert_not_called()
 
 
 def test_cleanup_closes_the_connection(session):

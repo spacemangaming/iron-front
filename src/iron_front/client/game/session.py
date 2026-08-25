@@ -45,6 +45,7 @@ from iron_front.common.soundmap import SoundRegistry
 # without a round trip. ContentRegistry/WeaponConfig are pure data +
 # disk I/O (no asyncio/DB/socket deps), so importing them here doesn't
 # pull anything server-only into the client.
+from iron_front.server.combat.behavior import WeaponBehavior, behavior_for
 from iron_front.server.combat.weapon import WeaponConfig
 from iron_front.server.content.loader import DEFAULT_CONTENT_DIR, ContentRegistry
 
@@ -422,7 +423,7 @@ class GameSession:
             self._start_weapon_select()
             return
         if action is Action.THROW:
-            self.send_intent(Intent(kind="throw"))
+            self._handle_throw_key()
             return
 
         intent = intent_for_key_press(key_name, self.keymap, self.own.facing)
@@ -556,6 +557,19 @@ class GameSession:
     def _weapon_label(self, weapon_id: str) -> str:
         config = self.weapon_registry.get(weapon_id)
         return (config.display_name or weapon_id) if config is not None else weapon_id
+
+    def _handle_throw_key(self) -> None:
+        """G only does anything for an explosive weapon (grenades, RPG --
+        anything spawned as a projectile, per behavior.py). Sending the
+        server a "throw" intent for a non-explosive weapon isn't a no-op
+        there: it falls back to that weapon's own fire stats and spawns
+        a projectile anyway (combat/projectile.py's stats-fallback,
+        meant for a melee weapon's *thrown* alt-mode), so alongside a
+        normal Control fire it read as "one keypress, two shots" (bug
+        reported live 2026-08-23)."""
+        config = self.weapon_registry.get(self.current_weapon_id)
+        if config is not None and behavior_for(config) is WeaponBehavior.EXPLOSIVE:
+            self.send_intent(Intent(kind="throw"))
 
     def _start_weapon_select(self) -> None:
         weapon_ids = self._sorted_weapon_ids()
