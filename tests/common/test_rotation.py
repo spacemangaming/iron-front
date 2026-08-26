@@ -107,3 +107,33 @@ def test_calculate_x_y_angle_target_directly_right():
 
 def test_calculate_theta_matches_radians():
     assert rotation.calculate_theta(180) == pytest.approx(math.pi)
+
+
+def test_turn_toward_reaches_target_when_within_max_delta():
+    assert rotation.turn_toward(10, 30, 45) == pytest.approx(30)
+
+
+def test_turn_toward_clamps_to_max_delta_clockwise():
+    assert rotation.turn_toward(0, 90, 20) == pytest.approx(20)
+
+
+def test_turn_toward_clamps_to_max_delta_counterclockwise():
+    assert rotation.turn_toward(90, 0, 20) == pytest.approx(70)
+
+
+def test_turn_toward_picks_the_shorter_direction_across_the_wrap():
+    # 350 -> 10 is a 20-degree step forward through 0, not a 340-degree
+    # step the other way around.
+    assert rotation.turn_toward(350, 10, 45) == pytest.approx(10)
+
+
+def test_turn_toward_negative_max_delta_behaves_like_its_magnitude():
+    assert rotation.turn_toward(0, 90, -20) == pytest.approx(20)
+
+
+def test_turn_toward_already_on_target_does_not_move():
+    assert rotation.turn_toward(45, 45, 30) == pytest.approx(45)
+
+
+def test_turn_toward_max_delta_of_zero_never_turns():
+    assert rotation.turn_toward(10, 300, 0) == pytest.approx(10)

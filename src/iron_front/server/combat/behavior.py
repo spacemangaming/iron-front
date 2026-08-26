@@ -58,3 +58,10 @@ def is_throwable(config: WeaponConfig) -> bool:
     """Whether this weapon has an alternate thrown mode (ZHA's knives and
     swords carry `thrown` stats alongside their melee stats)."""
     return config.thrown is not None
+
+
+def is_guided(config: WeaponConfig) -> bool:
+    """Whether this weapon's projectile locks onto and steers toward a
+    target after launch (combat/projectile.py), rather than holding its
+    launch heading."""
+    return config.guided

@@ -1,0 +1,19 @@
+{
+  "display_name": "Draeger FGM-9 Guided Missile",
+  "category": "heavy",
+  "behavior": "explosive",
+  "bullet": false,
+  "fire_interval": 3500,
+  "auto": false,
+  "range": 100,
+  "min_damage": 35,
+  "max_damage": 140,
+  "spread": 25,
+  "mag_size": 1,
+  "ammo_type": "guided_missile",
+  "reload_time": 5000,
+  "projectile_speed": 22,
+  "blast_radius": 9,
+  "guided": true,
+  "turn_rate": 70
+}

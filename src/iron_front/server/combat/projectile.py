@@ -19,8 +19,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from iron_front.common.mapformat import MapData
-from iron_front.common.rotation import calculate_theta, get_3d_distance
-from iron_front.server.combat.weapon import WeaponConfig
+from iron_front.common.rotation import (
+    calculate_theta,
+    calculate_x_y_angle,
+    get_3d_distance,
+    turn_toward,
+)
+from iron_front.server.combat.weapon import WeaponConfig, find_nearest_in_cone
 from iron_front.server.entity import Entity, EntityState
 
 DIRECT_HIT_RADIUS = 1.0
@@ -65,6 +70,16 @@ class Projectile:
     """Set for the one step on which it came to rest, so the server can
     emit the landing sound. A grenade you can hear land is a grenade you
     can still run from."""
+    guided: bool = False
+    turn_rate: float = 0.0
+    """Degrees/second this may correct its heading toward locked_target_id."""
+    locked_target_id: int | None = None
+    """Set once, at launch, from a search identical to hitscan's
+    targeting (find_nearest_in_cone) -- never re-acquired if lost, so
+    breaking line of sight or outrunning it is real counterplay."""
+    lock_search_done: bool = False
+    """The lock search happens on the first step (not at spawn -- spawn
+    doesn't see the entity list), exactly once regardless of outcome."""
 
     def state(self) -> dict:
         return {
@@ -127,6 +142,8 @@ def projectile_from_config(
         min_damage=min_damage,
         max_damage=max_damage,
         stun_time=config.stun_time or 0.0,
+        guided=config.guided,
+        turn_rate=config.turn_rate or 0.0,
     )
 
 
@@ -158,6 +175,9 @@ def step_projectile(
     if projectile.stopped:
         return None
 
+    if projectile.guided:
+        _update_guidance(projectile, entities, map_data, dt)
+
     remaining = projectile.speed * dt
     while remaining > 0:
         step = min(MAX_STEP_DISTANCE, remaining, projectile.range_remaining)
@@ -183,6 +203,41 @@ def step_projectile(
             return _on_impact(projectile, entities, map_data)
 
     return None
+
+
+def _update_guidance(
+    projectile: Projectile, entities: list[Entity], map_data: MapData, dt: float
+) -> None:
+    """A guided projectile locks on once, on its first step (using the
+    same range/spread cone search hitscan targeting uses, from wherever
+    the projectile currently is -- on step one that's still the launch
+    point/heading), then corrects its heading toward that target's
+    current position each step, limited by turn_rate*dt. Losing the
+    target (dies, or was never found) just leaves it flying straight."""
+    if not projectile.lock_search_done:
+        projectile.lock_search_done = True
+        candidates = [e for e in entities if e.entity_id != projectile.owner_id]
+        target = find_nearest_in_cone(
+            projectile, candidates, projectile.range_remaining, projectile.config.spread, map_data
+        )
+        if target is not None:
+            projectile.locked_target_id = target.entity_id
+
+    if projectile.locked_target_id is None:
+        return
+    target = next(
+        (
+            e
+            for e in entities
+            if e.entity_id == projectile.locked_target_id and e.state is EntityState.ALIVE
+        ),
+        None,
+    )
+    if target is None:
+        projectile.locked_target_id = None
+        return
+    bearing = calculate_x_y_angle(projectile.x, projectile.y, target.x, target.y, 0.0)
+    projectile.facing = turn_toward(projectile.facing, bearing, projectile.turn_rate * dt)
 
 
 def _entity_at(projectile: Projectile, entities: list[Entity]) -> Entity | None:

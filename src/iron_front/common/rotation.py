@@ -120,6 +120,18 @@ def calculate_x_y_angle(x1: float, y1: float, x2: float, y2: float, facing_deg: 
     return round((bearing - facing_deg) % 360)
 
 
+def turn_toward(current: float, target: float, max_delta: float) -> float:
+    """Turn `current` toward `target` (both compass degrees) by at most
+    `max_delta` degrees this step, via whichever rotation direction is
+    shorter -- gradual tracking (a guided projectile correcting toward
+    its locked target each tick) rather than an instant snap onto the
+    target bearing."""
+    diff = (target - current + 180) % 360 - 180  # signed shortest difference, in (-180, 180]
+    max_delta = abs(max_delta)
+    diff = max(-max_delta, min(max_delta, diff))
+    return (current + diff) % 360
+
+
 def calculate_x_y_string(deg: float) -> str:
     """Narrate a relative bearing for accessible callouts (README §6)."""
     if deg == 0:

@@ -35,6 +35,18 @@ class CoverLike(Protocol):
     cover_radius: float
 
 
+class Aimer(Protocol):
+    """Anything a target search can be aimed from -- a shooting Entity,
+    or (for a guided projectile's lock-on search, combat/projectile.py)
+    the in-flight Projectile itself. Structural for the same reason as
+    CoverLike: avoids projectile.py <-> weapon.py needing to agree on a
+    concrete shared base class."""
+
+    x: float
+    y: float
+    facing: float
+
+
 LOS_SAMPLE_COUNT = 8
 """Points sampled along the shooter->target line to check for wall
 occlusion -- not a full raycast, but enough to stop "shooting through a
@@ -99,6 +111,14 @@ class WeaponConfig:
     """Stats used when the weapon is thrown instead of fired/swung
     (range, min/max_damage, spread, speedtime); a throw is simulated as a
     projectile parameterized by these."""
+    guided: bool = False
+    """A guided missile: locks the nearest target in its range/spread
+    cone at launch (same search as hitscan's targeting, see
+    find_nearest_in_cone) and steers toward it in flight (turn_rate)
+    instead of holding its launch heading. Requires turn_rate."""
+    turn_rate: float | None = None
+    """Degrees/second a guided projectile can correct its heading toward
+    its locked target. Unused unless guided is set."""
 
 
 def weapon_config_from_dict(data: dict, weapon_id: str) -> WeaponConfig:
@@ -136,6 +156,8 @@ def weapon_config_from_dict(data: dict, weapon_id: str) -> WeaponConfig:
         lifetime=data.get("lifetime"),
         display_name=data.get("display_name") or data.get("weapon_key"),
         thrown=data.get("thrown"),
+        guided=data.get("guided", False),
+        turn_rate=data.get("turn_rate"),
     )
 
 
@@ -245,6 +267,47 @@ def _line_of_sight_clear(
     return True
 
 
+def find_nearest_in_cone(
+    shooter: Aimer,
+    targets: list[Entity],
+    range_: float,
+    spread: float,
+    map_data: MapData,
+    cover: Sequence[CoverLike] = (),
+) -> Entity | None:
+    """Nearest alive target within `range_` of `shooter` and inside a
+    `spread`-degree cone of its facing, with clear line of sight, or None
+    if nothing qualifies. Shared targeting logic: hitscan resolution
+    (below) and a guided projectile's launch-time lock-on search
+    (combat/projectile.py) are the same search over different `shooter`s
+    (an Entity vs. the in-flight Projectile itself)."""
+    candidates = []
+    for target in targets:
+        if target is shooter or target.state is not EntityState.ALIVE:
+            continue
+        distance = get_2d_distance(shooter.x, shooter.y, target.x, target.y)
+        if distance > range_:
+            continue
+        bearing_offset = calculate_x_y_angle(
+            shooter.x, shooter.y, target.x, target.y, shooter.facing
+        )
+        # bearing_offset is in [0, 360); within the cone means close to 0
+        # (dead ahead) in either turn direction.
+        angular_offset = bearing_offset if bearing_offset <= 180 else 360 - bearing_offset
+        if angular_offset > spread:
+            continue
+        if not _line_of_sight_clear(
+            map_data, shooter.x, shooter.y, target.x, target.y, cover
+        ):
+            continue
+        candidates.append((distance, target))
+
+    if not candidates:
+        return None
+    _, nearest = min(candidates, key=lambda c: c[0])
+    return nearest
+
+
 def resolve_hitscan(
     shooter: Entity,
     targets: list[Entity],
@@ -256,30 +319,8 @@ def resolve_hitscan(
     """Nearest alive target within the weapon's range/spread cone and with
     clear line of sight, or (None, 0.0) if nothing qualifies."""
     rng = rng or random.Random()
-    candidates = []
-    for target in targets:
-        if target is shooter or target.state is not EntityState.ALIVE:
-            continue
-        distance = get_2d_distance(shooter.x, shooter.y, target.x, target.y)
-        if distance > config.range:
-            continue
-        bearing_offset = calculate_x_y_angle(
-            shooter.x, shooter.y, target.x, target.y, shooter.facing
-        )
-        # bearing_offset is in [0, 360); within the cone means close to 0
-        # (dead ahead) in either turn direction.
-        angular_offset = bearing_offset if bearing_offset <= 180 else 360 - bearing_offset
-        if angular_offset > config.spread:
-            continue
-        if not _line_of_sight_clear(
-            map_data, shooter.x, shooter.y, target.x, target.y, cover
-        ):
-            continue
-        candidates.append((distance, target))
-
-    if not candidates:
+    nearest = find_nearest_in_cone(shooter, targets, config.range, config.spread, map_data, cover)
+    if nearest is None:
         return None, 0.0
-
-    _, nearest = min(candidates, key=lambda c: c[0])
     damage = rng.uniform(config.min_damage, config.max_damage)
     return nearest, damage

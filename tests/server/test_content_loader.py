@@ -91,6 +91,21 @@ def test_range_checks(overrides, expected):
     assert any(expected in e for e in errors), errors
 
 
+def test_guided_without_turn_rate_is_rejected():
+    errors = validate_weapon_data({**VALID_WEAPON, "guided": True}, "test")
+    assert any("guided weapons need a turn_rate" in e for e in errors)
+
+
+def test_turn_rate_without_guided_is_rejected():
+    errors = validate_weapon_data({**VALID_WEAPON, "turn_rate": 70}, "test")
+    assert any("turn_rate is set but guided is not true" in e for e in errors)
+
+
+def test_guided_with_turn_rate_is_accepted():
+    errors = validate_weapon_data({**VALID_WEAPON, "guided": True, "turn_rate": 70}, "test")
+    assert errors == []
+
+
 def test_mag_size_without_reload_time_is_rejected():
     data = {**VALID_WEAPON, "reload_time": None}
     errors = validate_weapon_data(data, "test")

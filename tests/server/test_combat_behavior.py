@@ -257,6 +257,109 @@ def test_a_fast_projectile_cannot_tunnel_through_a_wall():
     assert outcomes and outcomes[0].y <= 12
 
 
+# --- guided missiles --------------------------------------------------------
+
+
+def test_guided_projectile_locks_the_nearest_target_in_its_cone():
+    config = registry().weapon("draeger_fgm9")
+    assert config.guided is True
+    sim = ProjectileSim()
+    target = Entity(entity_id=2, x=5, y=25, z=0)  # dead ahead, well inside range/cone
+    projectile = sim.spawn(shooter_at(5, 5, facing=0), config)
+
+    sim.step([target], OPEN_MAP, dt=0.05)
+    assert projectile.locked_target_id == target.entity_id
+
+
+def test_guided_projectile_ignores_a_target_outside_its_cone():
+    config = registry().weapon("draeger_fgm9")
+    sim = ProjectileSim()
+    # Directly behind the shooter (facing north) -- well outside a
+    # 25-degree cone.
+    target = Entity(entity_id=2, x=5, y=-15, z=0)
+    projectile = sim.spawn(shooter_at(5, 5, facing=0), config)
+
+    sim.step([target], OPEN_MAP, dt=0.05)
+    assert projectile.locked_target_id is None
+
+
+def test_guided_projectile_curves_toward_an_off_axis_target_and_hits_it():
+    config = registry().weapon("draeger_fgm9")
+    sim = ProjectileSim()
+    # Launched due north, but the target sits off to the east -- an
+    # unguided shot on this heading would never reach it.
+    target = Entity(entity_id=2, x=15, y=30, z=0)
+    sim.spawn(shooter_at(5, 5, facing=0), config)
+
+    outcomes = []
+    for _ in range(200):
+        outcomes += sim.step([target], OPEN_MAP, dt=0.05)
+        if outcomes:
+            break
+
+    assert outcomes, "guided missile never resolved"
+    assert outcomes[0].kind == "detonated"
+    hit_ids = [e.entity_id for e, _ in outcomes[0].hits]
+    assert target.entity_id in hit_ids
+
+
+def test_guided_projectile_turn_is_limited_by_turn_rate_per_step():
+    config = weapon_config_from_dict(
+        {
+            "bullet": False,
+            "fire_interval": 500,
+            "auto": False,
+            "range": 100,
+            "min_damage": 10,
+            "max_damage": 20,
+            "spread": 90,
+            "projectile_speed": 10,
+            "guided": True,
+            "turn_rate": 30,  # degrees/second -- deliberately slow
+        },
+        "test_slow_seeker",
+    )
+    sim = ProjectileSim()
+    # Target due east of the launch point -- a 90-degree correction from
+    # a north-facing launch, impossible to complete in one 0.1s step at
+    # 30 deg/s (3 degrees available).
+    target = Entity(entity_id=2, x=50, y=5, z=0)
+    projectile = sim.spawn(shooter_at(5, 5, facing=0), config)
+
+    sim.step([target], OPEN_MAP, dt=0.1)
+    assert projectile.facing == pytest.approx(3.0, abs=0.01)
+
+
+def test_guided_projectile_flies_straight_once_it_loses_its_target():
+    config = registry().weapon("draeger_fgm9")
+    sim = ProjectileSim()
+    target = Entity(entity_id=2, x=5, y=25, z=0)
+    projectile = sim.spawn(shooter_at(5, 5, facing=0), config)
+
+    sim.step([target], OPEN_MAP, dt=0.05)
+    assert projectile.locked_target_id == target.entity_id
+
+    target.state = EntityState.DEAD
+    facing_before = projectile.facing
+    sim.step([target], OPEN_MAP, dt=0.05)
+    assert projectile.locked_target_id is None
+    assert projectile.facing == facing_before  # no target left to correct toward
+
+
+def test_unguided_projectile_never_changes_heading():
+    config = registry().weapon("draeger_rpg7")
+    assert config.guided is False
+    sim = ProjectileSim()
+    # Off to the side -- would pull a guided missile's heading if this
+    # weapon were guided.
+    target = Entity(entity_id=2, x=20, y=15, z=0)
+    projectile = sim.spawn(shooter_at(5, 5, facing=0), config)
+
+    for _ in range(10):
+        sim.step([target], OPEN_MAP, dt=0.05)
+    assert projectile.facing == 0
+
+
 # --- deployables -----------------------------------------------------------
 
 

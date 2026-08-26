@@ -103,6 +103,29 @@
       "weap_dryfire_rifle.wav"
     ]
   },
+  "draeger_fgm9": {
+    "fire": [
+      "javelin_weap_fire_v1.wav",
+      "javelin_weap_ignition_v1.wav"
+    ],
+    "travel": [
+      "rocket_57mm_weap_trail_close.wav"
+    ],
+    "explode": [
+      "motorexplode.ogg",
+      "bunkerbombexplode.ogg"
+    ],
+    "explode_far": [
+      "motorexplodedist.ogg",
+      "bunkerbombdist.ogg"
+    ],
+    "reload": [
+      "shared_weapons_bf01_vehicles_missile_reload_markers_01_0.wav"
+    ],
+    "empty": [
+      "weap_dryfire_rifle.wav"
+    ]
+  },
   "kovar_claymore": {
     "fire": [
       "claymore_wpfoly_plant.wav"

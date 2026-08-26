@@ -55,6 +55,8 @@ _OPTIONAL_WEAPON_FIELDS: dict[str, type | tuple[type, ...]] = {
     "smoke_radius": (int, float),
     "smoke_duration": (int, float),
     "lifetime": (int, float),
+    "guided": bool,
+    "turn_rate": (int, float),
     "display_name": str,
     # ZHA spells the display-name override `weapon_key` (its S_WModel66.json
     # carries "S&WModel66", a name no filename can hold). Accepted so its
@@ -180,6 +182,7 @@ _POSITIVE_BEHAVIOR_FIELDS = (
     "arm_time",
     "trigger_radius",
     "lifetime",
+    "turn_rate",
 )
 
 
@@ -234,6 +237,11 @@ def _validate_behavior(data: dict, where: str) -> list[str]:
 
     if data.get("fuse_time") is not None and data.get("blast_radius") is None:
         errors.append(f"{where}: fuse_time is set but the weapon has no blast_radius")
+
+    if data.get("guided") and data.get("turn_rate") is None:
+        errors.append(f"{where}: guided weapons need a turn_rate")
+    if data.get("turn_rate") is not None and not data.get("guided"):
+        errors.append(f"{where}: turn_rate is set but guided is not true")
 
     return errors
 
