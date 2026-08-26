@@ -265,8 +265,14 @@ class Server:
         )
 
         # Behavior class decides what firing actually does (Phase 2.2).
+        # config.guided always spawns a projectile, regardless of
+        # behavior -- a hitscan/melee weapon with guided:true fires a
+        # homing shot instead of resolving instantly, no other config
+        # change required (README §7's "parameterize, don't multiply
+        # classes": guided isn't its own behavior class, it's a flag any
+        # weapon can carry).
         behavior = behavior_for(config)
-        if thrown or behavior in (WeaponBehavior.PROJECTILE, WeaponBehavior.EXPLOSIVE):
+        if thrown or config.guided or behavior in (WeaponBehavior.PROJECTILE, WeaponBehavior.EXPLOSIVE):
             projectile = self.projectiles.spawn(shooter, config, thrown=thrown)
             self._pending_events.append(
                 {

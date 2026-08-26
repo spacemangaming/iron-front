@@ -453,6 +453,37 @@ def test_firing_an_explosive_spawns_a_projectile_not_an_instant_hit():
     assert "damage" not in kinds
 
 
+def test_guided_flag_spawns_a_projectile_even_for_a_hitscan_weapon():
+    # guided isn't its own behavior class -- it's a flag any weapon can
+    # carry, and it always wins: a plain hitscan pistol with
+    # guided:true fires a homing shot instead of resolving instantly.
+    config = weapon_config_from_dict(
+        {
+            "bullet": True,
+            "fire_interval": 300,
+            "auto": False,
+            "range": 40,
+            "min_damage": 15,
+            "max_damage": 25,
+            "spread": 10,
+            "guided": True,
+            "turn_rate": 45,
+        },
+        "test_guided_pistol",
+    )
+    assert behavior_for(config) is WeaponBehavior.HITSCAN  # unchanged by guided
+    server = make_server()
+    entity = server.world.spawn()
+    server.weapon_states[entity.entity_id] = WeaponState(config=config)
+
+    server._handle_fire(entity.entity_id)
+
+    assert len(server.projectiles.projectiles) == 1
+    kinds = [e["type"] for e in server._pending_events]
+    assert "projectile_spawned" in kinds
+    assert "damage" not in kinds
+
+
 def test_placing_a_deployable_leaves_it_in_the_world():
     server = make_server()
     server.default_weapon = server.content.weapon("kovar_claymore")
