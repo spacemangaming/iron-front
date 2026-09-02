@@ -17,6 +17,7 @@ from iron_front.common.mapformat import parse_map
 from iron_front.common.protocol import Announce, StateDelta
 from iron_front.common.soundmap import SoundRegistry
 from iron_front.server.combat.weapon import WeaponConfig
+from iron_front.server.vehicle import VehicleConfig
 
 MAP_TEXT = "mapname:t\nmaxx:60\nmaxy:60\nmaxz:10\nplatform:0:60:0:60:0:grass\nzone:0:60:0:60:0:10:the field\n"
 
@@ -39,6 +40,7 @@ def _single_candidate_registry(tmp_path) -> SoundRegistry:
 
     footsteps_path = tmp_path / "footsteps.json"
     weapons_path = tmp_path / "weapons.json"
+    vehicles_path = tmp_path / "vehicles.json"
     footsteps_path.write_text(json.dumps({"grass": ["footstep_grass.wav"]}))
     weapons_path.write_text(
         json.dumps(
@@ -58,7 +60,19 @@ def _single_candidate_registry(tmp_path) -> SoundRegistry:
             }
         )
     )
-    return SoundRegistry(footsteps_path=footsteps_path, weapons_path=weapons_path)
+    vehicles_path.write_text(
+        json.dumps(
+            {
+                "voss_scout_buggy": {
+                    "engine": ["buggy_engine.wav"],
+                    "destroyed": ["buggy_destroyed.wav"],
+                }
+            }
+        )
+    )
+    return SoundRegistry(
+        footsteps_path=footsteps_path, weapons_path=weapons_path, vehicles_path=vehicles_path
+    )
 
 
 def _weapon_config(weapon_id: str, display_name: str) -> WeaponConfig:
@@ -97,6 +111,17 @@ def _explosive_weapon_config(weapon_id: str, display_name: str) -> WeaponConfig:
     )
 
 
+def _vehicle_config(vehicle_id: str, display_name: str) -> VehicleConfig:
+    return VehicleConfig(
+        vehicle_id=vehicle_id,
+        display_name=display_name,
+        speed=10.0,
+        turn_rate=45.0,
+        hp=80.0,
+        seats=("driver", "passenger"),
+    )
+
+
 @pytest.fixture
 def session(tmp_path):
     return GameSession(
@@ -118,6 +143,9 @@ def session(tmp_path):
             "ostmark_m67_frag": _explosive_weapon_config("ostmark_m67_frag", "Ostmark M67 Frag"),
         },
         default_weapon_id="grenner_p9",
+        vehicle_registry={
+            "voss_scout_buggy": _vehicle_config("voss_scout_buggy", "Voss Scout Buggy"),
+        },
     )
 
 
@@ -824,6 +852,122 @@ class TestChatAndStatusKeys:
         session.send_intent = MagicMock()
         session.handle_keydown(pygame.K_g)
         session.send_intent.assert_not_called()
+
+
+class TestVehicles:
+    def test_enter_vehicle_key_with_no_known_vehicle_speaks_and_sends_nothing(self, session):
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_b)
+        session.send_intent.assert_not_called()
+        assert "No vehicle" in session.speech.output.call_args[0][0]
+
+    def test_enter_vehicle_key_targets_the_nearest_known_vehicle(self, session):
+        session.vehicles = {
+            5: {"id": 5, "vehicle_type": "voss_scout_buggy", "x": 50.0, "y": 50.0, "z": 0.0},
+            9: {"id": 9, "vehicle_type": "voss_scout_buggy", "x": 6.0, "y": 6.0, "z": 0.0},
+        }
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_b)
+        intent = session.send_intent.call_args[0][0]
+        assert intent.kind == "enter_vehicle"
+        assert intent.data == {"vehicle_id": 9}  # nearer than 5 to (5, 5)
+
+    def test_enter_vehicle_key_while_seated_sends_exit_instead(self, session):
+        session.own.vehicle_id = 9
+        session.own.seat = "driver"
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_b)
+        intent = session.send_intent.call_args[0][0]
+        assert intent.kind == "exit_vehicle"
+
+    def test_entered_vehicle_event_updates_own_state_and_speaks(self, session):
+        state = StateDelta(
+            entities=[],
+            events=[
+                {
+                    "type": "entered_vehicle",
+                    "entity_id": 1,
+                    "vehicle_id": 9,
+                    "vehicle_type": "voss_scout_buggy",
+                    "seat": "driver",
+                }
+            ],
+        )
+        session.process_message(state)
+        assert session.own.vehicle_id == 9
+        assert session.own.seat == "driver"
+        assert "Voss Scout Buggy" in session.speech.output.call_args[0][0]
+        assert "driver" in session.speech.output.call_args[0][0]
+
+    def test_entered_vehicle_event_for_someone_else_is_ignored(self, session):
+        state = StateDelta(
+            entities=[],
+            events=[
+                {
+                    "type": "entered_vehicle",
+                    "entity_id": 42,
+                    "vehicle_id": 9,
+                    "vehicle_type": "voss_scout_buggy",
+                    "seat": "driver",
+                }
+            ],
+        )
+        session.process_message(state)
+        assert session.own.vehicle_id is None
+        session.speech.output.assert_not_called()
+
+    def test_exited_vehicle_event_clears_own_state_and_speaks(self, session):
+        session.own.vehicle_id = 9
+        session.own.seat = "driver"
+        state = StateDelta(
+            entities=[], events=[{"type": "exited_vehicle", "entity_id": 1, "vehicle_id": 9}]
+        )
+        session.process_message(state)
+        assert session.own.vehicle_id is None
+        assert session.own.seat is None
+        session.speech.output.assert_called_once()
+
+    def test_vehicle_destroyed_plays_a_positioned_sound(self, session):
+        session.engine = MagicMock()
+        state = StateDelta(
+            entities=[],
+            events=[
+                {
+                    "type": "vehicle_destroyed",
+                    "vehicle_id": 9,
+                    "vehicle_type": "voss_scout_buggy",
+                    "x": 12.0,
+                    "y": 8.0,
+                    "z": 0.0,
+                }
+            ],
+        )
+        session.process_message(state)
+        session.engine.play.assert_called_once_with(
+            str(session.sounds_dir / "buggy_destroyed.wav"),
+            SoundCategory.COMBAT,
+            position=(12.0, 8.0, 0.0),
+            loop=False,
+        )
+
+    def test_state_delta_tracks_vehicles_by_id(self, session):
+        state = StateDelta(
+            vehicles=[{"id": 9, "vehicle_type": "voss_scout_buggy", "x": 6.0, "y": 6.0, "z": 0.0}]
+        )
+        session.process_message(state)
+        assert session.vehicles[9]["vehicle_type"] == "voss_scout_buggy"
+
+    def test_sound_for_vehicle_resolves_the_engine_loop(self, session):
+        sound = session._sound_for_vehicle(
+            {"vehicle_type": "voss_scout_buggy", "destroyed": False}
+        )
+        assert sound == (str(session.sounds_dir / "buggy_engine.wav"), SoundCategory.MOVEMENT)
+
+    def test_sound_for_vehicle_is_silent_once_destroyed(self, session):
+        sound = session._sound_for_vehicle(
+            {"vehicle_type": "voss_scout_buggy", "destroyed": True}
+        )
+        assert sound is None
 
 
 def test_cleanup_closes_the_connection(session):

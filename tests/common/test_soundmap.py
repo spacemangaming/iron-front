@@ -6,12 +6,16 @@ import random
 from iron_front.common.soundmap import SoundRegistry
 
 
-def make_registry(tmp_path, footsteps=None, weapons=None):
+def make_registry(tmp_path, footsteps=None, weapons=None, vehicles=None):
     footsteps_path = tmp_path / "footsteps.json"
     weapons_path = tmp_path / "weapons.json"
+    vehicles_path = tmp_path / "vehicles.json"
     footsteps_path.write_text(json.dumps(footsteps or {}))
     weapons_path.write_text(json.dumps(weapons or {}))
-    return SoundRegistry(footsteps_path=footsteps_path, weapons_path=weapons_path)
+    vehicles_path.write_text(json.dumps(vehicles or {}))
+    return SoundRegistry(
+        footsteps_path=footsteps_path, weapons_path=weapons_path, vehicles_path=vehicles_path
+    )
 
 
 def test_resolve_footstep_returns_one_of_the_candidates(tmp_path):
@@ -73,12 +77,28 @@ def test_resolve_weapon_fire_is_a_thin_wrapper_over_resolve_weapon_sound(tmp_pat
     )
 
 
+def test_resolve_vehicle_sound_returns_one_of_the_candidates(tmp_path):
+    registry = make_registry(
+        tmp_path, vehicles={"voss_scout_buggy": {"engine": ["a.wav"], "destroyed": ["b.ogg", "c.ogg"]}}
+    )
+    assert registry.resolve_vehicle_sound("voss_scout_buggy", "engine") == "a.wav"
+    assert registry.resolve_vehicle_sound("voss_scout_buggy", "destroyed") in {"b.ogg", "c.ogg"}
+
+
+def test_resolve_vehicle_sound_unknown_vehicle_returns_none(tmp_path):
+    registry = make_registry(tmp_path, vehicles={"voss_scout_buggy": {"engine": ["a.wav"]}})
+    assert registry.resolve_vehicle_sound("roskam_apc", "engine") is None
+
+
 def test_missing_registry_files_produce_empty_but_working_registry(tmp_path):
     registry = SoundRegistry(
-        footsteps_path=tmp_path / "nope.json", weapons_path=tmp_path / "nope2.json"
+        footsteps_path=tmp_path / "nope.json",
+        weapons_path=tmp_path / "nope2.json",
+        vehicles_path=tmp_path / "nope3.json",
     )
     assert registry.resolve_footstep("grass") is None
     assert registry.resolve_weapon_fire("grenner_p9") is None
+    assert registry.resolve_vehicle_sound("voss_scout_buggy", "engine") is None
 
 
 def test_real_content_files_load_and_resolve_grass_and_grenner_p9():
@@ -114,3 +134,17 @@ def test_real_content_covers_every_weapon_config():
             assert registry.resolve_weapon_sound(weapon_id, "fire") is not None, weapon_id
         if behavior in (WeaponBehavior.EXPLOSIVE, WeaponBehavior.DEPLOYABLE):
             assert registry.resolve_weapon_sound(weapon_id, "explode") is not None, weapon_id
+
+
+def test_real_content_covers_every_vehicle_config():
+    """Same check as test_real_content_covers_every_weapon_config, for
+    content/vehicles/ (Phase 2.4) -- every vehicle needs an engine loop
+    and a destruction cue."""
+    from pathlib import Path
+
+    vehicles_dir = Path(__file__).resolve().parents[2] / "content" / "vehicles"
+    registry = SoundRegistry()
+    for path in sorted(vehicles_dir.glob("*.json")):
+        vehicle_id = path.stem
+        assert registry.resolve_vehicle_sound(vehicle_id, "engine") is not None, vehicle_id
+        assert registry.resolve_vehicle_sound(vehicle_id, "destroyed") is not None, vehicle_id

@@ -309,7 +309,7 @@ def find_nearest_in_cone(
 
 
 def resolve_hitscan(
-    shooter: Entity,
+    shooter: Aimer,
     targets: list[Entity],
     config: WeaponConfig,
     map_data: MapData,
@@ -317,7 +317,9 @@ def resolve_hitscan(
     cover: Sequence[CoverLike] = (),
 ) -> tuple[Entity | None, float]:
     """Nearest alive target within the weapon's range/spread cone and with
-    clear line of sight, or (None, 0.0) if nothing qualifies."""
+    clear line of sight, or (None, 0.0) if nothing qualifies. `shooter` is
+    an Aimer -- an Entity for a player's own weapon, or a vehicle.Vehicle
+    for a mounted one (server/main.py) -- anything with x/y/facing."""
     rng = rng or random.Random()
     nearest = find_nearest_in_cone(shooter, targets, config.range, config.spread, map_data, cover)
     if nearest is None:

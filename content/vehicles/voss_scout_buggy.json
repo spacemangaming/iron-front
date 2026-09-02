@@ -1,0 +1,7 @@
+{
+  "display_name": "Voss Scout Buggy",
+  "speed": 14,
+  "turn_rate": 45,
+  "hp": 80,
+  "seats": ["driver", "passenger"]
+}

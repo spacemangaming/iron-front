@@ -44,6 +44,10 @@ class StateDelta:
     """Active smoke clouds. State rather than events because a cloud is a
     standing condition -- a client that connects mid-cloud still has to
     know it's there."""
+    vehicles: list[dict[str, Any]] = field(default_factory=list)
+    """Same reasoning as smoke, for vehicles (Phase 2.4): a vehicle's
+    engine loop needs continuous position, and a client joining mid-game
+    needs to know it exists at all, not just hear a one-time event."""
     category: Category = field(default=Category.STATE_DELTA, init=False)
 
 

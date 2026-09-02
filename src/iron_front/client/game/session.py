@@ -29,6 +29,7 @@ import pygame
 from iron_front.client.audio.ambience import sync_ambience
 from iron_front.client.audio.engine import AudioEngine, SoundCategory
 from iron_front.client.audio.pool import SoundPool
+from iron_front.client.audio.positioning import sync_entity_sounds
 from iron_front.client.game.awareness import describe_location, location_to_speech, radar_probe
 from iron_front.client.game.pygame_keys import held_key_names, key_name_for_event
 from iron_front.client.speech.tts import Priority, SpeechEngine
@@ -50,6 +51,7 @@ from iron_front.common.soundmap import SoundRegistry
 from iron_front.server.combat.behavior import WeaponBehavior, behavior_for
 from iron_front.server.combat.weapon import WeaponConfig
 from iron_front.server.content.loader import DEFAULT_CONTENT_DIR, ContentRegistry
+from iron_front.server.vehicle import VehicleConfig
 
 log = logging.getLogger("iron_front.client.game.session")
 
@@ -125,6 +127,12 @@ class OwnState:
     current dip below LOW_HEALTH_THRESHOLD -- speaks once per crossing,
     not once per hit (per-hit speech can't keep up with fast combat and
     ends up queued and lagging behind reality)."""
+    vehicle_id: int | None = None
+    seat: str | None = None
+    """Set from the entered_vehicle/exited_vehicle events, not from the
+    per-tick entity snapshot (server/entity.py's to_state() doesn't carry
+    them) -- ENTER_VEHICLE's own keydown handling reads these directly to
+    decide whether a press means "board" or "exit"."""
 
 
 class GameSession:
@@ -145,6 +153,7 @@ class GameSession:
         sound_registry: SoundRegistry | None = None,
         weapon_registry: dict[str, WeaponConfig] | None = None,
         default_weapon_id: str = "grenner_p9",
+        vehicle_registry: dict[str, VehicleConfig] | None = None,
     ) -> None:
         self.network = network
         self.reader = reader
@@ -159,9 +168,11 @@ class GameSession:
         self.weapon_registry: dict[str, WeaponConfig] = weapon_registry or {}
         self.current_weapon_id = default_weapon_id
         self._weapon_select_index = 0
+        self.vehicle_registry: dict[str, VehicleConfig] = vehicle_registry or {}
         self._footstep_sound_cache: dict[str, str] = {}
         self.entities: dict[int, dict] = {}
         self.smoke: list[dict] = []
+        self.vehicles: dict[int, dict] = {}
         self.incoming: queue.Queue = queue.Queue()
         self.engine: AudioEngine | None = None
         self.pool: SoundPool | None = None
@@ -209,6 +220,7 @@ class GameSession:
         if isinstance(message, StateDelta):
             self.entities = {e["id"]: e for e in message.entities}
             self.smoke = message.smoke
+            self.vehicles = {v["id"]: v for v in message.vehicles}
             own = self.entities.get(self.own.entity_id)
             if own is not None:
                 self.own.x, self.own.y, self.own.z = own["x"], own["y"], own["z"]
@@ -235,6 +247,12 @@ class GameSession:
             self._play_weapon_event(event, "deploy", SoundCategory.COMBAT)
         elif etype == "explosion":
             self._play_explosion(event)
+        elif etype == "entered_vehicle":
+            self._handle_entered_vehicle(event)
+        elif etype == "exited_vehicle":
+            self._handle_exited_vehicle(event)
+        elif etype == "vehicle_destroyed":
+            self._handle_vehicle_destroyed(event)
         elif etype == "stunned":
             self._handle_stunned(event)
         elif etype == "resupplied":
@@ -374,6 +392,51 @@ class GameSession:
         self._play_positioned_one_shot(
             self.sounds_dir / filename, SoundCategory.COMBAT, position, "explosion"
         )
+
+    def _vehicle_label(self, vehicle_type: str) -> str:
+        config = self.vehicle_registry.get(vehicle_type)
+        return config.display_name if config is not None else vehicle_type
+
+    def _handle_entered_vehicle(self, event: dict) -> None:
+        if event.get("entity_id") != self.own.entity_id:
+            return
+        self.own.vehicle_id = event.get("vehicle_id")
+        self.own.seat = event.get("seat")
+        label = self._vehicle_label(event.get("vehicle_type") or "")
+        self._speak(f"Boarded {label} as {self.own.seat}.", Priority.NORMAL)
+
+    def _handle_exited_vehicle(self, event: dict) -> None:
+        if event.get("entity_id") != self.own.entity_id:
+            return
+        self.own.vehicle_id = None
+        self.own.seat = None
+        self._speak("Exited the vehicle.", Priority.NORMAL)
+
+    def _handle_vehicle_destroyed(self, event: dict) -> None:
+        """Everyone hears this, positioned -- not just whoever was riding
+        (they get ejected server-side and a normal exited_vehicle/damage
+        sequence besides). It's audible proof a vehicle is gone, the same
+        way an explosion is audible proof something blew up."""
+        vehicle_type = event.get("vehicle_type") or "default"
+        filename = self.sound_registry.resolve_vehicle_sound(vehicle_type, "destroyed")
+        position = _event_position(event)
+        if filename is None or position is None:
+            return
+        self._play_positioned_one_shot(
+            self.sounds_dir / filename, SoundCategory.COMBAT, position, "vehicle destroyed"
+        )
+
+    def _sound_for_vehicle(self, vehicle: dict) -> tuple[str, SoundCategory] | None:
+        """The continuous engine loop for one vehicle, or None for
+        silence (a destroyed vehicle's engine has stopped)."""
+        if vehicle.get("destroyed"):
+            return None
+        filename = self.sound_registry.resolve_vehicle_sound(
+            vehicle.get("vehicle_type") or "", "engine"
+        )
+        if filename is None:
+            return None
+        return str(self.sounds_dir / filename), SoundCategory.MOVEMENT
 
     def _handle_stunned(self, event: dict) -> None:
         """A flash-stun has to be *heard*, not seen.
@@ -559,6 +622,9 @@ class GameSession:
         if action is Action.THROW:
             self._handle_throw_key()
             return
+        if action is Action.ENTER_VEHICLE:
+            self._handle_enter_vehicle_key()
+            return
 
         intent = intent_for_key_press(key_name, self.keymap, self.own.facing)
         if intent is not None:
@@ -705,6 +771,24 @@ class GameSession:
         if config is not None and behavior_for(config) is WeaponBehavior.EXPLOSIVE:
             self.send_intent(Intent(kind="throw"))
 
+    def _handle_enter_vehicle_key(self) -> None:
+        """B boards the nearest known vehicle if unseated, or exits the
+        one you're in -- context-sensitive on self.own.seat, same "one
+        key, two meanings" pattern as every other contextual action here.
+        The server is authoritative on range (VEHICLE_ENTER_RANGE); this
+        just picks a plausible target from what we already know about."""
+        if self.own.vehicle_id is not None:
+            self.send_intent(Intent(kind="exit_vehicle"))
+            return
+        if not self.vehicles:
+            self._speak("No vehicle nearby.")
+            return
+        nearest = min(
+            self.vehicles.values(),
+            key=lambda v: math.dist((self.own.x, self.own.y), (v["x"], v["y"])),
+        )
+        self.send_intent(Intent(kind="enter_vehicle", data={"vehicle_id": nearest["id"]}))
+
     def _start_weapon_select(self) -> None:
         weapon_ids = self._sorted_weapon_ids()
         if not weapon_ids:
@@ -781,6 +865,12 @@ class GameSession:
                 sync_ambience(
                     self.pool, self.map_data, self.own.x, self.own.y, self.own.z, self.sounds_dir
                 )
+                # sync_entity_sounds keys pooled channels by "entity:<id>"
+                # -- fine today since it has no other caller, but if a
+                # future feature also uses it for player entities, vehicle
+                # instance ids (VehicleSim._next_id) and entity ids
+                # (World._next_id) are separate sequences that can collide.
+                sync_entity_sounds(self.pool, list(self.vehicles.values()), self._sound_for_vehicle)
 
                 clock.tick(FRAME_RATE)
         finally:
@@ -830,7 +920,7 @@ def run_game_session(
     keymap: KeyMap | None = None,
 ) -> None:
     map_data = parse_map_file(str(MAP_PATH))
-    weapon_registry = ContentRegistry.load(DEFAULT_CONTENT_DIR).weapons
+    content = ContentRegistry.load(DEFAULT_CONTENT_DIR)
     session = GameSession(
         network=network,
         reader=reader,
@@ -843,6 +933,7 @@ def run_game_session(
         keymap=keymap or KeyMap(),
         speech=speech,
         map_data=map_data,
-        weapon_registry=weapon_registry,
+        weapon_registry=content.weapons,
+        vehicle_registry=content.vehicles,
     )
     session.run()

@@ -3,7 +3,8 @@ syntax. Shared between client (local rendering/audio) and server
 (authoritative collision) -- both need the same parsed structure.
 
 v1 directives: mapname, maxx/maxy/maxz, platform (incl. wall* colliders),
-staircase, zone, amb, src, door, sign. Comments start with `//`.
+staircase, zone, amb, src, door, sign, spawn, vehicle. Comments start with
+`//`.
 """
 from __future__ import annotations
 
@@ -92,6 +93,18 @@ class Spawn:
     z: float
 
 
+@dataclass(frozen=True, slots=True)
+class VehicleSpawn:
+    """Not part of ZHA's original .map syntax (same reasoning as Spawn
+    above) -- a vehicle-scale counterpart authored once per map entry;
+    the server spawns one Vehicle per entry at startup (Phase 2.4)."""
+
+    x: float
+    y: float
+    z: float
+    vehicle_id: str
+
+
 @dataclass(slots=True)
 class MapData:
     name: str = ""
@@ -108,6 +121,8 @@ class MapData:
     """Not part of ZHA's original .map syntax (it hardcodes spawns
     elsewhere) -- added here since the world sim needs real coordinates
     and the map file is the natural single source of truth for them."""
+    vehicle_spawns: list[VehicleSpawn] = field(default_factory=list)
+    """Where the server spawns each map's vehicles at startup (Phase 2.4)."""
     skipped_directives: list[str] = field(default_factory=list)
     """Directives outside v1 scope (e.g. reverb/echo/chest) or otherwise
     unrecognized -- recorded, not fatal, so maps authored with future/extra
@@ -234,6 +249,14 @@ def _parse_spawn(parts: list[str]) -> Spawn:
     return Spawn(x=x, y=y, z=z)
 
 
+def _parse_vehicle_spawn(parts: list[str]) -> VehicleSpawn:
+    x, y, z = _floats(parts, 3, "vehicle")
+    if len(parts) < 4:
+        raise MapParseError(f"vehicle: expected 4 fields, got {len(parts)}: {parts}")
+    vehicle_id = ":".join(parts[3:])
+    return VehicleSpawn(x=x, y=y, z=z, vehicle_id=vehicle_id)
+
+
 def parse_map(text: str) -> MapData:
     data = MapData()
     for lineno, raw_line in enumerate(text.splitlines(), start=1):
@@ -268,6 +291,8 @@ def parse_map(text: str) -> MapData:
                     data.signs.append(_parse_sign(args))
                 case "spawn":
                     data.spawns.append(_parse_spawn(args))
+                case "vehicle":
+                    data.vehicle_spawns.append(_parse_vehicle_spawn(args))
                 case _:
                     data.skipped_directives.append(directive)
         except MapParseError as exc:

@@ -51,6 +51,7 @@ def validate(content_dir: Path, sounds_dir: Path) -> list[str]:
     sounds = SoundRegistry(
         content_dir / "sounds" / "footsteps.json",
         content_dir / "sounds" / "weapons.json",
+        content_dir / "sounds" / "vehicles.json",
     )
 
     # 1. Every referenced file exists on disk.
@@ -78,8 +79,14 @@ def validate(content_dir: Path, sounds_dir: Path) -> list[str]:
                     f"weapon '{weapon_id}' ({behavior.value}) has no '{key}' sound mapped"
                 )
 
-    # 3. Every map's surfaces have footsteps, and its sound directives
-    #    point at real files.
+    # 3. Every vehicle can make the noises it needs (Phase 2.4).
+    for vehicle_id in sorted(registry.vehicles):
+        for key in ("engine", "destroyed"):
+            if sounds.resolve_vehicle_sound(vehicle_id, key) is None:
+                problems.append(f"vehicle '{vehicle_id}' has no '{key}' sound mapped")
+
+    # 4. Every map's surfaces have footsteps, its sound directives point
+    #    at real files, and its vehicle: directives name a real vehicle.
     for map_name, path in sorted(registry.map_paths.items()):
         try:
             map_data = parse_map_file(str(path))
@@ -98,6 +105,12 @@ def validate(content_dir: Path, sounds_dir: Path) -> list[str]:
                     problems.append(
                         f"map '{map_name}': sound file not found: {source.filename}"
                     )
+        for vehicle_spawn in map_data.vehicle_spawns:
+            if vehicle_spawn.vehicle_id not in registry.vehicles:
+                problems.append(
+                    f"map '{map_name}': vehicle spawn references unknown "
+                    f"vehicle '{vehicle_spawn.vehicle_id}'"
+                )
 
     return problems
 
@@ -119,11 +132,12 @@ def main() -> int:
     sounds = SoundRegistry(
         args.content_dir / "sounds" / "footsteps.json",
         args.content_dir / "sounds" / "weapons.json",
+        args.content_dir / "sounds" / "vehicles.json",
     )
     print(
-        f"OK  {len(registry.weapons)} weapon(s), {len(registry.map_paths)} map(s), "
-        f"{len(sounds.sound_files())} sound file(s) referenced "
-        f"(+ '{DEFAULT_WEAPON_KEY}' fallbacks)."
+        f"OK  {len(registry.weapons)} weapon(s), {len(registry.vehicles)} vehicle(s), "
+        f"{len(registry.map_paths)} map(s), {len(sounds.sound_files())} sound file(s) "
+        f"referenced (+ '{DEFAULT_WEAPON_KEY}' fallbacks)."
     )
     return 0
 

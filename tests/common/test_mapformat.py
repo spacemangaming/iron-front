@@ -92,6 +92,19 @@ def test_spawn():
     assert (data.spawns[0].x, data.spawns[0].y, data.spawns[0].z) == (5, 5, 0)
 
 
+def test_vehicle_spawn():
+    data = parse_map("vehicle:10:20:0:voss_scout_buggy")
+    assert len(data.vehicle_spawns) == 1
+    v = data.vehicle_spawns[0]
+    assert (v.x, v.y, v.z) == (10, 20, 0)
+    assert v.vehicle_id == "voss_scout_buggy"
+
+
+def test_multiple_vehicle_spawns():
+    data = parse_map("vehicle:10:20:0:voss_scout_buggy\nvehicle:30:40:0:roskam_apc")
+    assert [v.vehicle_id for v in data.vehicle_spawns] == ["voss_scout_buggy", "roskam_apc"]
+
+
 def test_unknown_directive_is_skipped_not_fatal():
     data = parse_map("mapname:ok\nfrobnicate:1:2:3\nreverb:0:1:0:1:0:1:1.1:1.1")
     assert data.name == "ok"

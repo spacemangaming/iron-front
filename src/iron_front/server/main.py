@@ -35,7 +35,7 @@ from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.common.rotation import get_2d_distance
 from iron_front.common.smoke import SmokeCloud
 from iron_front.server.combat.behavior import WeaponBehavior, behavior_for
-from iron_front.server.combat.damage import apply_damage, respawn
+from iron_front.server.combat.damage import apply_damage, respawn, vehicles_in_blast
 from iron_front.server.combat.projectile import DeployableSim, ProjectileSim
 from iron_front.server.combat.weapon import WeaponState, resolve_hitscan
 from iron_front.server.content.loader import DEFAULT_CONTENT_DIR, ContentRegistry
@@ -45,6 +45,7 @@ from iron_front.server.db.repo.stats import StatsRepo
 from iron_front.server.db.session import async_session
 from iron_front.server.entity import Entity, EntityState, World
 from iron_front.server.interest import InterestGrid
+from iron_front.server.vehicle import VehicleSim
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("iron_front.server")
@@ -53,6 +54,9 @@ TICK_HZ = 20
 HOST = "0.0.0.0"
 PORT = 8765
 RESPAWN_DELAY_SECONDS = 3.0
+VEHICLE_ENTER_RANGE = 4.0
+"""World units. Close enough that "walk up to it" is unambiguous -- no
+separate interact key, entering reuses whatever's already at hand."""
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_MAP_PATH = REPO_ROOT / "content" / "maps" / "proving_ground.map"
@@ -78,6 +82,8 @@ class Server:
         self.weapon_states: dict[int, WeaponState] = {}
         self.projectiles = ProjectileSim()
         self.deployables = DeployableSim()
+        self.vehicles = VehicleSim()
+        self._spawn_map_vehicles()
         self.smoke: list[SmokeCloud] = []
         self._next_cloud_id = 1
         self.clients: dict[int, tuple[asyncio.StreamWriter, SecureChannel]] = {}
@@ -86,6 +92,23 @@ class Server:
         self._pending_events: list[dict] = []
         self._tick_task: asyncio.Task | None = None
         self.started_at = time.monotonic()
+
+    def _spawn_map_vehicles(self) -> None:
+        """One Vehicle per `vehicle:` directive in the map, once at
+        startup (Phase 2.4). Vehicles don't respawn on destruction in
+        Tier 1 -- simplest behavior that still proves the mechanic."""
+        for spawn in self.world.map_data.vehicle_spawns:
+            config = self.content.vehicles.get(spawn.vehicle_id)
+            if config is None:
+                log.warning(
+                    "map vehicle spawn references unknown vehicle %r, skipping",
+                    spawn.vehicle_id,
+                )
+                continue
+            mounted_weapon = None
+            if config.mounted_weapon_id is not None:
+                mounted_weapon = self.content.weapons.get(config.mounted_weapon_id)
+            self.vehicles.spawn(config, spawn.x, spawn.y, spawn.z, mounted_weapon)
 
     async def _authenticate(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, channel: SecureChannel
@@ -178,13 +201,16 @@ class Server:
             pass
         finally:
             log.info("client disconnected: entity %d", entity.entity_id)
+            self._vacate_seat(entity)
             self.world.despawn(entity.entity_id)
             self.weapon_states.pop(entity.entity_id, None)
             self.chat_channels.pop(entity.entity_id, None)
             del self.clients[entity.entity_id]
             writer.close()
 
-    COMBAT_INTENTS = frozenset({"fire", "throw", "reload", "switch_weapon", "interact"})
+    COMBAT_INTENTS = frozenset(
+        {"fire", "throw", "reload", "switch_weapon", "interact", "enter_vehicle", "exit_vehicle"}
+    )
     """Actions a stunned player can't take. Movement, turning and chat
     stay available deliberately -- a stun that also froze you in place
     would be indistinguishable from a disconnect, and stumbling away from
@@ -197,6 +223,16 @@ class Server:
                 return
 
         if intent.kind == "move":
+            entity = self.world.entities.get(entity_id)
+            if entity is not None and entity.vehicle_id is not None:
+                if entity.seat == "driver":
+                    self.vehicles.drive(
+                        entity.vehicle_id,
+                        intent.data.get("dx", 0.0),
+                        intent.data.get("dy", 0.0),
+                        self.world,
+                    )
+                return
             result = self.world.apply_move(
                 entity_id,
                 intent.data.get("dx", 0.0),
@@ -209,9 +245,20 @@ class Server:
                 )
         elif intent.kind == "turn":
             entity = self.world.entities.get(entity_id)
+            if entity is not None and entity.vehicle_id is not None:
+                if entity.seat == "driver":
+                    self.vehicles.turn(
+                        entity.vehicle_id,
+                        float(intent.data.get("facing", entity.facing)),
+                        self.world,
+                    )
+                return
             if entity is not None:
                 entity.facing = float(intent.data.get("facing", entity.facing)) % 360
         elif intent.kind == "jump":
+            entity = self.world.entities.get(entity_id)
+            if entity is not None and entity.vehicle_id is not None:
+                return  # riding, not standing -- nothing to jump from
             self.world.start_jump(entity_id)
         elif intent.kind == "fire":
             self._handle_fire(entity_id)
@@ -223,6 +270,10 @@ class Server:
             self._handle_switch_weapon(entity_id, intent)
         elif intent.kind == "interact":
             await self._handle_interact(entity_id)
+        elif intent.kind == "enter_vehicle":
+            self._handle_enter_vehicle(entity_id, intent)
+        elif intent.kind == "exit_vehicle":
+            self._handle_exit_vehicle(entity_id)
         elif intent.kind == "chat":
             await self._handle_chat(entity_id, intent)
         elif intent.kind == "online_players":
@@ -234,6 +285,13 @@ class Server:
 
     def _handle_fire(self, entity_id: int, thrown: bool = False) -> None:
         shooter = self.world.entities.get(entity_id)
+        if shooter is not None and shooter.vehicle_id is not None:
+            # A seated gunner fires the vehicle's mounted weapon instead
+            # of their own -- vehicles carry no alt-throw mode in Tier 1,
+            # so a "throw" intent from a seat just does nothing.
+            if not thrown:
+                self._handle_vehicle_fire(shooter)
+            return
         weapon_state = self.weapon_states.get(entity_id)
         if shooter is None or weapon_state is None or shooter.state is not EntityState.ALIVE:
             return
@@ -314,6 +372,49 @@ class Server:
         if target is None:
             return
         self._apply_hit(target, damage, attacker_id=entity_id)
+
+    def _handle_vehicle_fire(self, shooter: Entity) -> None:
+        """Fire a vehicle's mounted weapon from a gunner seat (Phase 2.4).
+        Targeting resolves from the vehicle's position/facing (it's the
+        gun that aims, not the seated player), but the hit/kill is
+        attributed to the player for stats and kill-feed -- a vehicle
+        doesn't have a k/d ratio."""
+        vehicle = self.vehicles.vehicles.get(shooter.vehicle_id)
+        if vehicle is None or vehicle.destroyed or vehicle.weapon_state is None:
+            return
+        if shooter.seat != vehicle.config.weapon_seat:
+            return
+        now = time.monotonic()
+        if not vehicle.weapon_state.can_fire(now):
+            return
+        config = vehicle.weapon_state.config
+        vehicle.weapon_state.consume_shot(now)
+        self._pending_events.append(
+            {
+                "type": "shot_fired",
+                "entity_id": shooter.entity_id,
+                "weapon_id": config.weapon_id,
+                "thrown": False,
+            }
+        )
+        # Occupants are physically at the vehicle's own position (synced
+        # every tick) -- resolve_hitscan's shooter-identity check can't
+        # exclude them the way it excludes a player from their own shot,
+        # since the "shooter" here is the Vehicle, not an Entity in this
+        # list at all. Without this, a gunner's own crew would be the
+        # nearest "target" at distance zero, every time.
+        crew_ids = set(vehicle.occupants.values())
+        targets = [e for e in self.world.entities.values() if e.entity_id not in crew_ids]
+        target, damage = resolve_hitscan(
+            vehicle,
+            targets,
+            config,
+            self.world.map_data,
+            cover=self.deployables.cover(),
+        )
+        if target is None:
+            return
+        self._apply_hit(target, damage, attacker_id=shooter.entity_id)
 
     def _handle_reload(self, entity_id: int) -> None:
         """Start a reload if the weapon can take one.
@@ -427,6 +528,72 @@ class Server:
         if config is None:
             return
         self.weapon_states[entity_id] = WeaponState(config=config)
+
+    def _handle_enter_vehicle(self, entity_id: int, intent: Intent) -> None:
+        """Take the first empty seat of a nearby vehicle (Phase 2.4).
+        Silently ignored (already seated/no such vehicle/too far/full) --
+        the client already knows which vehicles are near from the
+        StateDelta.vehicles it's been receiving, so a miss here means a
+        stale client view (the vehicle moved/got destroyed/filled up
+        between frames), not a mistake worth narrating."""
+        entity = self.world.entities.get(entity_id)
+        if entity is None or entity.vehicle_id is not None or entity.state is not EntityState.ALIVE:
+            return
+        vehicle = self.vehicles.vehicles.get(intent.data.get("vehicle_id"))
+        if vehicle is None or vehicle.destroyed:
+            return
+        if get_2d_distance(entity.x, entity.y, vehicle.x, vehicle.y) > VEHICLE_ENTER_RANGE:
+            return
+        seat = vehicle.first_empty_seat()
+        if seat is None:
+            return
+        vehicle.occupants[seat] = entity_id
+        entity.vehicle_id = vehicle.vehicle_id
+        entity.seat = seat
+        entity.x, entity.y, entity.z, entity.facing = vehicle.x, vehicle.y, vehicle.z, vehicle.facing
+        self._pending_events.append(
+            {
+                "type": "entered_vehicle",
+                "entity_id": entity_id,
+                "vehicle_id": vehicle.vehicle_id,
+                "vehicle_type": vehicle.config.vehicle_id,
+                "seat": seat,
+                "x": vehicle.x,
+                "y": vehicle.y,
+                "z": vehicle.z,
+            }
+        )
+
+    def _handle_exit_vehicle(self, entity_id: int) -> None:
+        entity = self.world.entities.get(entity_id)
+        if entity is None or entity.vehicle_id is None:
+            return
+        vehicle_id = entity.vehicle_id
+        self._vacate_seat(entity)
+        self._pending_events.append(
+            {
+                "type": "exited_vehicle",
+                "entity_id": entity_id,
+                "vehicle_id": vehicle_id,
+                "x": entity.x,
+                "y": entity.y,
+                "z": entity.z,
+            }
+        )
+
+    def _vacate_seat(self, entity: Entity) -> None:
+        """Clear both sides of the seat relationship. Used for a normal
+        exit, an occupant's death, and a destroyed vehicle ejecting
+        everyone -- always the same bookkeeping regardless of why."""
+        if entity.vehicle_id is None:
+            return
+        vehicle = self.vehicles.vehicles.get(entity.vehicle_id)
+        if vehicle is not None:
+            seat = vehicle.seat_for(entity.entity_id)
+            if seat is not None:
+                del vehicle.occupants[seat]
+        entity.vehicle_id = None
+        entity.seat = None
 
     def _spawn_smoke(self, outcome, config) -> None:
         cloud = SmokeCloud(
@@ -562,6 +729,53 @@ class Server:
                 self._apply_stun(target, outcome.projectile.stun_time)
             for target, damage in outcome.hits:
                 self._apply_hit(target, damage, attacker_id=outcome.projectile.owner_id)
+            if outcome.kind == "detonated":
+                self._damage_nearby_vehicles(outcome)
+
+    def _damage_nearby_vehicles(self, outcome) -> None:
+        """Vehicles take blast damage only in Tier 1 -- no direct hitscan
+        targeting of vehicles yet (README §7c full damage model is a
+        follow-up)."""
+        projectile = outcome.projectile
+        hits = vehicles_in_blast(
+            list(self.vehicles.vehicles.values()),
+            outcome.x,
+            outcome.y,
+            outcome.z,
+            projectile.blast_radius,
+            projectile.min_damage,
+            projectile.max_damage,
+            self.world.map_data,
+        )
+        for vehicle, damage in hits:
+            destroyed = vehicle.apply_damage(damage)
+            self._pending_events.append(
+                {
+                    "type": "vehicle_damage",
+                    "vehicle_id": vehicle.vehicle_id,
+                    "vehicle_type": vehicle.config.vehicle_id,
+                    "damage": damage,
+                    "hp": vehicle.hp,
+                    "x": vehicle.x,
+                    "y": vehicle.y,
+                    "z": vehicle.z,
+                }
+            )
+            if destroyed:
+                self._pending_events.append(
+                    {
+                        "type": "vehicle_destroyed",
+                        "vehicle_id": vehicle.vehicle_id,
+                        "vehicle_type": vehicle.config.vehicle_id,
+                        "x": vehicle.x,
+                        "y": vehicle.y,
+                        "z": vehicle.z,
+                    }
+                )
+                for entity_id in list(vehicle.occupants.values()):
+                    entity = self.world.entities.get(entity_id)
+                    if entity is not None:
+                        self._vacate_seat(entity)
 
     async def _record_kill_stats(self, killer_player_id: str, victim_player_id: str) -> None:
         async with async_session() as session:
@@ -747,6 +961,11 @@ class Server:
                         for c in self.smoke
                         if get_2d_distance(viewer.x, viewer.y, c.x, c.y)
                         <= self.interest.radius + c.radius
+                    ],
+                    vehicles=[
+                        v.state()
+                        for v in self.vehicles.vehicles.values()
+                        if get_2d_distance(viewer.x, viewer.y, v.x, v.y) <= self.interest.radius
                     ],
                 )
                 await send_secure_message(writer, state, channel)

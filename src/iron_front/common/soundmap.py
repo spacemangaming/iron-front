@@ -28,6 +28,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_FOOTSTEPS_PATH = REPO_ROOT / "content" / "sounds" / "footsteps.json"
 DEFAULT_WEAPONS_PATH = REPO_ROOT / "content" / "sounds" / "weapons.json"
+DEFAULT_VEHICLES_PATH = REPO_ROOT / "content" / "sounds" / "vehicles.json"
 
 DEFAULT_WEAPON_KEY = "_default"
 """Fallback entry in weapons.json, used when a weapon has no mapping of
@@ -47,9 +48,11 @@ class SoundRegistry:
         self,
         footsteps_path: Path = DEFAULT_FOOTSTEPS_PATH,
         weapons_path: Path = DEFAULT_WEAPONS_PATH,
+        vehicles_path: Path = DEFAULT_VEHICLES_PATH,
     ) -> None:
         self._footsteps: dict[str, list[str]] = _load_json(footsteps_path)
         self._weapons: dict[str, dict[str, list[str]]] = _load_json(weapons_path)
+        self._vehicles: dict[str, dict[str, list[str]]] = _load_json(vehicles_path)
 
     def resolve_footstep(self, tiletype: str, rng: random.Random | None = None) -> str | None:
         """A random real filename for this tiletype's footstep family, or
@@ -74,6 +77,18 @@ class SoundRegistry:
     def resolve_weapon_fire(self, weapon_id: str, rng: random.Random | None = None) -> str | None:
         return self.resolve_weapon_sound(weapon_id, "fire", rng)
 
+    def resolve_vehicle_sound(
+        self, vehicle_id: str, event: str, rng: random.Random | None = None
+    ) -> str | None:
+        """A filename for one vehicle event ("engine", "destroyed") --
+        same shape as resolve_weapon_sound, but vehicles have no shared
+        `_default` fallback entry (Tier 1's roster is small enough that
+        every vehicle just gets its own real mapping)."""
+        candidates = self._vehicles.get(vehicle_id, {}).get(event)
+        if not candidates:
+            return None
+        return (rng or random).choice(candidates)
+
     def weapon_ids(self) -> list[str]:
         """Every weapon with a sound mapping, excluding the fallback entry
         (used by the content validator, plan 2.6)."""
@@ -86,6 +101,9 @@ class SoundRegistry:
         for family in self._footsteps.values():
             files.update(family)
         for events in self._weapons.values():
+            for candidates in events.values():
+                files.update(candidates)
+        for events in self._vehicles.values():
             for candidates in events.values():
                 files.update(candidates)
         return files

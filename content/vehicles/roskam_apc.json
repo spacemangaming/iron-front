@@ -1,0 +1,9 @@
+{
+  "display_name": "Roskam APC",
+  "speed": 9,
+  "turn_rate": 20,
+  "hp": 220,
+  "seats": ["driver", "gunner", "passenger", "passenger"],
+  "mounted_weapon_id": "roskam_m240",
+  "weapon_seat": "gunner"
+}

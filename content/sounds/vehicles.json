@@ -1,0 +1,10 @@
+{
+  "voss_scout_buggy": {
+    "engine": ["willysjeep_bf02_vehicles_engine_idle_loop_01_0.wav"],
+    "destroyed": ["motorexplode.ogg"]
+  },
+  "roskam_apc": {
+    "engine": ["m1114_bf02_vehicles_engine_idle_loop_01_0.wav"],
+    "destroyed": ["motorexplode.ogg"]
+  }
+}

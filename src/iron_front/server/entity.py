@@ -66,6 +66,12 @@ class Entity:
     """time.monotonic() timestamp until which this entity can't act. A
     flash-stun in an audio game can't be a screen-white -- it's a
     disorientation the player has to hear and wait out."""
+    vehicle_id: int | None = None
+    seat: str | None = None
+    """Set together (Phase 2.4): while both are set, server/main.py
+    redirects this entity's move/turn/fire intents to its vehicle instead
+    of resolving them as a walking/shooting player, and its x/y/z are
+    kept slaved to the vehicle's position every tick."""
 
     def is_stunned(self, now: float) -> bool:
         return self.stunned_until is not None and now < self.stunned_until

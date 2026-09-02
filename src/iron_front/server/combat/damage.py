@@ -34,6 +34,12 @@ def respawn(world: World, entity: Entity) -> None:
     entity.vz = 0.0
     entity.airborne = False
     entity.distance_since_footstep = 0.0
+    # Belt-and-suspenders: server/main.py already vacates the seat the
+    # moment an occupant dies, but a respawn must never leave a dead
+    # entity's stale vehicle_id/seat pointing at a vehicle it's no longer
+    # actually in.
+    entity.vehicle_id = None
+    entity.seat = None
 
 
 def blast_damage_at(
@@ -85,6 +91,37 @@ def entities_in_blast(
         damage = blast_damage_at(distance, radius, min_damage, max_damage)
         if damage > 0:
             hits.append((entity, damage))
+    return hits
+
+
+def vehicles_in_blast(
+    vehicles: list,
+    x: float,
+    y: float,
+    z: float,
+    radius: float,
+    min_damage: float,
+    max_damage: float,
+    map_data: MapData | None = None,
+    cover: Sequence[object] = (),
+) -> list[tuple[object, float]]:
+    """Same shape as entities_in_blast, for vehicles (Phase 2.4). A
+    parallel function rather than a shared one -- a Vehicle has no
+    EntityState to check, just hp/destroyed -- but reuses
+    blast_damage_at/blast_reaches unchanged (both only touch x/y/z, which
+    a Vehicle has same as an Entity)."""
+    hits: list[tuple[object, float]] = []
+    for vehicle in vehicles:
+        if vehicle.destroyed:
+            continue
+        distance = get_3d_distance(x, y, z, vehicle.x, vehicle.y, vehicle.z)
+        if distance > radius:
+            continue
+        if map_data is not None and not blast_reaches(map_data, x, y, z, vehicle, cover):
+            continue
+        damage = blast_damage_at(distance, radius, min_damage, max_damage)
+        if damage > 0:
+            hits.append((vehicle, damage))
     return hits
 
 

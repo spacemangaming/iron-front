@@ -37,6 +37,7 @@ class Action(StrEnum):
     WEAPON_SELECT = "weapon_select"  # browse/equip from the content roster (Phase 2.3)
     THROW = "throw"  # alt-fire for weapons with `thrown` stats (e.g. a thrown knife)
     INTERACT = "interact"  # use whatever is in reach (e.g. a resupply crate)
+    ENTER_VEHICLE = "enter_vehicle"  # board a nearby vehicle, or exit the one you're in (Phase 2.4)
 
 
 DEFAULT_BINDINGS: dict[Action, str] = {
@@ -61,6 +62,7 @@ DEFAULT_BINDINGS: dict[Action, str] = {
     Action.WEAPON_SELECT: "v",
     Action.THROW: "g",
     Action.INTERACT: "f",
+    Action.ENTER_VEHICLE: "b",
 }
 
 LOCK_ON_ASSIST_CONE_DEGREES = 15.0

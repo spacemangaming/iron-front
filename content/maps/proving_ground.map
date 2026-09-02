@@ -30,3 +30,7 @@ zone:40:50:40:50:0:8:the storage building
 
 spawn:5:5:0
 spawn:55:5:0
+
+// Vehicles (Phase 2.4) -- parked on open grass, clear of the building.
+vehicle:15:15:0:voss_scout_buggy
+vehicle:45:15:0:roskam_apc

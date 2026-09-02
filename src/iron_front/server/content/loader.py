@@ -20,6 +20,7 @@ from pathlib import Path
 
 from iron_front.common.mapformat import MapData, parse_map_file
 from iron_front.server.combat.weapon import WeaponConfig, weapon_config_from_dict
+from iron_front.server.vehicle import VehicleConfig, vehicle_config_from_dict
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_CONTENT_DIR = REPO_ROOT / "content"
@@ -274,6 +275,77 @@ def _validate_thrown(thrown: dict, where: str) -> list[str]:
     return errors
 
 
+_REQUIRED_VEHICLE_FIELDS: dict[str, type | tuple[type, ...]] = {
+    "display_name": str,
+    "speed": (int, float),
+    "turn_rate": (int, float),
+    "hp": (int, float),
+    "seats": list,
+}
+_OPTIONAL_VEHICLE_FIELDS: dict[str, type | tuple[type, ...]] = {
+    "mounted_weapon_id": str,
+    "weapon_seat": str,
+}
+_KNOWN_VEHICLE_FIELDS = set(_REQUIRED_VEHICLE_FIELDS) | set(_OPTIONAL_VEHICLE_FIELDS)
+
+
+def validate_vehicle_data(
+    data: object, vehicle_id: str, known_weapons: set[str] = frozenset()
+) -> list[str]:
+    """Every problem with one vehicle config, as human-readable strings.
+    An empty list means valid. `known_weapons` cross-checks
+    mounted_weapon_id against the already-loaded weapon roster (a vehicle
+    "reuses the weapon system," README §7c -- a typo'd id would otherwise
+    silently mean the mounted gun never fires, discovered mid-fight)."""
+    where = f"vehicle '{vehicle_id}'"
+    if not isinstance(data, dict):
+        return [f"{where}: expected a JSON object, got {type(data).__name__}"]
+
+    errors: list[str] = []
+
+    for key in sorted(set(data) - _KNOWN_VEHICLE_FIELDS):
+        errors.append(f"{where}: unknown field '{key}'")
+
+    for key, expected in _REQUIRED_VEHICLE_FIELDS.items():
+        if key not in data:
+            errors.append(f"{where}: missing required field '{key}'")
+        elif not _type_ok(data[key], expected):
+            errors.append(f"{where}: field '{key}' must be {_type_name(expected)}")
+
+    for key, expected in _OPTIONAL_VEHICLE_FIELDS.items():
+        value = data.get(key)
+        if value is not None and not _type_ok(value, expected):
+            errors.append(f"{where}: field '{key}' must be {_type_name(expected)} or null")
+
+    if errors:
+        return errors
+
+    if data["speed"] <= 0:
+        errors.append(f"{where}: speed must be > 0")
+    if data["turn_rate"] <= 0:
+        errors.append(f"{where}: turn_rate must be > 0")
+    if data["hp"] <= 0:
+        errors.append(f"{where}: hp must be > 0")
+    seats = data["seats"]
+    if not seats or not all(isinstance(s, str) for s in seats):
+        errors.append(f"{where}: seats must be a non-empty list of strings")
+        return errors
+
+    mounted_weapon_id = data.get("mounted_weapon_id")
+    weapon_seat = data.get("weapon_seat")
+    if mounted_weapon_id is not None and weapon_seat is None:
+        errors.append(f"{where}: mounted_weapon_id is set but weapon_seat is missing")
+    if weapon_seat is not None and mounted_weapon_id is None:
+        errors.append(f"{where}: weapon_seat is set but mounted_weapon_id is missing")
+    if weapon_seat is not None and weapon_seat not in seats:
+        errors.append(f"{where}: weapon_seat '{weapon_seat}' is not one of seats {seats}")
+    if mounted_weapon_id is not None and mounted_weapon_id not in known_weapons:
+        known = ", ".join(sorted(known_weapons)) or "none loaded"
+        errors.append(f"{where}: unknown mounted_weapon_id '{mounted_weapon_id}' (known: {known})")
+
+    return errors
+
+
 class ContentRegistry:
     """Everything under content/, loaded once and looked up by id.
 
@@ -285,6 +357,7 @@ class ContentRegistry:
     def __init__(self, content_dir: Path = DEFAULT_CONTENT_DIR) -> None:
         self.content_dir = Path(content_dir)
         self.weapons: dict[str, WeaponConfig] = {}
+        self.vehicles: dict[str, VehicleConfig] = {}
         self.map_paths: dict[str, Path] = {}
         self.errors: list[str] = []
         self._map_cache: dict[str, MapData] = {}
@@ -304,13 +377,18 @@ class ContentRegistry:
         strict mode a failure raises before any previously loaded content
         is replaced, so a bad edit can't take the live roster down.
         """
-        weapons, errors = self._load_weapons()
+        weapons, weapon_errors = self._load_weapons()
+        # Vehicles load after weapons: mounted_weapon_id validation
+        # cross-checks against the roster that's already loaded.
+        vehicles, vehicle_errors = self._load_vehicles(set(weapons))
         map_paths = self._index_maps()
+        errors = weapon_errors + vehicle_errors
 
         if errors and strict:
             raise ContentError(errors)
 
         self.weapons = weapons
+        self.vehicles = vehicles
         self.map_paths = map_paths
         self.errors = errors
         self._map_cache.clear()
@@ -342,6 +420,32 @@ class ContentRegistry:
             errors.append(f"content: no weapon configs found in {weapons_dir}")
         return weapons, errors
 
+    def _load_vehicles(self, known_weapons: set[str]) -> tuple[dict[str, VehicleConfig], list[str]]:
+        vehicles: dict[str, VehicleConfig] = {}
+        errors: list[str] = []
+        vehicles_dir = self.content_dir / "vehicles"
+        if not vehicles_dir.is_dir():
+            # Unlike weapons, an empty/missing roster isn't fatal -- a
+            # map with no vehicle: directives never needs this directory.
+            return vehicles, errors
+
+        for path in sorted(vehicles_dir.glob("*.json")):
+            vehicle_id = path.stem
+            try:
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, json.JSONDecodeError) as exc:
+                errors.append(f"vehicle '{vehicle_id}': cannot read {path.name}: {exc}")
+                continue
+
+            file_errors = validate_vehicle_data(data, vehicle_id, known_weapons)
+            if file_errors:
+                errors.extend(file_errors)
+                continue
+            vehicles[vehicle_id] = vehicle_config_from_dict(data, vehicle_id)
+
+        return vehicles, errors
+
     def _index_maps(self) -> dict[str, Path]:
         maps_dir = self.content_dir / "maps"
         if not maps_dir.is_dir():
@@ -354,6 +458,13 @@ class ContentRegistry:
         except KeyError:
             known = ", ".join(sorted(self.weapons)) or "none loaded"
             raise ContentError([f"unknown weapon '{weapon_id}' (known: {known})"]) from None
+
+    def vehicle(self, vehicle_id: str) -> VehicleConfig:
+        try:
+            return self.vehicles[vehicle_id]
+        except KeyError:
+            known = ", ".join(sorted(self.vehicles)) or "none loaded"
+            raise ContentError([f"unknown vehicle '{vehicle_id}' (known: {known})"]) from None
 
     def map(self, map_name: str) -> MapData:
         cached = self._map_cache.get(map_name)

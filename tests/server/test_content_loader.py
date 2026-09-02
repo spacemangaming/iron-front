@@ -9,6 +9,7 @@ import pytest
 from iron_front.server.content.loader import (
     ContentError,
     ContentRegistry,
+    validate_vehicle_data,
     validate_weapon_data,
 )
 
@@ -39,6 +40,23 @@ def write_weapon(content_dir: Path, weapon_id: str, data: dict) -> Path:
     path = weapons_dir / f"{weapon_id}.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     return path
+
+
+def write_vehicle(content_dir: Path, vehicle_id: str, data: dict) -> Path:
+    vehicles_dir = content_dir / "vehicles"
+    vehicles_dir.mkdir(parents=True, exist_ok=True)
+    path = vehicles_dir / f"{vehicle_id}.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+VALID_VEHICLE = {
+    "display_name": "Test Buggy",
+    "speed": 10,
+    "turn_rate": 45,
+    "hp": 80,
+    "seats": ["driver", "passenger"],
+}
 
 
 # --- validation ------------------------------------------------------------
@@ -267,3 +285,125 @@ def test_thrown_stats_reach_the_config(tmp_path):
     write_weapon(tmp_path, "kovar_tomahawk", {**VALID_WEAPON, "thrown": THROWN})
     registry = ContentRegistry.load(tmp_path)
     assert registry.weapon("kovar_tomahawk").thrown == THROWN
+
+
+# --- vehicles (Phase 2.4) ---------------------------------------------------
+
+
+def test_valid_vehicle_has_no_errors():
+    assert validate_vehicle_data(VALID_VEHICLE, "test") == []
+
+
+def test_vehicle_missing_required_field_is_reported():
+    data = {k: v for k, v in VALID_VEHICLE.items() if k != "speed"}
+    errors = validate_vehicle_data(data, "test")
+    assert any("missing required field 'speed'" in e for e in errors)
+
+
+def test_vehicle_unknown_field_is_reported():
+    errors = validate_vehicle_data({**VALID_VEHICLE, "spede": 10}, "test")
+    assert any("unknown field 'spede'" in e for e in errors)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({"speed": 0}, "speed must be > 0"),
+        ({"turn_rate": -1}, "turn_rate must be > 0"),
+        ({"hp": 0}, "hp must be > 0"),
+        ({"seats": []}, "seats must be a non-empty list"),
+        ({"seats": [1, 2]}, "seats must be a non-empty list"),
+    ],
+)
+def test_vehicle_range_checks(overrides, expected):
+    errors = validate_vehicle_data({**VALID_VEHICLE, **overrides}, "test")
+    assert any(expected in e for e in errors), errors
+
+
+def test_vehicle_mounted_weapon_without_weapon_seat_is_rejected():
+    data = {**VALID_VEHICLE, "mounted_weapon_id": "grenner_p9"}
+    errors = validate_vehicle_data(data, "test", known_weapons={"grenner_p9"})
+    assert any("weapon_seat is missing" in e for e in errors)
+
+
+def test_vehicle_weapon_seat_without_mounted_weapon_is_rejected():
+    data = {**VALID_VEHICLE, "weapon_seat": "gunner"}
+    errors = validate_vehicle_data(data, "test")
+    assert any("mounted_weapon_id is missing" in e for e in errors)
+
+
+def test_vehicle_weapon_seat_must_be_one_of_seats():
+    data = {**VALID_VEHICLE, "mounted_weapon_id": "grenner_p9", "weapon_seat": "gunner"}
+    errors = validate_vehicle_data(data, "test", known_weapons={"grenner_p9"})
+    assert any("is not one of seats" in e for e in errors)
+
+
+def test_vehicle_mounted_weapon_must_be_a_known_weapon():
+    data = {
+        **VALID_VEHICLE,
+        "seats": ["driver", "gunner"],
+        "mounted_weapon_id": "not_a_real_weapon",
+        "weapon_seat": "gunner",
+    }
+    errors = validate_vehicle_data(data, "test", known_weapons={"grenner_p9"})
+    assert any("unknown mounted_weapon_id" in e for e in errors)
+
+
+def test_vehicle_mounted_weapon_valid_combo_is_accepted():
+    data = {
+        **VALID_VEHICLE,
+        "seats": ["driver", "gunner"],
+        "mounted_weapon_id": "grenner_p9",
+        "weapon_seat": "gunner",
+    }
+    assert validate_vehicle_data(data, "test", known_weapons={"grenner_p9"}) == []
+
+
+def test_vehicle_non_object_json_is_rejected():
+    assert validate_vehicle_data([1, 2, 3], "test") != []
+
+
+def test_ships_vehicle_content_loads_clean():
+    """The vehicle roster in content/ must always pass its own validator."""
+    registry = ContentRegistry.load(CONTENT_DIR)
+    assert registry.errors == []
+    assert "voss_scout_buggy" in registry.vehicles
+    assert "roskam_apc" in registry.vehicles
+
+
+def test_vehicle_id_comes_from_the_filename(tmp_path):
+    write_weapon(tmp_path, "grenner_p9", VALID_WEAPON)
+    write_vehicle(tmp_path, "voss_scout_buggy", VALID_VEHICLE)
+    registry = ContentRegistry.load(tmp_path)
+    assert registry.vehicle("voss_scout_buggy").vehicle_id == "voss_scout_buggy"
+
+
+def test_missing_vehicles_dir_is_not_an_error(tmp_path):
+    write_weapon(tmp_path, "grenner_p9", VALID_WEAPON)
+    registry = ContentRegistry.load(tmp_path)
+    assert registry.errors == []
+    assert registry.vehicles == {}
+
+
+def test_unknown_vehicle_lookup_lists_what_is_available(tmp_path):
+    write_weapon(tmp_path, "grenner_p9", VALID_WEAPON)
+    registry = ContentRegistry.load(tmp_path)
+    with pytest.raises(ContentError, match="unknown vehicle 'nope'"):
+        registry.vehicle("nope")
+
+
+def test_vehicle_mounted_weapon_cross_check_against_real_registry(tmp_path):
+    write_weapon(tmp_path, "grenner_p9", VALID_WEAPON)
+    write_vehicle(
+        tmp_path,
+        "armed_buggy",
+        {
+            **VALID_VEHICLE,
+            "seats": ["driver", "gunner"],
+            "mounted_weapon_id": "not_loaded",
+            "weapon_seat": "gunner",
+        },
+    )
+    with pytest.raises(ContentError) as exc:
+        ContentRegistry.load(tmp_path)
+    assert any("unknown mounted_weapon_id" in e for e in exc.value.errors)
