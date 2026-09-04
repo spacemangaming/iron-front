@@ -363,6 +363,23 @@ def test_vehicle_non_object_json_is_rejected():
     assert validate_vehicle_data([1, 2, 3], "test") != []
 
 
+def test_vehicle_turreted_without_mounted_weapon_is_rejected():
+    data = {**VALID_VEHICLE, "turreted": True}
+    errors = validate_vehicle_data(data, "test")
+    assert any("turreted is set but the vehicle has no mounted_weapon_id" in e for e in errors)
+
+
+def test_vehicle_turreted_with_mounted_weapon_is_accepted():
+    data = {
+        **VALID_VEHICLE,
+        "seats": ["driver", "gunner"],
+        "mounted_weapon_id": "grenner_p9",
+        "weapon_seat": "gunner",
+        "turreted": True,
+    }
+    assert validate_vehicle_data(data, "test", known_weapons={"grenner_p9"}) == []
+
+
 def test_ships_vehicle_content_loads_clean():
     """The vehicle roster in content/ must always pass its own validator."""
     registry = ContentRegistry.load(CONTENT_DIR)

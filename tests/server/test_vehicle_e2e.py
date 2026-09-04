@@ -131,3 +131,59 @@ async def test_mounted_weapon_fires_from_the_gunner_seat(running_server, db_sess
             if player is not None:
                 await db_session.delete(player)
         await db_session.commit()
+
+
+async def test_turreted_gunner_can_hit_a_target_off_the_hulls_facing(running_server, db_session):
+    """The Roskam APC is turreted -- a target the hull isn't even facing
+    should still be hittable once the gunner's own turn intent swings the
+    turret onto it, proving the fire redirect really aims from
+    Vehicle.aim_point (the turret) and not the hull."""
+    server_obj, port = running_server
+    name_gunner = f"e2e_{uuid.uuid4().hex[:12]}"
+    name_target = f"e2e_{uuid.uuid4().hex[:12]}"
+    reader_g, writer_g, channel_g, welcome_g = await _register(port, name_gunner)
+    _reader_t, writer_t, _channel_t, welcome_t = await _register(port, name_target)
+    gunner_id = welcome_g.data["entity_id"]
+    target_id = welcome_t.data["entity_id"]
+
+    try:
+        apc = _first_vehicle_of_type(server_obj, "roskam_apc")
+        assert apc.config.turreted is True
+        gunner = server_obj.world.entities[gunner_id]
+        target = server_obj.world.entities[target_id]
+
+        gunner.vehicle_id, gunner.seat = apc.vehicle_id, "gunner"
+        apc.occupants["gunner"] = gunner_id
+        apc.facing = 0.0  # hull facing north
+        gunner.x, gunner.y, gunner.z, gunner.facing = apc.x, apc.y, apc.z, 0.0
+        target.x, target.y = apc.x + 5.0, apc.y  # due east -- not where the hull points
+
+        # Firing before the turret turns onto the target should miss.
+        await send_secure_message(writer_g, Intent(kind="fire"), channel_g)
+        events = await _drain_events(reader_g, channel_g, duration=0.4)
+        assert not any(
+            ev["type"] == "damage" and ev["entity_id"] == target_id for ev in events
+        )
+
+        # Swing the turret east (90 degrees), independent of the hull.
+        for _ in range(5):  # turn_rate=20 -> needs several presses to reach 90
+            await send_secure_message(
+                writer_g, Intent(kind="turn", data={"facing": 90.0}), channel_g
+            )
+            await _drain_events(reader_g, channel_g, duration=0.1)
+        assert apc.turret_facing == 90.0
+        assert apc.facing == 0.0  # hull untouched by the gunner's turret turn
+
+        await send_secure_message(writer_g, Intent(kind="fire"), channel_g)
+        events = await _drain_events(reader_g, channel_g, duration=0.4)
+        damage = next(ev for ev in events if ev["type"] == "damage")
+        assert damage["entity_id"] == target_id
+        assert damage["shooter_id"] == gunner_id
+    finally:
+        writer_g.close()
+        writer_t.close()
+        for name in (name_gunner, name_target):
+            player = await PlayerRepo(db_session).get_by_username(name)
+            if player is not None:
+                await db_session.delete(player)
+        await db_session.commit()

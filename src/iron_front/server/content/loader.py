@@ -285,6 +285,7 @@ _REQUIRED_VEHICLE_FIELDS: dict[str, type | tuple[type, ...]] = {
 _OPTIONAL_VEHICLE_FIELDS: dict[str, type | tuple[type, ...]] = {
     "mounted_weapon_id": str,
     "weapon_seat": str,
+    "turreted": bool,
 }
 _KNOWN_VEHICLE_FIELDS = set(_REQUIRED_VEHICLE_FIELDS) | set(_OPTIONAL_VEHICLE_FIELDS)
 
@@ -342,6 +343,8 @@ def validate_vehicle_data(
     if mounted_weapon_id is not None and mounted_weapon_id not in known_weapons:
         known = ", ".join(sorted(known_weapons)) or "none loaded"
         errors.append(f"{where}: unknown mounted_weapon_id '{mounted_weapon_id}' (known: {known})")
+    if data.get("turreted") and mounted_weapon_id is None:
+        errors.append(f"{where}: turreted is set but the vehicle has no mounted_weapon_id")
 
     return errors
 

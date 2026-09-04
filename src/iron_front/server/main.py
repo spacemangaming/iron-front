@@ -246,12 +246,17 @@ class Server:
         elif intent.kind == "turn":
             entity = self.world.entities.get(entity_id)
             if entity is not None and entity.vehicle_id is not None:
+                target_facing = float(intent.data.get("facing", entity.facing))
                 if entity.seat == "driver":
-                    self.vehicles.turn(
-                        entity.vehicle_id,
-                        float(intent.data.get("facing", entity.facing)),
-                        self.world,
-                    )
+                    self.vehicles.turn(entity.vehicle_id, target_facing, self.world)
+                else:
+                    vehicle = self.vehicles.vehicles.get(entity.vehicle_id)
+                    if (
+                        vehicle is not None
+                        and vehicle.config.turreted
+                        and entity.seat == vehicle.config.weapon_seat
+                    ):
+                        self.vehicles.turn_turret(entity.vehicle_id, target_facing, self.world)
                 return
             if entity is not None:
                 entity.facing = float(intent.data.get("facing", entity.facing)) % 360
@@ -375,10 +380,11 @@ class Server:
 
     def _handle_vehicle_fire(self, shooter: Entity) -> None:
         """Fire a vehicle's mounted weapon from a gunner seat (Phase 2.4).
-        Targeting resolves from the vehicle's position/facing (it's the
-        gun that aims, not the seated player), but the hit/kill is
-        attributed to the player for stats and kill-feed -- a vehicle
-        doesn't have a k/d ratio."""
+        Targeting resolves from the gun's own facing (vehicle.aim_point --
+        the turret's, if turreted, independent of the hull; otherwise the
+        hull's, so a fixed gun can only hit what the driver is already
+        facing), but the hit/kill is attributed to the player for stats
+        and kill-feed -- a vehicle doesn't have a k/d ratio."""
         vehicle = self.vehicles.vehicles.get(shooter.vehicle_id)
         if vehicle is None or vehicle.destroyed or vehicle.weapon_state is None:
             return
@@ -406,7 +412,7 @@ class Server:
         crew_ids = set(vehicle.occupants.values())
         targets = [e for e in self.world.entities.values() if e.entity_id not in crew_ids]
         target, damage = resolve_hitscan(
-            vehicle,
+            vehicle.aim_point,
             targets,
             config,
             self.world.map_data,
@@ -550,7 +556,9 @@ class Server:
         vehicle.occupants[seat] = entity_id
         entity.vehicle_id = vehicle.vehicle_id
         entity.seat = seat
-        entity.x, entity.y, entity.z, entity.facing = vehicle.x, vehicle.y, vehicle.z, vehicle.facing
+        is_gun_seat = vehicle.config.turreted and seat == vehicle.config.weapon_seat
+        entity.x, entity.y, entity.z = vehicle.x, vehicle.y, vehicle.z
+        entity.facing = vehicle.turret_facing if is_gun_seat else vehicle.facing
         self._pending_events.append(
             {
                 "type": "entered_vehicle",

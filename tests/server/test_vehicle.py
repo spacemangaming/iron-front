@@ -61,6 +61,18 @@ ARMED = VehicleConfig(
     weapon_seat="gunner",
 )
 
+TURRETED = VehicleConfig(
+    vehicle_id="test_turreted",
+    display_name="Test Turreted Vehicle",
+    speed=5.0,
+    turn_rate=20.0,
+    hp=100.0,
+    seats=("driver", "gunner"),
+    mounted_weapon_id="grenner_p9",
+    weapon_seat="gunner",
+    turreted=True,
+)
+
 
 def world(map_data=OPEN_MAP) -> World:
     return World(map_data=map_data)
@@ -195,6 +207,74 @@ def test_turn_unknown_vehicle_is_a_no_op():
     assert sim.turn(999, 90.0, world()) is False
 
 
+# --- turrets -------------------------------------------------------------
+
+
+def test_turn_turret_rotates_independently_of_hull():
+    sim = VehicleSim()
+    v = sim.spawn(TURRETED, 5.0, 5.0, 0.0)
+    sim.turn(v.vehicle_id, 90.0, world())  # hull turns toward 90
+    sim.turn_turret(v.vehicle_id, -90.0, world())  # turret turns the opposite way
+    assert v.facing == pytest.approx(20.0)  # clamped by turn_rate=20, hull moving toward 90
+    assert v.turret_facing == pytest.approx(340.0)  # clamped by turn_rate=20, turret moving toward -90
+    assert v.gun_facing == pytest.approx(v.turret_facing)
+
+
+def test_turn_turret_is_clamped_by_turn_rate():
+    sim = VehicleSim()
+    v = sim.spawn(TURRETED, 5.0, 5.0, 0.0)  # turn_rate=20
+    sim.turn_turret(v.vehicle_id, 90.0, world())
+    assert v.turret_facing == pytest.approx(20.0)
+
+
+def test_turn_turret_is_a_no_op_for_a_non_turreted_vehicle():
+    sim = VehicleSim()
+    v = sim.spawn(ARMED, 5.0, 5.0, 0.0)
+    assert sim.turn_turret(v.vehicle_id, 90.0, world()) is False
+    assert v.turret_facing == pytest.approx(0.0)
+
+
+def test_turn_turret_unknown_vehicle_is_a_no_op():
+    sim = VehicleSim()
+    assert sim.turn_turret(999, 90.0, world()) is False
+
+
+def test_turn_turret_syncs_gunner_facing_but_not_driver():
+    sim = VehicleSim()
+    v = sim.spawn(TURRETED, 5.0, 5.0, 0.0)
+    w = world()
+    driver = w.spawn()
+    gunner = w.spawn()
+    v.occupants["driver"] = driver.entity_id
+    v.occupants["gunner"] = gunner.entity_id
+    sim.turn_turret(v.vehicle_id, 90.0, w)
+    assert gunner.facing == pytest.approx(v.turret_facing)
+    assert driver.facing == pytest.approx(v.facing)
+    assert v.facing == pytest.approx(0.0)  # hull untouched by turret turn
+
+
+def test_hull_turn_does_not_move_the_turret():
+    sim = VehicleSim()
+    v = sim.spawn(TURRETED, 5.0, 5.0, 0.0)
+    sim.turn(v.vehicle_id, 90.0, world())
+    assert v.turret_facing == pytest.approx(0.0)
+
+
+def test_gun_facing_is_hull_facing_when_not_turreted():
+    sim = VehicleSim()
+    v = sim.spawn(ARMED, 5.0, 5.0, 0.0)
+    sim.turn(v.vehicle_id, 90.0, world())
+    assert v.gun_facing == pytest.approx(v.facing)
+
+
+def test_aim_point_reflects_gun_facing_and_position():
+    sim = VehicleSim()
+    v = sim.spawn(TURRETED, 5.0, 5.0, 0.0)
+    sim.turn_turret(v.vehicle_id, 90.0, world())
+    aim = v.aim_point
+    assert (aim.x, aim.y, aim.facing) == (v.x, v.y, v.turret_facing)
+
+
 # --- mounted weapon / config -------------------------------------------
 
 
@@ -221,11 +301,24 @@ def test_vehicle_config_from_dict_round_trips_the_real_content():
         "seats": ["driver", "gunner", "passenger", "passenger"],
         "mounted_weapon_id": "roskam_m240",
         "weapon_seat": "gunner",
+        "turreted": True,
     }
     config = vehicle_config_from_dict(data, "roskam_apc")
     assert config.vehicle_id == "roskam_apc"
     assert config.seats == ("driver", "gunner", "passenger", "passenger")
-    assert config.mounted_weapon_id == "roskam_m240"
+    assert config.turreted is True
+
+
+def test_vehicle_config_from_dict_defaults_turreted_to_false():
+    data = {
+        "display_name": "Voss Scout Buggy",
+        "speed": 12,
+        "turn_rate": 45,
+        "hp": 100,
+        "seats": ["driver", "passenger"],
+    }
+    config = vehicle_config_from_dict(data, "voss_scout_buggy")
+    assert config.turreted is False
 
 
 # --- damage/destruction ------------------------------------------------

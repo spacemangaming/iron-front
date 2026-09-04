@@ -38,13 +38,20 @@ class VehicleConfig:
     vehicle_id: str
     display_name: str
     speed: float  # world units/second, forward (reverse is slower, see REVERSE_SPEED_FACTOR)
-    turn_rate: float  # degrees a turn intent may rotate the vehicle, per press
+    turn_rate: float  # degrees a turn intent may rotate the vehicle (or its turret), per press
     hp: float
     seats: tuple[str, ...]
     mounted_weapon_id: str | None = None
     weapon_seat: str | None = None
     """Which seat operates mounted_weapon_id -- must be one of `seats`.
     None if the vehicle carries no weapon."""
+    turreted: bool = False
+    """The mounted weapon aims independently of the hull -- weapon_seat's
+    own turn intents swing the turret through the full 360 degrees
+    (Vehicle.turret_facing) instead of being ignored, and it fires along
+    wherever the turret is currently pointed rather than the hull's
+    facing. A hull-mounted gun (turreted: false, the default) can only
+    hit what the driver is already facing."""
 
 
 def vehicle_config_from_dict(data: dict, vehicle_id: str) -> VehicleConfig:
@@ -60,7 +67,19 @@ def vehicle_config_from_dict(data: dict, vehicle_id: str) -> VehicleConfig:
         seats=tuple(data["seats"]),
         mounted_weapon_id=data.get("mounted_weapon_id"),
         weapon_seat=data.get("weapon_seat"),
+        turreted=data.get("turreted", False),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class GunAim:
+    """A read-only Aimer (combat/weapon.py's targeting Protocol) for
+    wherever a vehicle's mounted weapon is actually pointed -- see
+    Vehicle.aim_point."""
+
+    x: float
+    y: float
+    facing: float
 
 
 @dataclass
@@ -75,6 +94,11 @@ class Vehicle:
     y: float
     z: float
     facing: float = 0.0
+    """The hull's own facing -- always what drive()/turn() move, and
+    always what a non-weapon-seat occupant's own facing tracks."""
+    turret_facing: float = 0.0
+    """Only meaningful when config.turreted -- independent of `facing`,
+    turned by the weapon_seat occupant's own turn intents instead."""
     hp: float = field(init=False)
     occupants: dict[str, int] = field(default_factory=dict)
     """seat name -> occupying entity_id."""
@@ -86,6 +110,20 @@ class Vehicle:
     @property
     def destroyed(self) -> bool:
         return self.hp <= 0
+
+    @property
+    def gun_facing(self) -> float:
+        """Where the mounted weapon actually points -- the turret's own
+        facing if turreted, otherwise the hull's (a fixed/coaxial gun can
+        only shoot where the vehicle is pointed)."""
+        return self.turret_facing if self.config.turreted else self.facing
+
+    @property
+    def aim_point(self) -> GunAim:
+        """An Aimer (combat/weapon.py) view of gun_facing -- lets
+        resolve_hitscan target along the turret's facing instead of the
+        hull's without Vehicle.facing itself having to mean two things."""
+        return GunAim(x=self.x, y=self.y, facing=self.gun_facing)
 
     def seat_for(self, entity_id: int) -> str | None:
         for seat, occupant_id in self.occupants.items():
@@ -174,6 +212,9 @@ class VehicleSim:
         return True
 
     def turn(self, vehicle_id: int, target_facing: float, world: World) -> bool:
+        """Turn the hull -- the driver's own turn intents. Never
+        restricted by turreted: the hull always turns the whole vehicle
+        regardless of whether the gun on top can also swivel on its own."""
         vehicle = self.vehicles.get(vehicle_id)
         if vehicle is None or vehicle.destroyed:
             return False
@@ -181,11 +222,28 @@ class VehicleSim:
         self._sync_occupants(vehicle, world)
         return True
 
+    def turn_turret(self, vehicle_id: int, target_facing: float, world: World) -> bool:
+        """Turn a turreted weapon -- the weapon_seat occupant's own turn
+        intents, independent of the hull. A no-op for a non-turreted
+        vehicle (nothing to swivel separately from the hull)."""
+        vehicle = self.vehicles.get(vehicle_id)
+        if vehicle is None or vehicle.destroyed or not vehicle.config.turreted:
+            return False
+        vehicle.turret_facing = turn_toward(
+            vehicle.turret_facing, target_facing % 360, vehicle.config.turn_rate
+        )
+        self._sync_occupants(vehicle, world)
+        return True
+
     def _sync_occupants(self, vehicle: Vehicle, world: World) -> None:
-        for entity_id in vehicle.occupants.values():
+        for seat, entity_id in vehicle.occupants.items():
             entity = world.entities.get(entity_id)
-            if entity is not None:
-                entity.x, entity.y, entity.z = vehicle.x, vehicle.y, vehicle.z
+            if entity is None:
+                continue
+            entity.x, entity.y, entity.z = vehicle.x, vehicle.y, vehicle.z
+            if vehicle.config.turreted and seat == vehicle.config.weapon_seat:
+                entity.facing = vehicle.turret_facing
+            else:
                 entity.facing = vehicle.facing
 
     def states(self) -> list[dict]:

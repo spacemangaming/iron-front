@@ -5,5 +5,6 @@
   "hp": 220,
   "seats": ["driver", "gunner", "passenger", "passenger"],
   "mounted_weapon_id": "roskam_m240",
-  "weapon_seat": "gunner"
+  "weapon_seat": "gunner",
+  "turreted": true
 }
