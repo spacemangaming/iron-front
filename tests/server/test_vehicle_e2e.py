@@ -67,6 +67,55 @@ async def test_enter_drive_and_exit_a_vehicle(running_server, db_session):
             await db_session.commit()
 
 
+async def test_switch_seat_cycles_to_the_next_empty_seat(running_server, db_session):
+    server_obj, port = running_server
+    name = f"e2e_{uuid.uuid4().hex[:12]}"
+    reader, writer, channel, welcome = await _register(port, name)
+    entity_id = welcome.data["entity_id"]
+
+    try:
+        apc = _first_vehicle_of_type(server_obj, "roskam_apc")  # seats: driver, gunner, passenger x2
+        entity = server_obj.world.entities[entity_id]
+        entity.x, entity.y = apc.x, apc.y
+
+        await send_secure_message(
+            writer, Intent(kind="enter_vehicle", data={"vehicle_id": apc.vehicle_id}), channel
+        )
+        events = await _drain_events(reader, channel, duration=0.4)
+        assert next(ev for ev in events if ev["type"] == "entered_vehicle")["seat"] == "driver"
+
+        await send_secure_message(writer, Intent(kind="switch_seat"), channel)
+        events = await _drain_events(reader, channel, duration=0.4)
+        switched = next(ev for ev in events if ev["type"] == "switched_seat")
+        assert switched["seat"] == "gunner"
+        assert entity.seat == "gunner"
+        assert apc.occupants["gunner"] == entity_id
+        assert "driver" not in apc.occupants
+    finally:
+        writer.close()
+        player = await PlayerRepo(db_session).get_by_username(name)
+        if player is not None:
+            await db_session.delete(player)
+            await db_session.commit()
+
+
+async def test_switch_seat_when_not_in_a_vehicle_is_ignored(running_server, db_session):
+    _server_obj, port = running_server
+    name = f"e2e_{uuid.uuid4().hex[:12]}"
+    reader, writer, channel, _welcome = await _register(port, name)
+
+    try:
+        await send_secure_message(writer, Intent(kind="switch_seat"), channel)
+        events = await _drain_events(reader, channel, duration=0.3)
+        assert not any(ev["type"] == "switched_seat" for ev in events)
+    finally:
+        writer.close()
+        player = await PlayerRepo(db_session).get_by_username(name)
+        if player is not None:
+            await db_session.delete(player)
+            await db_session.commit()
+
+
 async def test_entering_too_far_from_a_vehicle_is_ignored(running_server, db_session):
     server_obj, port = running_server
     name = f"e2e_{uuid.uuid4().hex[:12]}"

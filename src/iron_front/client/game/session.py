@@ -18,6 +18,7 @@ import logging
 import math
 import os
 import queue
+import sys
 import time
 from dataclasses import dataclass
 from enum import StrEnum
@@ -74,6 +75,12 @@ from this directory by filename for now."""
 
 
 LOW_HEALTH_THRESHOLD = 25.0
+
+IS_DEV_BUILD = not getattr(sys, "frozen", False)
+"""True unless running from a PyInstaller-frozen executable (Phase 7
+packaging isn't built yet, so this is always True today). Gates
+dev-only conveniences -- currently just Action.SWITCH_SEAT -- that
+shouldn't ship in a real client build."""
 
 
 class ChatMode(StrEnum):
@@ -251,6 +258,8 @@ class GameSession:
             self._handle_entered_vehicle(event)
         elif etype == "exited_vehicle":
             self._handle_exited_vehicle(event)
+        elif etype == "switched_seat":
+            self._handle_switched_seat(event)
         elif etype == "vehicle_destroyed":
             self._handle_vehicle_destroyed(event)
         elif etype == "stunned":
@@ -411,6 +420,12 @@ class GameSession:
         self.own.vehicle_id = None
         self.own.seat = None
         self._speak("Exited the vehicle.", Priority.NORMAL)
+
+    def _handle_switched_seat(self, event: dict) -> None:
+        if event.get("entity_id") != self.own.entity_id:
+            return
+        self.own.seat = event.get("seat")
+        self._speak(f"Switched to {self.own.seat}.", Priority.NORMAL)
 
     def _handle_vehicle_destroyed(self, event: dict) -> None:
         """Everyone hears this, positioned -- not just whoever was riding
@@ -625,6 +640,10 @@ class GameSession:
         if action is Action.ENTER_VEHICLE:
             self._handle_enter_vehicle_key()
             return
+        if action is Action.SWITCH_SEAT:
+            if IS_DEV_BUILD:
+                self._handle_switch_seat_key()
+            return
 
         intent = intent_for_key_press(key_name, self.keymap, self.own.facing)
         if intent is not None:
@@ -788,6 +807,15 @@ class GameSession:
             key=lambda v: math.dist((self.own.x, self.own.y), (v["x"], v["y"])),
         )
         self.send_intent(Intent(kind="enter_vehicle", data={"vehicle_id": nearest["id"]}))
+
+    def _handle_switch_seat_key(self) -> None:
+        """N (dev-only, IS_DEV_BUILD) cycles to the next empty seat in the
+        vehicle you're already in -- e.g. driver -> gunner -- without a
+        full exit/re-enter. No-op if not seated; the server decides
+        whether another seat is actually free."""
+        if self.own.vehicle_id is None:
+            return
+        self.send_intent(Intent(kind="switch_seat"))
 
     def _start_weapon_select(self) -> None:
         weapon_ids = self._sorted_weapon_ids()

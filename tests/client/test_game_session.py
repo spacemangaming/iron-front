@@ -880,6 +880,51 @@ class TestVehicles:
         intent = session.send_intent.call_args[0][0]
         assert intent.kind == "exit_vehicle"
 
+    def test_switch_seat_key_sends_intent_when_seated(self, session, monkeypatch):
+        monkeypatch.setattr("iron_front.client.game.session.IS_DEV_BUILD", True)
+        session.own.vehicle_id = 9
+        session.own.seat = "driver"
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_n)
+        intent = session.send_intent.call_args[0][0]
+        assert intent.kind == "switch_seat"
+
+    def test_switch_seat_key_while_not_seated_sends_nothing(self, session, monkeypatch):
+        monkeypatch.setattr("iron_front.client.game.session.IS_DEV_BUILD", True)
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_n)
+        session.send_intent.assert_not_called()
+
+    def test_switch_seat_key_does_nothing_when_not_a_dev_build(self, session, monkeypatch):
+        monkeypatch.setattr("iron_front.client.game.session.IS_DEV_BUILD", False)
+        session.own.vehicle_id = 9
+        session.own.seat = "driver"
+        session.send_intent = MagicMock()
+        session.handle_keydown(pygame.K_n)
+        session.send_intent.assert_not_called()
+
+    def test_switched_seat_event_updates_own_seat_and_speaks(self, session):
+        session.own.vehicle_id = 9
+        session.own.seat = "driver"
+        state = StateDelta(
+            entities=[],
+            events=[{"type": "switched_seat", "entity_id": 1, "vehicle_id": 9, "seat": "gunner"}],
+        )
+        session.process_message(state)
+        assert session.own.seat == "gunner"
+        assert "gunner" in session.speech.output.call_args[0][0]
+
+    def test_switched_seat_event_for_someone_else_is_ignored(self, session):
+        session.own.vehicle_id = 9
+        session.own.seat = "driver"
+        state = StateDelta(
+            entities=[],
+            events=[{"type": "switched_seat", "entity_id": 42, "vehicle_id": 9, "seat": "gunner"}],
+        )
+        session.process_message(state)
+        assert session.own.seat == "driver"
+        session.speech.output.assert_not_called()
+
     def test_entered_vehicle_event_updates_own_state_and_speaks(self, session):
         state = StateDelta(
             entities=[],

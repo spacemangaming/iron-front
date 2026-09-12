@@ -209,7 +209,16 @@ class Server:
             writer.close()
 
     COMBAT_INTENTS = frozenset(
-        {"fire", "throw", "reload", "switch_weapon", "interact", "enter_vehicle", "exit_vehicle"}
+        {
+            "fire",
+            "throw",
+            "reload",
+            "switch_weapon",
+            "interact",
+            "enter_vehicle",
+            "exit_vehicle",
+            "switch_seat",
+        }
     )
     """Actions a stunned player can't take. Movement, turning and chat
     stay available deliberately -- a stun that also froze you in place
@@ -279,6 +288,8 @@ class Server:
             self._handle_enter_vehicle(entity_id, intent)
         elif intent.kind == "exit_vehicle":
             self._handle_exit_vehicle(entity_id)
+        elif intent.kind == "switch_seat":
+            self._handle_switch_seat(entity_id)
         elif intent.kind == "chat":
             await self._handle_chat(entity_id, intent)
         elif intent.kind == "online_players":
@@ -571,6 +582,43 @@ class Server:
                 "z": vehicle.z,
             }
         )
+
+    def _handle_switch_seat(self, entity_id: int) -> None:
+        """Dev convenience, not exposed by the compiled client once one
+        exists (client/game/session.py's IS_DEV_BUILD gates the keybind
+        that sends this) -- cycle to the next empty seat of the vehicle
+        you're already in (e.g. driver -> gunner) without a full
+        exit/re-enter. Silently ignored the same way enter/exit_vehicle
+        are: not seated, or every other seat is already taken."""
+        entity = self.world.entities.get(entity_id)
+        if entity is None or entity.vehicle_id is None:
+            return
+        vehicle = self.vehicles.vehicles.get(entity.vehicle_id)
+        if vehicle is None or vehicle.destroyed:
+            return
+        seats = vehicle.config.seats
+        try:
+            start = seats.index(entity.seat)
+        except ValueError:
+            return
+        for offset in range(1, len(seats)):
+            candidate = seats[(start + offset) % len(seats)]
+            if candidate in vehicle.occupants:
+                continue
+            del vehicle.occupants[entity.seat]
+            vehicle.occupants[candidate] = entity_id
+            entity.seat = candidate
+            is_gun_seat = vehicle.config.turreted and candidate == vehicle.config.weapon_seat
+            entity.facing = vehicle.turret_facing if is_gun_seat else vehicle.facing
+            self._pending_events.append(
+                {
+                    "type": "switched_seat",
+                    "entity_id": entity_id,
+                    "vehicle_id": vehicle.vehicle_id,
+                    "seat": candidate,
+                }
+            )
+            return
 
     def _handle_exit_vehicle(self, entity_id: int) -> None:
         entity = self.world.entities.get(entity_id)

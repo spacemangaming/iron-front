@@ -38,6 +38,7 @@ class Action(StrEnum):
     THROW = "throw"  # alt-fire for weapons with `thrown` stats (e.g. a thrown knife)
     INTERACT = "interact"  # use whatever is in reach (e.g. a resupply crate)
     ENTER_VEHICLE = "enter_vehicle"  # board a nearby vehicle, or exit the one you're in (Phase 2.4)
+    SWITCH_SEAT = "switch_seat"  # dev-only: cycle seats in the vehicle you're already in, gated by IS_DEV_BUILD in session.py
 
 
 DEFAULT_BINDINGS: dict[Action, str] = {
@@ -63,6 +64,7 @@ DEFAULT_BINDINGS: dict[Action, str] = {
     Action.THROW: "g",
     Action.INTERACT: "f",
     Action.ENTER_VEHICLE: "b",
+    Action.SWITCH_SEAT: "n",
 }
 
 LOCK_ON_ASSIST_CONE_DEGREES = 15.0
