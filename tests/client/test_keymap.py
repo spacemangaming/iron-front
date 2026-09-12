@@ -148,3 +148,19 @@ def test_squad_defaults():
     assert DEFAULT_BINDINGS[Action.SQUAD_STATUS] == "j"
     assert DEFAULT_BINDINGS[Action.SQUAD_ACCEPT] == "y"
     assert DEFAULT_BINDINGS[Action.SQUAD_DECLINE] == "n"
+
+
+# --- loadout + inventory keys (Phase 4.2) -------------------------------------
+
+
+def test_loadout_and_inventory_defaults():
+    assert DEFAULT_BINDINGS[Action.LOADOUT_SELECT] == "l"
+    assert DEFAULT_BINDINGS[Action.INVENTORY] == "i"
+
+
+def test_l_and_i_were_free_before_4_2_claimed_them():
+    # No other action may have lost its key to make room.
+    owners = {key: action for action, key in DEFAULT_BINDINGS.items()}
+    assert owners["l"] == Action.LOADOUT_SELECT
+    assert owners["i"] == Action.INVENTORY
+    assert len(owners) == len(DEFAULT_BINDINGS)  # no two actions share a key

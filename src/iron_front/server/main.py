@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import random
 import time
 import uuid
 from pathlib import Path
@@ -39,13 +40,19 @@ from iron_front.server.combat.behavior import WeaponBehavior, behavior_for
 from iron_front.server.combat.damage import apply_damage, respawn, vehicles_in_blast
 from iron_front.server.combat.projectile import DeployableSim, ProjectileSim
 from iron_front.server.combat.weapon import WeaponState, resolve_hitscan
-from iron_front.server.content.loader import DEFAULT_CONTENT_DIR, ContentRegistry
+from iron_front.server.content.loader import (
+    CONSUMABLE_CATEGORIES,
+    DEFAULT_CONTENT_DIR,
+    ContentRegistry,
+)
 from iron_front.server.db.repo.players import PlayerRepo, UsernameTakenError
 from iron_front.server.db.repo.sessions import SessionRepo
 from iron_front.server.db.repo.stats import StatsRepo
 from iron_front.server.db.session import async_session
 from iron_front.server.entity import Entity, EntityState, World
 from iron_front.server.interest import InterestGrid
+from iron_front.server.inventory import Inventory
+from iron_front.server.loot import LootPile, LootSim
 from iron_front.server.squads import LeaveOutcome, SquadError, SquadManager
 from iron_front.server.vehicle import VehicleSim
 
@@ -102,12 +109,69 @@ class Server:
         # Error messages speak player names, not entity ids -- the
         # manager only phrases refusals, the server owns the roster.
         self.squads.set_name_lookup(self._entity_display_name)
+        # Phase 4.2: consumable kits + world loot. Loadout selection is
+        # per-connection (spawn outfit), not persisted -- §6 keeps the
+        # roster open, so there's nothing here to own or unlock.
+        self.inventories: dict[int, Inventory] = {}
+        self.loadout_of: dict[int, str] = {}
+        self.lootsim: LootSim | None = None
+        if self.content.loot is not None:
+            self.lootsim = LootSim(self.content.loot, self._loot_spawn_position)
         self.clients: dict[int, tuple[asyncio.StreamWriter, SecureChannel]] = {}
         self.chat_channels: dict[int, str] = {}
         self.interest = InterestGrid()
         self._pending_events: list[dict] = []
         self._tick_task: asyncio.Task | None = None
         self.started_at = time.monotonic()
+
+    def _equip_spawn_kit(self, entity_id: int) -> None:
+        """Hand a spawning/respawning entity its loadout: the saved
+        preset's first weapon plus its consumable seed. Falls back to
+        IRON_FRONT_DEFAULT_WEAPON (pre-4.2 behavior) when no loadouts
+        file ships or the saved preset vanished from a reloaded roster --
+        a hot-reload that drops a preset must not strand a spawn."""
+        loadout = None
+        preset_id = self.loadout_of.get(entity_id)
+        if preset_id is not None:
+            loadout = self.content.loadouts.get(preset_id)
+        if loadout is None:
+            loadout = self.content.default_loadout()
+            if loadout is not None:
+                self.loadout_of[entity_id] = "default"
+        if loadout is not None:
+            weapon = self.content.weapons.get(loadout.weapons[0])
+        else:
+            weapon = self.default_weapon
+        if weapon is not None:
+            self.weapon_states[entity_id] = WeaponState(config=weapon)
+        inventory = self.inventories.setdefault(entity_id, Inventory())
+        if loadout is not None:
+            starting = {
+                item: count
+                for item, count in loadout.throws
+                if self.content.weapons.get(item) is not None
+            }
+        else:
+            starting = {}
+        inventory.reseed(starting)
+
+    def _loot_spawn_position(self) -> tuple[float, float, float] | None:
+        """Where the next pile lands: a jittered spawn point with real
+        ground under it (ground_height is None over walls/void). A few
+        attempts, then give up -- the next interval tries again."""
+        spawns = self.world.map_data.spawns
+        if not spawns:
+            return None
+        for _ in range(8):
+            spawn = self.world.map_data.spawns[
+                random.randrange(len(spawns))
+            ]
+            x = spawn.x + random.uniform(-5.0, 5.0)
+            y = spawn.y + random.uniform(-5.0, 5.0)
+            z = self.world.ground_height(x, y)
+            if z is not None:
+                return (x, y, z)
+        return None
 
     def _spawn_map_vehicles(self) -> None:
         """One Vehicle per `vehicle:` directive in the map, once at
@@ -178,7 +242,7 @@ class Server:
         player_id, username = auth_result
 
         entity = self.world.spawn(player_id=str(player_id), username=username)
-        self.weapon_states[entity.entity_id] = WeaponState(config=self.default_weapon)
+        self._equip_spawn_kit(entity.entity_id)
         self.clients[entity.entity_id] = (writer, channel)
         self.chat_channels[entity.entity_id] = DEFAULT_CHANNEL
         await self._seed_session_stats(entity.entity_id, player_id)
@@ -235,13 +299,21 @@ class Server:
             except Exception:
                 log.exception("squad cleanup failed for entity %d", entity.entity_id)
             self.world.despawn(entity.entity_id)
-            self.weapon_states.pop(entity.entity_id, None)
-            self.chat_channels.pop(entity.entity_id, None)
-            self.player_kills.pop(entity.entity_id, None)
-            self.player_deaths.pop(entity.entity_id, None)
-            self.player_xp.pop(entity.entity_id, None)
+            self._forget_entity(entity.entity_id)
             del self.clients[entity.entity_id]
             writer.close()
+
+    def _forget_entity(self, entity_id: int) -> None:
+        """Drop every per-connection cache for a departed player. One
+        place so a new cache (4.1's stats, 4.2's inventory) can't be
+        added to the disconnect path and silently leak."""
+        self.weapon_states.pop(entity_id, None)
+        self.chat_channels.pop(entity_id, None)
+        self.player_kills.pop(entity_id, None)
+        self.player_deaths.pop(entity_id, None)
+        self.player_xp.pop(entity_id, None)
+        self.inventories.pop(entity_id, None)
+        self.loadout_of.pop(entity_id, None)
 
     async def _seed_session_stats(self, entity_id: int, player_id: uuid.UUID) -> None:
         """Load persisted totals into the per-connection caches. A DB
@@ -327,9 +399,9 @@ class Server:
                 return  # riding, not standing -- nothing to jump from
             self.world.start_jump(entity_id)
         elif intent.kind == "fire":
-            self._handle_fire(entity_id)
+            await self._handle_fire(entity_id)
         elif intent.kind == "throw":
-            self._handle_fire(entity_id, thrown=True)
+            await self._handle_fire(entity_id, thrown=True)
         elif intent.kind == "reload":
             self._handle_reload(entity_id)
         elif intent.kind == "switch_weapon":
@@ -346,6 +418,10 @@ class Server:
             await self._handle_chat(entity_id, intent)
         elif intent.kind == "squad":
             await self._handle_squad(entity_id, intent)
+        elif intent.kind == "loadout":
+            await self._handle_loadout(entity_id, intent)
+        elif intent.kind == "inventory":
+            await self._handle_inventory_readout(entity_id)
         elif intent.kind == "online_players":
             await self._handle_online_players(entity_id)
         elif intent.kind == "server_uptime":
@@ -357,7 +433,7 @@ class Server:
         elif intent.kind == "leaderboard":
             await self._handle_leaderboard(entity_id)
 
-    def _handle_fire(self, entity_id: int, thrown: bool = False) -> None:
+    async def _handle_fire(self, entity_id: int, thrown: bool = False) -> None:
         shooter = self.world.entities.get(entity_id)
         if shooter is not None and shooter.vehicle_id is not None:
             # A seated gunner fires the vehicle's mounted weapon instead
@@ -386,6 +462,26 @@ class Server:
                 )
             return
         config = weapon_state.config
+        if config.category in CONSUMABLE_CATEGORIES:
+            inventory = self.inventories.setdefault(entity_id, Inventory())
+            if not inventory.take(config.weapon_id):
+                # Same rule as weapon_empty: running out must *sound*
+                # like running out. Silence reads as a broken key.
+                self._pending_events.append(
+                    {
+                        "type": "weapon_empty",
+                        "entity_id": entity_id,
+                        "weapon_id": config.weapon_id,
+                    }
+                )
+                await self._send_announce(
+                    entity_id,
+                    Announce(
+                        kind="inventory",
+                        text=f"No {config.display_name or config.weapon_id} left.",
+                    ),
+                )
+                return
         weapon_state.consume_shot(now)
         self._pending_events.append(
             {
@@ -555,6 +651,11 @@ class Server:
             return
 
         crate = self.deployables.resupply_near(entity)
+        if crate is None and self.lootsim is not None:
+            pile = self._loot_in_reach(entity)
+            if pile is not None:
+                await self._handle_loot_pickup(entity_id, pile)
+                return
         if crate is None:
             await self._send_announce(
                 entity_id, Announce(kind="interact", text="Nothing here to use.")
@@ -586,6 +687,95 @@ class Server:
             entity_id,
             Announce(kind="interact", text=f"Resupplied, {weapon_state.ammo} rounds."),
         )
+
+    LOOT_PICKUP_RANGE = 3.0
+    """World units. Interact reach for a loot pile -- same feel as the
+    vehicle enter range: "walk up to it" has to be unambiguous."""
+
+    def _loot_in_reach(self, entity: Entity) -> LootPile | None:
+        nearest: LootPile | None = None
+        best = self.LOOT_PICKUP_RANGE
+        if self.lootsim is None:
+            return None
+        for pile in self.lootsim.piles.values():
+            distance = get_2d_distance(entity.x, entity.y, pile.x, pile.y)
+            if distance <= best:
+                nearest, best = pile, distance
+        return nearest
+
+    async def _handle_loot_pickup(self, entity_id: int, pile: LootPile) -> None:
+        taken = self.lootsim.pickup(pile.loot_id)
+        if taken is None:
+            return  # someone else grabbed it first; their announce tells the story
+        inventory = self.inventories.setdefault(entity_id, Inventory())
+        inventory.give(taken.item, taken.amount)
+        config = self.content.weapons.get(taken.item)
+        label = config.display_name or taken.item if config else taken.item
+        await self._send_announce(
+            entity_id,
+            Announce(
+                kind="inventory",
+                text=f"Picked up {taken.amount}x {label}.",
+            ),
+        )
+
+    async def _handle_loadout(self, entity_id: int, intent: Intent) -> None:
+        """Apply a named loadout preset (Phase 4.2).
+
+        §6 decision: loadouts are convenience, not a store -- every
+        preset is available to everyone, so this is a quick-switch, and
+        the response tells the player exactly what they now carry."""
+        preset_id = str(intent.data.get("name", ""))
+        loadout = self.content.loadouts.get(preset_id)
+        if loadout is None:
+            known = ", ".join(sorted(self.content.loadouts)) or "none installed"
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="loadout",
+                    text=f"Unknown loadout '{preset_id}'. Available: {known}.",
+                ),
+            )
+            return
+        self.loadout_of[entity_id] = preset_id
+        entity = self.world.entities.get(entity_id)
+        if entity is not None and entity.state is EntityState.ALIVE:
+            self._equip_spawn_kit(entity_id)
+        await self._send_announce(
+            entity_id,
+            Announce(
+                kind="loadout",
+                text=(
+                    f"Loadout {loadout.display_name} applied. "
+                    f"{self._weapon_display_name(loadout.weapons[0])} equipped."
+                ),
+            ),
+        )
+
+    async def _handle_inventory_readout(self, entity_id: int) -> None:
+        """Speak what the player carries (the ZHA cycle_inv hotkey's
+        job, minus the cycling -- counted items are few enough to list)."""
+        inventory = self.inventories.get(entity_id)
+        counts = inventory.snapshot() if inventory else {}
+        if not counts:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="inventory", text="No throwables or deployables left."),
+            )
+            return
+        parts = []
+        for item in sorted(counts, key=lambda i: self._weapon_display_name(i).lower()):
+            parts.append(f"{self._weapon_display_name(item)} x{counts[item]}")
+        await self._send_announce(
+            entity_id,
+            Announce(kind="inventory", text="Carrying: " + ", ".join(parts) + "."),
+        )
+
+    def _weapon_display_name(self, weapon_id: str) -> str:
+        config = self.content.weapons.get(weapon_id)
+        if config is not None and config.display_name:
+            return config.display_name
+        return weapon_id
 
     def _handle_switch_weapon(self, entity_id: int, intent: Intent) -> None:
         """Equip a different weapon from the content roster (Phase 2.3 --
@@ -1368,6 +1558,7 @@ class Server:
             ):
                 respawn(self.world, entity)
                 entity.respawn_at = None
+                self._equip_spawn_kit(entity.entity_id)
                 self._pending_events.append({"type": "respawn", "entity_id": entity.entity_id})
 
     def _visible_entities(self, viewer: Entity) -> list[Entity]:
@@ -1420,6 +1611,8 @@ class Server:
             self._process_reloads()
             self._expire_smoke()
             self._process_respawns()
+            if self.lootsim is not None:
+                self.lootsim.step()
             events, self._pending_events = self._pending_events, []
             if not self.clients:
                 continue
@@ -1431,6 +1624,7 @@ class Server:
                     continue
                 visible = self._visible_entities(viewer)
                 visible_ids = {e.entity_id for e in visible}
+                loot_piles = self.lootsim.piles.values() if self.lootsim is not None else ()
                 state = StateDelta(
                     entities=[e.to_state() for e in visible],
                     events=[ev for ev in events if self._event_visible_to(ev, viewer, visible_ids)],
@@ -1444,6 +1638,12 @@ class Server:
                         v.state()
                         for v in self.vehicles.vehicles.values()
                         if get_2d_distance(viewer.x, viewer.y, v.x, v.y) <= self.interest.radius
+                    ],
+                    loot=[
+                        p.state()
+                        for p in loot_piles
+                        if get_2d_distance(viewer.x, viewer.y, p.x, p.y)
+                        <= self.interest.radius
                     ],
                 )
                 await send_secure_message(writer, state, channel)

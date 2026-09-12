@@ -48,6 +48,10 @@ class StateDelta:
     """Same reasoning as smoke, for vehicles (Phase 2.4): a vehicle's
     engine loop needs continuous position, and a client joining mid-game
     needs to know it exists at all, not just hear a one-time event."""
+    loot: list[dict[str, Any]] = field(default_factory=list)
+    """Loot piles within interest range (Phase 4.2). State, not events,
+    for the same reason as vehicles: a client that connects after a drop
+    still needs to know the pile is there."""
     category: Category = field(default=Category.STATE_DELTA, init=False)
 
 

@@ -122,7 +122,7 @@ Its `sound_lib/` (BASS) and `sound_pool/` are **not** ported — we go FMOD.
 ```
 src/iron_front/
   common/      protocol.py  vectors.py  rotation.py  constants.py  content/ (schemas)
-  content/     weapons/*.json  vehicles/*.json  maps/*.map  ranks.json  loadouts.json
+  content/     weapons/*.json  vehicles/*.json  maps/*.map  ranks.json  loadouts.json  loot.json
   server/
     net/       gateway.py  session.py  codec.py  crypto.py
     world/     zone.py  grid.py  entity.py  movement.py  collision.py  interest.py
@@ -233,7 +233,7 @@ Pulled forward from CoD, since these are what make a persistent world worth retu
 | # | Task | Donor |
 |---|---|---|
 | 4.1 | **Done.** Ranks/score/currency, persisted: `content/ranks.json` (11-rung ladder + `kill_xp`, validated by the 2.1 loader — ordering, zero-based bottom rung, duplicate names all caught at load), `common/ranks.py` (pure threshold math shared server/client), `player_stats.xp` column + migration `0002`, and `StatsRepo.add_xp`/`top_by_kills`. Kills award XP; crossing a threshold speaks **"Promoted to X."** to the killer only (a personal Announce, not a world event — nobody else needs their grind recited at them, and multi-rung crossings announce the landing rank once). Per-connection stat caches seeded from Postgres at login keep the hotkeys off the DB mid-fight: **F7 stats** ("7 kills, 2 deaths. 1,400 XP. Rank: Private. 100 XP to Corporal.") and **F8 leaderboard** (top 5 by kills; a down DB answers with a spoken "unavailable", never silence). XP is deliberately score-shaped — it only goes up, so a death streak can't demote anyone; standing is what k/d is for | ZHA `data/ranks/ranks.json` |
-| 4.2 | Loadouts + inventory + loot | ZHA `data/npc/loadouts.json`, `data/items/loot_table.json`, `utils/inventory.py` |
+| 4.2 | **Done.** Loadouts + inventory + loot, all three donor-shaped and inventory-economy-linked: `content/loadouts.json` (named presets — §6's decision held: the roster stays open, a loadout is a quick-switch kit, not a store; the `default` preset is the spawn outfit, validated with the same strictness as everything else in the 2.1 loader, guns can't be counted items); `server/inventory.py` (per-entity consumable counts for throwables + deployables only — ZHA counted potions and grenades, never rifles, and that split keeps the spoken readout readable; counts refuse to go negative so a refused spend is spoken, never clamped); `content/loot.json` + `server/loot.py` (interval world drops of consumables near spawn points — a spawn point is by construction standable, which kills ZHA's "loot in a wall" bug class; piles are StateDelta state within interest range, picked up with the existing interact key). Firing/placing a consumable spends one and running dry speaks ("No Ostmark M67 Frag left.", plus the weapon_empty sound — running out must *sound* like running out). Client: **L** opens a loadout menu (arrow-browse, Enter applies — spawn kit re-equips, respawn reseeds), **I** speaks what you carry ("Carrying: Ostmark M67 Frag x2."), and a pile first entering footstep range speaks once ("Supplies nearby: …") without machine-gunning at 20 Hz | ZHA `data/npc/loadouts.json`, `data/items/loot_table.json`, `utils/inventory.py` |
 | 4.3 | **Done.** Squads ported from the CoD donor's shape (members/leader/invites/kick, max 6) minus its globals, tokens, rights lists and timer plumbing: `server/squads.py` is a pure `SquadManager` with injected name lookup, succession = earliest remaining member in join order, last out disbands. Server wires it at intent kind `squad` (`/sq create\\|invite\\|kick\\|leave\\|disband` client-side); leader-only invite/kick, spoken errors verbatim ("The squad is full.", "Not your squad."). **J** reads the roster with clock-hour callouts ("bob, 12 o'clock, 20 meters" — `common/rotation.clock_position`), **K** opens a squad-chat compose box, invites arrive as speech with "Press Y to accept or N to decline." Squad mates are always interest-tracked (visible at any range on the minimap) but audio attenuation is unchanged; disconnect removes the player and announces departure while the name still resolves. Kill-friendliness is NOT gated — squads are coordination, not factions | CoD `server/teams.py` |
 | 4.4 | Skill tree (unlock levels, cooldowns) | CoD `server/skills.py` |
 | 4.5 | Weapon attachments + crafting costs | CoD `server/weapon_attachment.py` |
@@ -340,11 +340,9 @@ signatures against the vendored 2.3.14 DLL (2.7) — both need a real Windows
 box with the sound library; everything underneath them is unit-tested.
 
 Next up:
-1. Phase 4.2: loadouts as saved presets — NOTE the §6 progression-gating
-   decision applies: the roster stays open to everyone, so loadouts are
-   convenience (quick-switch), not a store.
-2. Phase 4.7: i18n scaffolding — the string count is growing (every stats/
-   rank line adds more; 4.3's squad speech adds more still); scaffold now.
-3. Phase 3 scale-out — still blocked on the target-player-count question.
-4. Rotate the leaked ZHA server key if it's ever live anywhere (§7; dead
+1. Phase 4.7: i18n scaffolding — the string count is growing (stats/rank
+   lines, squad speech, loadout/inventory speech all add more); scaffold
+   before 4.6's chat-channel verbosity multiplies it again.
+2. Phase 3 scale-out — still blocked on the target-player-count question.
+3. Rotate the leaked ZHA server key if it's ever live anywhere (§7; dead
    key, not urgent).

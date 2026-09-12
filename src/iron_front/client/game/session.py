@@ -52,7 +52,11 @@ from iron_front.common.soundpack import PACK_URI_PREFIX, SoundPack
 # pull anything server-only into the client.
 from iron_front.server.combat.behavior import WeaponBehavior, behavior_for
 from iron_front.server.combat.weapon import WeaponConfig
-from iron_front.server.content.loader import DEFAULT_CONTENT_DIR, ContentRegistry
+from iron_front.server.content.loader import (
+    DEFAULT_CONTENT_DIR,
+    ContentRegistry,
+    Loadout,
+)
 from iron_front.server.vehicle import VehicleConfig
 
 log = logging.getLogger("iron_front.client.game.session")
@@ -115,6 +119,7 @@ class ChatMode(StrEnum):
     COMPOSE_SQUAD = "compose_squad"
     CHANNEL_SELECT = "channel_select"
     WEAPON_SELECT = "weapon_select"
+    LOADOUT_SELECT = "loadout_select"
 
 
 _CHAT_SCOPE_SOUNDS: dict[str, str] = {
@@ -181,6 +186,7 @@ class GameSession:
         weapon_registry: dict[str, WeaponConfig] | None = None,
         default_weapon_id: str = "grenner_p9",
         vehicle_registry: dict[str, VehicleConfig] | None = None,
+        loadouts: dict[str, Loadout] | None = None,
         sound_pack: SoundPack | None = None,
     ) -> None:
         self.network = network
@@ -202,6 +208,12 @@ class GameSession:
         self.current_weapon_id = default_weapon_id
         self._weapon_select_index = 0
         self.vehicle_registry: dict[str, VehicleConfig] = vehicle_registry or {}
+        self.loadouts: dict[str, Loadout] = loadouts or {}
+        self._loadout_select_index = 0
+        self._seen_loot: set[int] = set()
+        """Loot pile ids already spoken for on this contiguous sighting
+        (Phase 4.2) -- a pile is state in every delta, so without this a
+        nearby crate would re-announce at 20 Hz."""
         self._footstep_sound_cache: dict[str, str] = {}
         self.entities: dict[int, dict] = {}
         self.smoke: list[dict] = []
@@ -274,6 +286,7 @@ class GameSession:
             self.smoke = message.smoke
             self.vehicles = {v["id"]: v for v in message.vehicles}
             self._update_vehicle_engine_pitch()
+            self._announce_loot_in_range(message.loot)
             own = self.entities.get(self.own.entity_id)
             if own is not None:
                 now = time.monotonic()
@@ -690,6 +703,32 @@ class GameSession:
         else:
             self._speak(f"Entity {entity_id} was eliminated.", Priority.COMBAT)
 
+    LOOT_NOTICE_RANGE = 15.0
+    """World units. A pile speaks once when it first enters this radius --
+    matched to the movement-bus rolloff, so loot is exactly as audible as
+    a footstep would be at the same distance."""
+
+    def _announce_loot_in_range(self, loot: list[dict]) -> None:
+        near_ids: set[int] = set()
+        for pile in loot:
+            pile_id = pile["loot_id"]
+            distance = math.hypot(
+                pile["x"] - self.own.x, pile["y"] - self.own.y
+            )
+            if distance > self.LOOT_NOTICE_RANGE:
+                continue
+            near_ids.add(pile_id)
+            if pile_id in self._seen_loot:
+                continue
+            self._seen_loot.add(pile_id)
+            label = self._weapon_label(pile["item"])
+            self._speak(
+                f"Supplies nearby: {label} x{pile['amount']}, {distance:.0f} meters."
+            )
+        # A pile that left the delta (picked up or walked away from)
+        # forgets its announcement, so coming back re-cues it.
+        self._seen_loot &= {p["loot_id"] for p in loot}
+
     def _handle_announce(self, announce: Announce) -> None:
         if announce.kind == "chat":
             sound = _CHAT_SCOPE_SOUNDS.get(announce.data.get("scope"))
@@ -714,6 +753,8 @@ class GameSession:
             "squad",
             "squad_error",
             "squad_status",
+            "loadout",
+            "inventory",
         ):
             self._speak(announce.text, Priority.NORMAL)
         elif announce.kind == "pong":
@@ -735,6 +776,9 @@ class GameSession:
             return
         if self.chat_mode is ChatMode.WEAPON_SELECT:
             self._handle_weapon_select_key(pg_key)
+            return
+        if self.chat_mode is ChatMode.LOADOUT_SELECT:
+            self._handle_loadout_select_key(pg_key)
             return
         if self.chat_mode is not ChatMode.NONE:
             self._handle_compose_key(pg_key)
@@ -799,6 +843,12 @@ class GameSession:
             return
         if action is Action.WEAPON_SELECT:
             self._start_weapon_select()
+            return
+        if action is Action.LOADOUT_SELECT:
+            self._start_loadout_select()
+            return
+        if action is Action.INVENTORY:
+            self.send_intent(Intent(kind="inventory"))
             return
         if action is Action.THROW:
             self._handle_throw_key()
@@ -1044,6 +1094,47 @@ class GameSession:
             self._weapon_select_index = (self._weapon_select_index + 1) % len(weapon_ids)
             self._speak(self._weapon_label(weapon_ids[self._weapon_select_index]))
 
+    def _sorted_loadout_ids(self) -> list[str]:
+        return sorted(
+            self.loadouts, key=lambda p: (self.loadouts[p].display_name.lower(), p)
+        )
+
+    def _start_loadout_select(self) -> None:
+        preset_ids = self._sorted_loadout_ids()
+        if not preset_ids:
+            self._speak("No loadouts available.")
+            return
+        self.chat_mode = ChatMode.LOADOUT_SELECT
+        self._loadout_select_index = preset_ids.index("default") if "default" in preset_ids else 0
+        self._speak(
+            "Select loadout. "
+            f"{self._loadout_label(preset_ids[self._loadout_select_index])}. "
+            "Up and down arrows to browse, Enter to apply, Escape to cancel."
+        )
+
+    def _loadout_label(self, preset_id: str) -> str:
+        loadout = self.loadouts.get(preset_id)
+        return loadout.display_name if loadout is not None else preset_id
+
+    def _handle_loadout_select_key(self, pg_key: int) -> None:
+        preset_ids = self._sorted_loadout_ids()
+        if pg_key == pygame.K_ESCAPE:
+            self.chat_mode = ChatMode.NONE
+            self._speak("Cancelled.")
+        elif pg_key == pygame.K_RETURN:
+            preset_id = preset_ids[self._loadout_select_index]
+            self.chat_mode = ChatMode.NONE
+            self.send_intent(Intent(kind="loadout", data={"name": preset_id}))
+            # The server confirms with the equipped weapon; this echo
+            # just makes the menu feel immediate.
+            self._speak(f"Applying {self._loadout_label(preset_id)}.")
+        elif pg_key == pygame.K_UP:
+            self._loadout_select_index = (self._loadout_select_index - 1) % len(preset_ids)
+            self._speak(self._loadout_label(preset_ids[self._loadout_select_index]))
+        elif pg_key == pygame.K_DOWN:
+            self._loadout_select_index = (self._loadout_select_index + 1) % len(preset_ids)
+            self._speak(self._loadout_label(preset_ids[self._loadout_select_index]))
+
     # -- main loop ------------------------------------------------------
 
     def run(self) -> None:
@@ -1194,5 +1285,6 @@ def run_game_session(
         map_data=map_data,
         weapon_registry=content.weapons,
         vehicle_registry=content.vehicles,
+        loadouts=content.loadouts,
     )
     session.run()

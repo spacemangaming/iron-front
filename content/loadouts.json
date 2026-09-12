@@ -1,0 +1,51 @@
+{
+  "default": {
+    "display_name": "Rifleman",
+    "weapons": [
+      "berkel_ar15",
+      "grenner_p9",
+      "falken_combat_knife",
+      "ostmark_m67_frag"
+    ],
+    "throws": {"ostmark_m67_frag": 2}
+  },
+  "breacher": {
+    "display_name": "Breacher",
+    "weapons": [
+      "stahl_g36b",
+      "kovar_m50",
+      "stahl_flash_stun",
+      "kovar_claymore"
+    ],
+    "throws": {"stahl_flash_stun": 2, "kovar_claymore": 1}
+  },
+  "marksman": {
+    "display_name": "Marksman",
+    "weapons": [
+      "halvorsen_m98",
+      "kovar_sd_compact",
+      "voss_m18_smoke"
+    ],
+    "throws": {"voss_m18_smoke": 2}
+  },
+  "gunner": {
+    "display_name": "Gunner",
+    "weapons": [
+      "roskam_m240",
+      "grenner_p9",
+      "voss_aa12",
+      "voss_m18_smoke"
+    ],
+    "throws": {"voss_m18_smoke": 3}
+  },
+  "engineer": {
+    "display_name": "Engineer",
+    "weapons": [
+      "voss_mx4",
+      "ostmark_vp18",
+      "kovar_claymore",
+      "falken_resupply_crate"
+    ],
+    "throws": {"kovar_claymore": 2, "falken_resupply_crate": 1}
+  }
+}

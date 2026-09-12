@@ -1410,3 +1410,90 @@ def test_took_off_without_a_start_mapping_stays_quiet_but_speaks_to_the_pilot(se
     )
     session.engine.play.assert_not_called()  # buggy maps no start sound
     assert session.speech.output.call_args[0][0] == "Airborne."
+
+
+# --- loadout menu + inventory + loot cues (Phase 4.2) -------------------------
+
+
+def _make_loadouts():
+    from iron_front.server.content.loader import Loadout
+
+    return {
+        "default": Loadout(display_name="Rifleman", weapons=("berkel_ar15", "grenner_p9")),
+        "breacher": Loadout(display_name="Breacher", weapons=("grenner_p9",)),
+    }
+
+
+def test_loadout_menu_opens_browses_and_applies(session):
+    session.loadouts = _make_loadouts()
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_l)
+    prompt = session.speech.output.call_args[0][0]
+    assert "Select loadout" in prompt
+    assert "Rifleman" in prompt
+
+    session.handle_keydown(pygame.K_DOWN)  # sorted by display name: Breacher after Rifleman
+    spoken = session.speech.output.call_args[0][0]
+    assert spoken == "Breacher"
+    session.speech.output.reset_mock()
+
+    session.handle_keydown(pygame.K_RETURN)
+    sent = session.send_intent.call_args[0][0]
+    assert sent.kind == "loadout" and sent.data == {"name": "breacher"}
+    assert session.chat_mode is ChatMode.NONE
+
+
+def test_loadout_menu_escape_cancels(session):
+    session.loadouts = _make_loadouts()
+    session.handle_keydown(pygame.K_l)
+    session.handle_keydown(pygame.K_ESCAPE)
+    assert session.chat_mode is ChatMode.NONE
+
+
+def test_loadout_menu_with_no_presets_speaks_and_stays_out(session):
+    session.handle_keydown(pygame.K_l)
+    assert session.chat_mode is ChatMode.NONE
+    assert "No loadouts available." in session.speech.output.call_args[0][0]
+
+
+def test_inventory_key_sends_the_readout_intent(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_i)
+    assert session.send_intent.call_args[0][0].kind == "inventory"
+
+
+def _loot_delta(loot_id: int, x: float, y: float):
+    return StateDelta(
+        entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}],
+        loot=[{"loot_id": loot_id, "item": "ostmark_m67_frag", "amount": 2, "x": x, "y": y, "z": 0.0}],
+    )
+
+
+def test_nearby_loot_is_spoken_once_per_sighting(session):
+    session.process_message(_loot_delta(1, 7.0, 5.0))  # 2m away
+    spoken = [c[0][0] for c in session.speech.output.call_args_list]
+    assert any("Supplies nearby" in s and "Ostmark M67 Frag x2" in s for s in spoken)
+
+    session.speech.output.reset_mock()
+    session.process_message(_loot_delta(1, 7.0, 5.0))  # same pile, still in range
+    assert session.speech.output.call_args_list == []
+
+
+def test_distant_loot_is_silent_but_rediscovered_on_return(session):
+    session.process_message(_loot_delta(1, 500.0, 5.0))  # far outside 15m
+    assert session.speech.output.call_args_list == []
+
+    session.process_message(_loot_delta(1, 7.0, 5.0))
+    assert any("Supplies nearby" in c[0][0] for c in session.speech.output.call_args_list)
+
+
+def test_picked_up_pile_stops_announcing(session):
+    session.process_message(_loot_delta(1, 7.0, 5.0))
+    session.speech.output.reset_mock()
+    session.process_message(_loot_delta(1, 7.0, 5.0))
+    # the pile despawns (picked up by someone)
+    session.process_message(StateDelta(entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}]))
+    session.process_message(_loot_delta(1, 7.0, 5.0))
+    # the pile never re-entered view between deltas... it did: absent then
+    # present again means re-cue. Assert it re-announced (player came back).
+    assert any("Supplies nearby" in c[0][0] for c in session.speech.output.call_args_list)

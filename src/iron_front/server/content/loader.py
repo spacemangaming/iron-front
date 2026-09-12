@@ -16,6 +16,7 @@ validation layer is new (ZHA trusts its own JSON).
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 from iron_front.common.mapformat import MapData, parse_map_file
@@ -25,6 +26,12 @@ from iron_front.server.vehicle import VehicleConfig, vehicle_config_from_dict
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_CONTENT_DIR = REPO_ROOT / "content"
+
+CONSUMABLE_CATEGORIES = frozenset({"throwable", "deployable"})
+"""Inventory-backed weapon categories (Phase 4.2): firing one spends a
+counted item. Guns stay magazine-ammo only -- ZHA's donor inventory counted
+potions and grenades, never the rifles, and that split kept its menus
+readable."""
 
 _REQUIRED_WEAPON_FIELDS: dict[str, type | tuple[type, ...]] = {
     "bullet": bool,
@@ -466,6 +473,195 @@ def validate_ranks_data(data: object, where: str = "ranks.json") -> list[str]:
     return errors
 
 
+@dataclass(frozen=True, slots=True)
+class Loadout:
+    """A named equipment preset (Phase 4.2).
+
+    Per §6's progression decision this is convenience, not a store: the
+    whole weapon roster is open to everyone, a loadout just bundles a
+    kit so switching roles is one keypress instead of a menu walk.
+    `weapons` is the kit in menu order -- the first entry is what
+    spawning equips; `throws` seeds the consumable inventory."""
+
+    display_name: str
+    weapons: tuple[str, ...]
+    throws: tuple[tuple[str, int], ...] = ()
+
+    def starting_throw(self, item: str) -> int:
+        return dict(self.throws).get(item, 0)
+
+
+def validate_loadouts_data(
+    data: object, weapons: dict[str, WeaponConfig], where: str = "loadouts.json"
+) -> list[str]:
+    if not isinstance(data, dict):
+        return [f"{where}: expected an object mapping preset id -> preset"]
+    errors: list[str] = []
+    for preset_id, spec in data.items():
+        if not isinstance(spec, dict):
+            errors.append(f"{where}: preset '{preset_id}' must be an object")
+            continue
+        unknown = set(spec) - {"display_name", "weapons", "throws"}
+        if unknown:
+            errors.append(
+                f"{where}: preset '{preset_id}' has unknown key(s): {', '.join(sorted(unknown))}"
+            )
+        display_name = spec.get("display_name")
+        if not isinstance(display_name, str) or not display_name.strip():
+            errors.append(f"{where}: preset '{preset_id}' needs a non-empty 'display_name'")
+
+        kit = spec.get("weapons")
+        if not isinstance(kit, list) or not kit:
+            errors.append(f"{where}: preset '{preset_id}' needs a non-empty 'weapons' list")
+        else:
+            for weapon_id in kit:
+                if not isinstance(weapon_id, str):
+                    errors.append(f"{where}: preset '{preset_id}': weapon ids must be strings")
+                elif weapon_id not in weapons:
+                    errors.append(f"{where}: preset '{preset_id}': unknown weapon '{weapon_id}'")
+            if len(set(kit)) != len(kit):
+                errors.append(f"{where}: preset '{preset_id}' lists a weapon twice")
+
+        throws = spec.get("throws")
+        if throws is not None:
+            if not isinstance(throws, dict):
+                errors.append(f"{where}: preset '{preset_id}': 'throws' must be an object")
+            else:
+                for item, count in throws.items():
+                    config = weapons.get(item) if isinstance(item, str) else None
+                    if config is None:
+                        errors.append(f"{where}: preset '{preset_id}': unknown weapon '{item}'")
+                    elif config.category not in CONSUMABLE_CATEGORIES:
+                        errors.append(
+                            f"{where}: preset '{preset_id}': '{item}' is not a consumable "
+                            f"(category '{config.category}') -- guns aren't counted items"
+                        )
+                    if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+                        errors.append(
+                            f"{where}: preset '{preset_id}': throw count for '{item}' "
+                            "must be a positive int"
+                        )
+    if isinstance(data, dict) and "default" not in data:
+        errors.append(f"{where}: a preset named 'default' is required (spawn outfit)")
+    return errors
+
+
+@dataclass(frozen=True, slots=True)
+class LootConfig:
+    """content/loot.json: the periodic world-drop schedule (Phase 4.2).
+
+    Shaped after ZHA's data/items/loot_table.json (interval + item pool
+    with amount ranges), minus its probability weights -- every listed
+    item drops equally often."""
+
+    interval_ms: float
+    max_live: int
+    items: tuple[tuple[str, int, int], ...]  # (item, min, max)
+
+
+def validate_loot_data(
+    data: object, weapons: dict[str, WeaponConfig], where: str = "loot.json"
+) -> list[str]:
+    if not isinstance(data, dict):
+        return [f"{where}: expected an object"]
+    errors: list[str] = []
+    unknown = set(data) - {"interval_ms", "max_live", "items"}
+    if unknown:
+        errors.append(f"{where}: unknown key(s): {', '.join(sorted(unknown))}")
+
+    interval = data.get("interval_ms")
+    if not _type_ok(interval, (int, float)) or interval <= 0:
+        errors.append(f"{where}: field 'interval_ms' must be a positive number")
+
+    max_live = data.get("max_live")
+    if not isinstance(max_live, int) or isinstance(max_live, bool) or max_live < 1:
+        errors.append(f"{where}: field 'max_live' must be a positive int")
+
+    items = data.get("items")
+    if not isinstance(items, list) or not items:
+        errors.append(f"{where}: field 'items' must be a non-empty list")
+        return errors
+    for entry in items:
+        if not isinstance(entry, dict):
+            errors.append(f"{where}: each item entry must be an object")
+            continue
+        unknown_keys = set(entry) - {"item", "min", "max"}
+        if unknown_keys:
+            errors.append(
+                f"{where}: item entry has unknown key(s): {', '.join(sorted(unknown_keys))}"
+            )
+        item = entry.get("item")
+        config = weapons.get(item) if isinstance(item, str) else None
+        if config is None:
+            errors.append(f"{where}: unknown weapon '{item}'")
+        elif config.category not in CONSUMABLE_CATEGORIES:
+            errors.append(
+                f"{where}: '{item}' is not a consumable (category '{config.category}') "
+                "-- loot drops counted items, not guns"
+            )
+        low = entry.get("min")
+        high = entry.get("max")
+        if not isinstance(low, int) or isinstance(low, bool) or low < 1:
+            errors.append(f"{where}: item '{item}': 'min' must be a positive int")
+        if not isinstance(high, int) or isinstance(high, bool) or high < 1:
+            errors.append(f"{where}: item '{item}': 'max' must be a positive int")
+        elif (
+            isinstance(low, int) and not isinstance(low, bool) and low >= 1 and high < low
+        ):
+            errors.append(f"{where}: item '{item}': max ({high}) must be >= min ({low})")
+    return errors
+
+
+def _read_json(path: Path) -> tuple[object | None, list[str]]:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f), []
+    except (OSError, json.JSONDecodeError) as exc:
+        return None, [f"{path.name}: cannot read: {exc}"]
+
+
+def _load_loadouts(
+    path: Path, weapons: dict[str, WeaponConfig], errors: list[str]
+) -> dict[str, Loadout]:
+    if not path.is_file():
+        return {}
+    data, read_errors = _read_json(path)
+    errors.extend(read_errors)
+    if data is None:
+        return {}
+    validation = validate_loadouts_data(data, weapons)
+    if validation:
+        errors.extend(validation)
+        return {}
+    return {
+        preset_id: Loadout(
+            display_name=spec["display_name"],
+            weapons=tuple(spec["weapons"]),
+            throws=tuple((k, v) for k, v in (spec.get("throws") or {}).items()),
+        )
+        for preset_id, spec in data.items()
+    }
+
+
+def _load_loot(
+    path: Path, weapons: dict[str, WeaponConfig], errors: list[str]
+) -> LootConfig | None:
+    if not path.is_file():
+        return None
+    data, read_errors = _read_json(path)
+    errors.extend(read_errors)
+    if data is None:
+        return None
+    validation = validate_loot_data(data, weapons)
+    if validation:
+        errors.extend(validation)
+        return None
+    items = tuple((e["item"], e["min"], e["max"]) for e in data["items"])
+    return LootConfig(
+        interval_ms=float(data["interval_ms"]), max_live=data["max_live"], items=items
+    )
+
+
 class ContentRegistry:
     """Everything under content/, loaded once and looked up by id.
 
@@ -484,6 +680,13 @@ class ContentRegistry:
         absent -- the progression system is then simply off, the same way
         a missing vehicles/ directory means no vehicles."""
         self.kill_xp: int = 0
+        self.loadouts: dict[str, Loadout] = {}
+        """Named loadout presets (Phase 4.2), or empty when
+        content/loadouts.json is absent -- spawn then falls back to
+        IRON_FRONT_DEFAULT_WEAPON and consumable costs stay free."""
+        self.loot: LootConfig | None = None
+        """Loot-drop schedule (Phase 4.2), or None when content/loot.json
+        is absent -- no piles ever spawn."""
         self.errors: list[str] = []
         self._map_cache: dict[str, MapData] = {}
 
@@ -508,7 +711,10 @@ class ContentRegistry:
         vehicles, vehicle_errors = self._load_vehicles(set(weapons))
         map_paths = self._index_maps()
         ranks, kill_xp, ranks_errors = self._load_ranks()
-        errors = weapon_errors + vehicle_errors + ranks_errors
+        # Loadouts/loot load after weapons for the same reason: they
+        # reference weapon ids and categories.
+        loadouts, loot, loadout_errors = self._load_loadouts_and_loot(weapons)
+        errors = weapon_errors + vehicle_errors + ranks_errors + loadout_errors
 
         if errors and strict:
             raise ContentError(errors)
@@ -518,9 +724,25 @@ class ContentRegistry:
         self.map_paths = map_paths
         self.ranks = ranks
         self.kill_xp = kill_xp
+        self.loadouts = loadouts
+        self.loot = loot
         self.errors = errors
         self._map_cache.clear()
         return errors
+
+    def _load_loadouts_and_loot(
+        self, weapons: dict[str, WeaponConfig]
+    ) -> tuple[dict[str, Loadout], LootConfig | None, list[str]]:
+        """content/loadouts.json + content/loot.json (Phase 4.2). Two
+        single optional files, like ranks.json; either absent just turns
+        its system off. Consumable references cross-check the weapon
+        roster AND its categories -- a preset "giving" 2 Berkel AR15s or
+        a loot table dropping rifles would quietly break the inventory's
+        guns-aren't-counted rule."""
+        errors: list[str] = []
+        loadouts = _load_loadouts(self.content_dir / "loadouts.json", weapons, errors)
+        loot = _load_loot(self.content_dir / "loot.json", weapons, errors)
+        return loadouts, loot, errors
 
     def _load_ranks(self) -> tuple[RankLadder | None, int, list[str]]:
         """content/ranks.json (Phase 4.1). A single optional file, unlike
@@ -605,6 +827,12 @@ class ContentRegistry:
         except KeyError:
             known = ", ".join(sorted(self.weapons)) or "none loaded"
             raise ContentError([f"unknown weapon '{weapon_id}' (known: {known})"]) from None
+
+    def default_loadout(self) -> Loadout | None:
+        """The spawn outfit: the preset literally named "default", or None
+        when content/loadouts.json is absent (IRON_FRONT_DEFAULT_WEAPON
+        is then the spawn weapon, the pre-4.2 behavior)."""
+        return self.loadouts.get("default")
 
     def vehicle(self, vehicle_id: str) -> VehicleConfig:
         try:

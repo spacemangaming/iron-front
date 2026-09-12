@@ -14,6 +14,7 @@ from iron_front.server.combat.projectile import DeployableSim, ProjectileSim
 from iron_front.server.combat.weapon import WeaponState, weapon_config_from_dict
 from iron_front.server.content.loader import ContentRegistry
 from iron_front.server.entity import Entity, EntityState
+from iron_front.server.inventory import Inventory
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTENT_DIR = REPO_ROOT / "content"
@@ -447,7 +448,7 @@ def test_firing_an_explosive_spawns_a_projectile_not_an_instant_hit():
     entity = server.world.spawn()
     server.weapon_states[entity.entity_id] = WeaponState(config=server.default_weapon)
 
-    server._handle_fire(entity.entity_id)
+    asyncio.run(server._handle_fire(entity.entity_id))
 
     assert len(server.projectiles.projectiles) == 1
     kinds = [e["type"] for e in server._pending_events]
@@ -478,7 +479,7 @@ def test_guided_flag_spawns_a_projectile_even_for_a_hitscan_weapon():
     entity = server.world.spawn()
     server.weapon_states[entity.entity_id] = WeaponState(config=config)
 
-    server._handle_fire(entity.entity_id)
+    asyncio.run(server._handle_fire(entity.entity_id))
 
     assert len(server.projectiles.projectiles) == 1
     kinds = [e["type"] for e in server._pending_events]
@@ -491,8 +492,10 @@ def test_placing_a_deployable_leaves_it_in_the_world():
     server.default_weapon = server.content.weapon("kovar_claymore")
     entity = server.world.spawn()
     server.weapon_states[entity.entity_id] = WeaponState(config=server.default_weapon)
+    # Phase 4.2: deployables are consumables -- placing one spends it.
+    server.inventories[entity.entity_id] = Inventory(counts={"kovar_claymore": 1})
 
-    server._handle_fire(entity.entity_id)
+    asyncio.run(server._handle_fire(entity.entity_id))
 
     assert len(server.deployables.deployables) == 1
     assert "deployable_placed" in [e["type"] for e in server._pending_events]

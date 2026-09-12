@@ -103,3 +103,8 @@ def test_squad_keys_map():
     assert key_name_for_event(pygame.K_k) == "k"
     assert key_name_for_event(pygame.K_j) == "j"
     assert key_name_for_event(pygame.K_y) == "y"
+
+
+def test_loadout_and_inventory_keys_map():
+    assert key_name_for_event(pygame.K_l) == "l"
+    assert key_name_for_event(pygame.K_i) == "i"

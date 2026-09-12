@@ -39,6 +39,8 @@ class Action(StrEnum):
     SQUAD_STATUS = "squad_status"  # speak squad roster with clock positions (Phase 4.3)
     SQUAD_ACCEPT = "squad_accept"  # accept a pending squad invite (Phase 4.3)
     SQUAD_DECLINE = "squad_decline"  # decline a pending squad invite (Phase 4.3)
+    LOADOUT_SELECT = "loadout_select"  # browse/apply a loadout preset (Phase 4.2)
+    INVENTORY = "inventory"  # speak carried throwables/deployables (Phase 4.2)
     PING = "ping"
     WEAPON_SELECT = "weapon_select"  # browse/equip from the content roster (Phase 2.3)
     THROW = "throw"  # alt-fire for weapons with `thrown` stats (e.g. a thrown knife)
@@ -73,6 +75,8 @@ DEFAULT_BINDINGS: dict[Action, str] = {
     Action.SQUAD_STATUS: "j",
     Action.SQUAD_ACCEPT: "y",
     Action.SQUAD_DECLINE: "n",
+    Action.LOADOUT_SELECT: "l",
+    Action.INVENTORY: "i",
     Action.PING: "f3",
     Action.WEAPON_SELECT: "v",
     Action.THROW: "g",
