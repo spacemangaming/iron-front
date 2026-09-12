@@ -287,10 +287,15 @@ _OPTIONAL_VEHICLE_FIELDS: dict[str, type | tuple[type, ...]] = {
     "weapon_seat": str,
     "turreted": bool,
     "terrain": str,
+    "fixed_wing": bool,
+    "min_altitude": (int, float),
+    "max_altitude": (int, float),
+    "climb_rate": (int, float),
 }
 _KNOWN_VEHICLE_FIELDS = set(_REQUIRED_VEHICLE_FIELDS) | set(_OPTIONAL_VEHICLE_FIELDS)
 
-VEHICLE_TERRAINS = frozenset({"ground", "water"})
+VEHICLE_TERRAINS = frozenset({"ground", "water", "air"})
+_AIR_ONLY_FIELDS = ("min_altitude", "max_altitude", "climb_rate")
 
 
 def validate_vehicle_data(
@@ -353,6 +358,33 @@ def validate_vehicle_data(
     if terrain is not None and terrain not in VEHICLE_TERRAINS:
         known = ", ".join(sorted(VEHICLE_TERRAINS))
         errors.append(f"{where}: unknown terrain '{terrain}' (known: {known})")
+
+    is_air = terrain == "air"
+    # Air-only fields must not leak onto surface vehicles (a tank with a
+    # ceiling is a config error, not a flavor choice), and an air vehicle
+    # without them can't climb at all -- silent in operation, so caught
+    # here instead.
+    for key in _AIR_ONLY_FIELDS:
+        if data.get(key) is not None and not is_air:
+            errors.append(f"{where}: {key} is only meaningful on a terrain 'air' vehicle")
+    if is_air:
+        for key in _AIR_ONLY_FIELDS:
+            if data.get(key) is None:
+                errors.append(f"{where}: terrain 'air' requires {key}")
+        min_altitude = data.get("min_altitude")
+        max_altitude = data.get("max_altitude")
+        climb_rate = data.get("climb_rate")
+        if min_altitude is not None and min_altitude <= 0:
+            errors.append(f"{where}: min_altitude must be > 0 (the wheels-off line)")
+        if min_altitude is not None and max_altitude is not None and max_altitude <= min_altitude:
+            errors.append(
+                f"{where}: max_altitude ({max_altitude}) must be above "
+                f"min_altitude ({min_altitude})"
+            )
+        if climb_rate is not None and climb_rate <= 0:
+            errors.append(f"{where}: climb_rate must be > 0")
+    if data.get("fixed_wing") and not is_air:
+        errors.append(f"{where}: fixed_wing is only meaningful on a terrain 'air' vehicle")
 
     return errors
 

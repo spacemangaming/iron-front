@@ -240,6 +240,7 @@ class Server:
                         intent.data.get("dx", 0.0),
                         intent.data.get("dy", 0.0),
                         self.world,
+                        dz=intent.data.get("dz", 0.0),
                     )
                 return
             result = self.world.apply_move(
@@ -640,7 +641,13 @@ class Server:
     def _vacate_seat(self, entity: Entity) -> None:
         """Clear both sides of the seat relationship. Used for a normal
         exit, an occupant's death, and a destroyed vehicle ejecting
-        everyone -- always the same bookkeeping regardless of why."""
+        everyone -- always the same bookkeeping regardless of why.
+
+        Whatever the reason, the entity is left *falling* if the vehicle
+        was above the ground: its z rides the vehicle's, so a mid-air
+        exit otherwise strands a player floating at altitude with gravity
+        never applied (nothing else flags an entity airborne). No fall
+        damage exists in Tier 1 -- the point is that you come down."""
         if entity.vehicle_id is None:
             return
         vehicle = self.vehicles.vehicles.get(entity.vehicle_id)
@@ -650,6 +657,8 @@ class Server:
                 del vehicle.occupants[seat]
         entity.vehicle_id = None
         entity.seat = None
+        entity.vz = 0.0
+        entity.airborne = True
 
     def _spawn_smoke(self, outcome, config) -> None:
         cloud = SmokeCloud(
@@ -994,6 +1003,11 @@ class Server:
             await asyncio.sleep(interval)
             self.world.gravity_tick(interval)
             self.world.reset_tick_budgets()
+            # Airborne fixed-wing keep moving whether or not the pilot is
+            # sending intents (vehicle.py) -- before events are collected,
+            # so a takeoff/landing this tick is broadcast with it.
+            self.vehicles.step(interval, self.world)
+            self._pending_events.extend(self.vehicles.drain_events())
             self._resolve_explosives(interval)
             self._process_reloads()
             self._expire_smoke()

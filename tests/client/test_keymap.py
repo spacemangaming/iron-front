@@ -105,3 +105,18 @@ class TestLockOnAssist:
 
     def test_no_targets_returns_none(self):
         assert compute_lock_on_facing(0, 0, shooter_facing=0.0, targets=[]) is None
+
+
+# --- climb/descend defaults (Phase 2.5) --------------------------------------
+
+
+def test_climb_and_descend_default_to_page_up_and_page_down():
+    assert DEFAULT_BINDINGS[Action.CLIMB] == "pageup"
+    assert DEFAULT_BINDINGS[Action.DESCEND] == "pagedown"
+
+
+def test_climb_keys_remap_like_any_other_action():
+    keymap = KeyMap()
+    displaced = keymap.remap(Action.CLIMB, "home")
+    assert displaced is None
+    assert keymap.key_for_action(Action.CLIMB) == "home"

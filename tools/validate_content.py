@@ -17,6 +17,7 @@ from pathlib import Path
 
 from iron_front.common.mapformat import parse_map_file
 from iron_front.common.soundmap import DEFAULT_WEAPON_KEY, SoundRegistry
+from iron_front.common.soundpack import SoundPack, SoundPackError
 from iron_front.server.combat.behavior import WeaponBehavior, behavior_for, is_throwable
 from iron_front.server.content.loader import DEFAULT_CONTENT_DIR, ContentRegistry
 
@@ -42,7 +43,7 @@ DEPLOYABLE_KIND_SOUNDS: dict[str, tuple[str, ...]] = {
 requiring an explosion from a ballistic shield would be nonsense."""
 
 
-def validate(content_dir: Path, sounds_dir: Path) -> list[str]:
+def validate(content_dir: Path, sounds_dir: Path, pack: SoundPack | None = None) -> list[str]:
     problems: list[str] = []
 
     registry = ContentRegistry(content_dir)
@@ -54,14 +55,31 @@ def validate(content_dir: Path, sounds_dir: Path) -> list[str]:
         content_dir / "sounds" / "vehicles.json",
     )
 
-    # 1. Every referenced file exists on disk.
-    if sounds_dir.is_dir():
+    # File existence goes against the archive when one is supplied (the
+    # shipped form of the library, Phase 2.7), else the raw directory.
+    if pack is not None:
+        available = set(pack.names())
+
+        def file_exists(filename: str) -> bool:
+            return filename in available
+
+    # 1. Every referenced file exists (in the archive, or on disk).
+    elif sounds_dir.is_dir():
         available = {p.name for p in sounds_dir.iterdir() if p.is_file()}
-        for filename in sorted(sounds.sound_files()):
-            if filename not in available:
-                problems.append(f"sound file not found in {sounds_dir.name}/: {filename}")
+
+        def file_exists(filename: str) -> bool:
+            return filename in available
+
     else:
         problems.append(f"sounds directory not found: {sounds_dir} (skipping file checks)")
+
+        def file_exists(filename: str) -> bool:
+            return True  # unchecked -- the missing-directory problem is already reported
+
+    for filename in sorted(sounds.sound_files()):
+        if not file_exists(filename):
+            where = "archive" if pack is not None else sounds_dir.name
+            problems.append(f"sound file not found in {where}: {filename}")
 
     # 2. Every weapon can make the noises its behavior class needs.
     for weapon_id, config in sorted(registry.weapons.items()):
@@ -99,12 +117,9 @@ def validate(content_dir: Path, sounds_dir: Path) -> list[str]:
                 problems.append(
                     f"map '{map_name}': no footstep sound for surface '{tiletype}'"
                 )
-        if sounds_dir.is_dir():
-            for source in map_data.sounds:
-                if not (sounds_dir / source.filename).exists():
-                    problems.append(
-                        f"map '{map_name}': sound file not found: {source.filename}"
-                    )
+        for source in map_data.sounds:
+            if not file_exists(source.filename):
+                problems.append(f"map '{map_name}': sound file not found: {source.filename}")
         for vehicle_spawn in map_data.vehicle_spawns:
             if vehicle_spawn.vehicle_id not in registry.vehicles:
                 problems.append(
@@ -119,9 +134,34 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Validate Iron Front content")
     parser.add_argument("--content-dir", type=Path, default=DEFAULT_CONTENT_DIR)
     parser.add_argument("--sounds-dir", type=Path, default=DEFAULT_SOUNDS_DIR)
+    parser.add_argument(
+        "--pack",
+        type=Path,
+        default=None,
+        help="validate against a packed archive (sounds.dat) instead of the raw sounds/ dir",
+    )
+    parser.add_argument(
+        "--key",
+        default=None,
+        help="archive key, defaults to $IRON_FRONT_PACK_KEY (with --pack)",
+    )
     args = parser.parse_args()
 
-    problems = validate(args.content_dir, args.sounds_dir)
+    pack: SoundPack | None = None
+    if args.pack is not None:
+        import os
+
+        key = args.key or os.environ.get("IRON_FRONT_PACK_KEY")
+        if not key:
+            print("FAIL --pack given but no key (--key or $IRON_FRONT_PACK_KEY)")
+            return 1
+        try:
+            pack = SoundPack(args.pack, key)
+        except SoundPackError as exc:
+            print(f"FAIL {exc}")
+            return 1
+
+    problems = validate(args.content_dir, args.sounds_dir, pack=pack)
     if problems:
         for problem in problems:
             print(f"FAIL {problem}")

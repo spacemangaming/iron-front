@@ -202,3 +202,31 @@ def test_missing_sounds_dir_is_reported_not_crashed(tmp_path):
     )
     problems = validate(content, tmp_path / "no_such_dir")
     assert any("sounds directory not found" in p for p in problems)
+
+
+def test_pack_mode_validates_against_the_archive(tmp_path):
+    """With a packed archive supplied (--pack, the shipped form of the
+    library), existence checks go against its entries instead of the raw
+    directory -- so CI can validate the artifact the client actually
+    plays from."""
+    from iron_front.common.soundpack import PackWriter, SoundPack
+
+    content = build_content(
+        tmp_path,
+        weapons={"test_gun": WEAPON},
+        sound_map={"test_gun": {"fire": ["shot.ogg"]}},
+    )
+    sounds = build_sounds(tmp_path, ["shot.ogg", "step.ogg"])
+    packed = tmp_path / "sounds.dat"
+    PackWriter("key-at-least-16-chars").pack_directory(sounds, packed)
+
+    with SoundPack(packed, "key-at-least-16-chars") as pack:
+        assert validate(content, tmp_path / "does-not-exist", pack=pack) == []
+
+        # And a mapping the archive doesn't contain is caught the same
+        # way the directory mode catches it.
+        (content / "sounds" / "weapons.json").write_text(
+            json.dumps({"test_gun": {"fire": ["missing.ogg"]}}), encoding="utf-8"
+        )
+        problems = validate(content, tmp_path / "does-not-exist", pack=pack)
+    assert any("sound file not found" in p and "missing.ogg" in p for p in problems)

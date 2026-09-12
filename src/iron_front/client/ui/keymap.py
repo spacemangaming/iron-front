@@ -39,6 +39,8 @@ class Action(StrEnum):
     INTERACT = "interact"  # use whatever is in reach (e.g. a resupply crate)
     ENTER_VEHICLE = "enter_vehicle"  # board a nearby vehicle, or exit the one you're in (Phase 2.4)
     SWITCH_SEAT = "switch_seat"  # dev-only: cycle seats in the vehicle you're already in, gated by IS_DEV_BUILD in session.py
+    CLIMB = "climb"  # held: pilot input, gain altitude (air vehicles, Phase 2.5)
+    DESCEND = "descend"  # held: pilot input, lose altitude / land (air vehicles, Phase 2.5)
 
 
 DEFAULT_BINDINGS: dict[Action, str] = {
@@ -65,6 +67,8 @@ DEFAULT_BINDINGS: dict[Action, str] = {
     Action.INTERACT: "f",
     Action.ENTER_VEHICLE: "b",
     Action.SWITCH_SEAT: "n",
+    Action.CLIMB: "pageup",
+    Action.DESCEND: "pagedown",
 }
 
 LOCK_ON_ASSIST_CONE_DEGREES = 15.0

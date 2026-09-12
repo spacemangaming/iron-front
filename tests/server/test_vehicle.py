@@ -455,3 +455,211 @@ def test_states_returns_one_dict_per_vehicle():
     states = sim.states()
     assert len(states) == 2
     assert {s["vehicle_type"] for s in states} == {"test_buggy", "test_armed"}
+
+
+# --- air vehicles (Phase 2.5) -----------------------------------------------
+
+HELI = VehicleConfig(
+    vehicle_id="test_heli",
+    display_name="Test Helicopter",
+    speed=14.0,
+    turn_rate=30.0,
+    hp=220.0,
+    seats=("driver", "gunner"),
+    terrain="air",
+    min_altitude=4.0,
+    max_altitude=45.0,
+    climb_rate=7.0,
+)
+
+JET = VehicleConfig(
+    vehicle_id="test_jet",
+    display_name="Test Jet",
+    speed=32.0,
+    turn_rate=15.0,
+    hp=120.0,
+    seats=("driver",),
+    terrain="air",
+    fixed_wing=True,
+    min_altitude=8.0,
+    max_altitude=60.0,
+    climb_rate=9.0,
+)
+
+RISE_MAP = parse_map(
+    """mapname:rise
+maxx:200
+maxy:200
+maxz:60
+platform:0:200:0:200:0:0:concrete
+platform:100:200:0:200:0:20:concrete
+spawn:5:5:0
+"""
+)
+
+CLIMB_STEP = HELI.climb_rate * (1 / 20)
+
+
+def test_airborne_threshold():
+    sim = VehicleSim()
+    v = sim.spawn(HELI, 5.0, 5.0, 0.0)
+    assert not v.airborne
+    v.z = 4.0
+    assert v.airborne
+    ground = sim.spawn(BUGGY, 9.0, 9.0, 0.0)
+    ground.z = 30.0
+    assert not ground.airborne  # a ground vehicle is never airborne
+
+
+def test_heli_climb_and_descend_move_at_climb_rate():
+    sim = VehicleSim()
+    v = sim.spawn(HELI, 5.0, 5.0, 0.0)
+    assert sim.drive(v.vehicle_id, 0.0, 0.0, world(), dz=1.0) is True
+    assert v.z == pytest.approx(CLIMB_STEP)
+    z_after_climb = v.z
+    assert sim.drive(v.vehicle_id, 0.0, 0.0, world(), dz=-1.0) is True
+    assert v.z == pytest.approx(z_after_climb - CLIMB_STEP)
+
+
+def test_heli_climb_stops_at_ceiling():
+    sim = VehicleSim()
+    v = sim.spawn(HELI, 5.0, 5.0, 0.0)
+    v.z = HELI.max_altitude
+    assert sim.drive(v.vehicle_id, 0.0, 0.0, world(), dz=1.0) is False
+    assert v.z == HELI.max_altitude
+
+
+def test_descending_below_wheels_off_touches_down():
+    sim = VehicleSim()
+    v = sim.spawn(HELI, 5.0, 5.0, 0.0)
+    v.z = 5.0  # airborne: above min_altitude 4
+    while v.airborne:
+        sim.drive(v.vehicle_id, 0.0, 0.0, world(), dz=-1.0)
+    # Snaps all the way to the surface -- no hover band between the
+    # wheels-off line and the ground; "landed" and "parked" match.
+    assert v.z == pytest.approx(0.0)
+    assert not v.airborne
+
+
+def test_takeoff_and_landing_emit_events():
+    sim = VehicleSim()
+    v = sim.spawn(HELI, 5.0, 5.0, 0.0)
+    sim.drive(v.vehicle_id, 0.0, 0.0, world(), dz=1.0)
+    assert sim.drain_events() == []
+    while not v.airborne:
+        sim.drive(v.vehicle_id, 0.0, 0.0, world(), dz=1.0)
+    (took_off,) = sim.drain_events()
+    assert took_off["type"] == "took_off"
+    assert took_off["vehicle_id"] == v.vehicle_id
+    assert (took_off["x"], took_off["y"], took_off["z"]) == (v.x, v.y, v.z)
+    while v.airborne:
+        sim.drive(v.vehicle_id, 0.0, 0.0, world(), dz=-1.0)
+    (landed,) = sim.drain_events()
+    assert landed["type"] == "landed"
+
+
+def test_air_has_no_reverse():
+    sim = VehicleSim()
+    v = sim.spawn(HELI, 5.0, 5.0, 20.0)
+    assert sim.drive(v.vehicle_id, 0.0, -1.0, world()) is False
+    assert (v.x, v.y) == (5.0, 5.0)
+
+
+def test_heli_airborne_throttle_still_moves_it():
+    # Hover-capable: forward throttle works in flight (only fixed-wing
+    # hand forward motion to the per-tick step).
+    sim = VehicleSim()
+    v = sim.spawn(HELI, 5.0, 5.0, 20.0)
+    assert sim.drive(v.vehicle_id, 0.0, 1.0, world()) is True
+    assert v.y == pytest.approx(5.0 + HELI.speed * (1 / 20))
+    assert v.z == 20.0
+
+
+def test_fixed_wing_grounded_rolls_and_climbs():
+    sim = VehicleSim()
+    v = sim.spawn(JET, 5.0, 5.0, 0.0)
+    assert sim.drive(v.vehicle_id, 0.0, 1.0, world()) is True  # ground roll
+    assert v.y == pytest.approx(5.0 + JET.speed * (1 / 20))
+    assert not v.airborne
+    start_z = v.z
+    sim.drive(v.vehicle_id, 0.0, 0.0, world(), dz=1.0)  # rotate
+    assert v.z == pytest.approx(start_z + JET.climb_rate * (1 / 20))
+
+
+def test_fixed_wing_airborne_ignores_throttle():
+    # In flight, step() owns forward motion at exactly config.speed --
+    # honoring throttle here too would double-dip past it.
+    sim = VehicleSim()
+    v = sim.spawn(JET, 5.0, 5.0, 20.0)
+    assert sim.drive(v.vehicle_id, 0.0, 1.0, world()) is False
+    assert (v.x, v.y) == (5.0, 5.0)
+
+
+def test_fixed_wing_airborne_auto_advances_each_tick():
+    sim = VehicleSim()
+    v = sim.spawn(JET, 5.0, 5.0, 20.0)
+    v.facing = 90.0  # face east (set directly: turn() is rate-clamped per call)
+    sim.step(1 / 20, world())
+    assert v.x == pytest.approx(5.0 + JET.speed / 20)
+    assert v.y == pytest.approx(5.0)  # facing 90 = east: no northward drift
+
+
+def test_fixed_wing_grounded_does_not_auto_advance():
+    sim = VehicleSim()
+    v = sim.spawn(JET, 5.0, 5.0, 0.0)
+    sim.step(1 / 20, world())
+    assert (v.x, v.y) == (5.0, 5.0)
+
+
+def test_step_ignores_hover_capable_and_destroyed_vehicles():
+    sim = VehicleSim()
+    heli = sim.spawn(HELI, 5.0, 5.0, 20.0)
+    jet = sim.spawn(JET, 50.0, 50.0, 20.0)
+    jet.apply_damage(1000.0)
+    sim.step(1 / 20, world())
+    assert (heli.x, heli.y) == (5.0, 5.0)
+    assert (jet.x, jet.y) == (50.0, 50.0)
+
+
+def test_air_path_blocked_by_wall_at_altitude():
+    sim = VehicleSim()
+    v = sim.spawn(HELI, 5.0, 9.5, 15.0)  # wall spans y 10-11, z 0-20
+    v.facing = 0.0  # north (set directly: turn() is rate-clamped per call)
+    assert sim.drive(v.vehicle_id, 0.0, 1.0, world(WALLED_MAP)) is False
+    assert v.y == 9.5
+    # But the same wall is passable above its top.
+    v.z = 25.0
+    assert sim.drive(v.vehicle_id, 0.0, 1.0, world(WALLED_MAP)) is True
+
+
+def test_air_path_blocked_by_rising_terrain():
+    sim = VehicleSim()
+    v = sim.spawn(HELI, 99.5, 100.0, 10.0)
+    v.facing = 90.0  # east, toward the 20-high mesa (set directly; see above)
+    assert sim.drive(v.vehicle_id, 1.0, 0.0, world(RISE_MAP)) is False
+    assert v.x == 99.5
+
+
+def test_occupied_air_vehicle_moves_its_crew_through_climb():
+    sim = VehicleSim()
+    v = sim.spawn(HELI, 5.0, 5.0, 0.0)
+    w = world()
+    pilot = w.spawn()
+    v.occupants["driver"] = pilot.entity_id
+    sim.drive(v.vehicle_id, 0.0, 0.0, w, dz=1.0)
+    assert pilot.z == pytest.approx(CLIMB_STEP)
+
+
+def test_air_configs_round_trip_through_the_real_roster():
+    roster = registry()
+    heli = roster.vehicle("voss_attack_helicopter")
+    assert heli.terrain == "air"
+    assert heli.fixed_wing is False
+    assert (heli.min_altitude, heli.max_altitude, heli.climb_rate) == (4.0, 45.0, 7.0)
+    assert heli.mounted_weapon_id == "roskam_m240"
+    jet = roster.vehicle("ostmark_attack_jet")
+    assert jet.terrain == "air"
+    assert jet.fixed_wing is True
+    assert (jet.min_altitude, jet.max_altitude, jet.climb_rate) == (8.0, 60.0, 9.0)
+    assert jet.turreted is False  # fixed forward gun: strafing runs
+    assert jet.weapon_seat == "driver"

@@ -53,3 +53,13 @@ def test_engine_construction_fails_clearly_when_fmod_unavailable():
 
     with pytest.raises(RuntimeError, match="pyfmodex/fmod.dll not available"):
         AudioEngine()
+
+
+def test_vehicle_category_rolls_off_far_beyond_movement():
+    # A vehicle has to be audible from far outside footstep range -- the
+    # distant engine noise of an approaching tank (and especially a jet)
+    # is the awareness cue, which is why VEHICLE is its own bus rather
+    # than piggybacking on MOVEMENT (Phase 2.5).
+    rolloff = DEFAULT_ROLLOFF
+    assert rolloff[SoundCategory.VEHICLE].max_distance > rolloff[SoundCategory.COMBAT].max_distance
+    assert rolloff[SoundCategory.VEHICLE].max_distance > rolloff[SoundCategory.MOVEMENT].max_distance

@@ -525,3 +525,42 @@ def test_an_explosion_is_heard_even_when_its_thrower_is_out_of_range():
 
     distant = {**explosion, "x": 500.0, "y": 500.0}
     assert not server._event_visible_to(distant, viewer, visible_ids=set())
+
+
+def test_exiting_an_airborne_vehicle_leaves_the_pilot_falling():
+    # z rides the vehicle's; without the airborne handoff a mid-air exit
+    # stranded the player floating at altitude (Phase 2.5 found it).
+    server = make_server()
+    heli_config = server.content.vehicle("voss_attack_helicopter")
+    vehicle = server.vehicles.spawn(heli_config, 35.0, 35.0, 0.0)
+    entity = server.world.spawn()
+    vehicle.occupants["driver"] = entity.entity_id
+    entity.vehicle_id = vehicle.vehicle_id
+    entity.seat = "driver"
+    entity.x, entity.y, entity.z = vehicle.x, vehicle.y, 30.0
+
+    server._handle_exit_vehicle(entity.entity_id)
+    assert entity.vehicle_id is None
+    assert entity.airborne  # falling, not frozen at 30 units up
+    for _ in range(200):  # ...and actually comes down (~4.5s of ticks)
+        server.world.gravity_tick(1 / 20)
+        if not entity.airborne:
+            break
+    assert entity.airborne is False
+    assert entity.z == 0.0
+
+
+def test_a_destroyed_vehicle_ejects_its_crew_into_a_fall():
+    server = make_server()
+    heli_config = server.content.vehicle("voss_attack_helicopter")
+    vehicle = server.vehicles.spawn(heli_config, 35.0, 35.0, 0.0)
+    entity = server.world.spawn()
+    vehicle.occupants["driver"] = entity.entity_id
+    entity.vehicle_id = vehicle.vehicle_id
+    entity.seat = "driver"
+    entity.x, entity.y, entity.z = vehicle.x, vehicle.y, 30.0
+
+    vehicle.apply_damage(10_000.0)
+    assert vehicle.destroyed
+    server._vacate_seat(entity)
+    assert entity.airborne

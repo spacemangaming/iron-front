@@ -995,7 +995,7 @@ class TestVehicles:
         session.process_message(state)
         session.engine.play.assert_called_once_with(
             str(session.sounds_dir / "buggy_destroyed.wav"),
-            SoundCategory.COMBAT,
+            SoundCategory.VEHICLE,
             position=(12.0, 8.0, 0.0),
             loop=False,
         )
@@ -1043,13 +1043,64 @@ class TestVehicles:
         sound = session._sound_for_vehicle(
             {"vehicle_type": "voss_scout_buggy", "destroyed": False}
         )
-        assert sound == (str(session.sounds_dir / "buggy_engine.wav"), SoundCategory.MOVEMENT)
+        assert sound == (str(session.sounds_dir / "buggy_engine.wav"), SoundCategory.VEHICLE)
 
     def test_sound_for_vehicle_is_silent_once_destroyed(self, session):
         sound = session._sound_for_vehicle(
             {"vehicle_type": "voss_scout_buggy", "destroyed": True}
         )
         assert sound is None
+
+    def test_took_off_for_own_vehicle_is_spoken(self, session):
+        session.own.vehicle_id = 9
+        session.process_message(
+            StateDelta(entities=[], events=[{"type": "took_off", "vehicle_id": 9, "x": 5.0, "y": 5.0, "z": 4.0}])
+        )
+        spoken = session.speech.output.call_args[0][0]
+        assert spoken == "Airborne."
+
+    def test_took_off_for_someone_elses_vehicle_is_not_spoken(self, session):
+        session.process_message(
+            StateDelta(entities=[], events=[{"type": "took_off", "vehicle_id": 3, "x": 50.0, "y": 50.0, "z": 4.0}])
+        )
+        session.speech.output.assert_not_called()
+
+    def test_landing_is_spoken(self, session):
+        session.own.vehicle_id = 9
+        session.process_message(
+            StateDelta(entities=[], events=[{"type": "landed", "vehicle_id": 9, "x": 5.0, "y": 5.0, "z": 0.0}])
+        )
+        assert session.speech.output.call_args[0][0] == "Landed."
+
+    def test_engine_pitch_estimates_velocity_between_deltas(self, session):
+        first = StateDelta(
+            entities=[], vehicles=[{"id": 9, "vehicle_type": "voss_scout_buggy", "x": 0.0, "y": 0.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "destroyed": False}]
+        )
+        session.process_message(first)
+        assert session._vehicle_velocity[9] == (0.0, 0.0, 0.0)  # no previous position yet
+        session.process_message(
+            StateDelta(
+                entities=[],
+                vehicles=[{"id": 9, "vehicle_type": "voss_scout_buggy", "x": 3.0, "y": 4.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "destroyed": False}],
+            )
+        )
+        vx, vy, vz = session._vehicle_velocity[9]
+        # 5 world units in one StateDelta; the wall-clock dt is tiny in a
+        # test, so just check the direction and that magnitude is positive.
+        assert vy > 0 and vx > 0 and vz == 0
+
+    def test_own_velocity_estimates_from_state_deltas(self, session):
+        session.process_message(StateDelta(entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}]))
+        assert session._own_velocity == (0.0, 0.0, 0.0)
+        session.process_message(StateDelta(entities=[{"id": 1, "x": 5.0, "y": 9.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}]))
+        assert session._own_velocity[1] > 0  # moved north (+y)
+
+    def test_sound_path_uses_the_pack_when_one_is_attached(self, session):
+        from iron_front.common.soundpack import PACK_URI_PREFIX
+
+        assert session._sound_path("gun.ogg") == str(session.sounds_dir / "gun.ogg")
+        session.sound_pack = object()
+        assert session._sound_path("gun.ogg") == f"{PACK_URI_PREFIX}gun.ogg"
 
 
 def test_cleanup_closes_the_connection(session):
@@ -1212,3 +1263,36 @@ def test_explosion_playback_error_does_not_raise(session):
         ]
     )
     session.process_message(state)  # must not raise
+
+
+def test_took_off_plays_the_mapped_start_sound_for_everyone(session):
+    session.engine = MagicMock()
+    session.sound_registry.resolve_vehicle_sound = (
+        lambda vehicle_id, event, rng=None: "heli_start.ogg"
+        if (vehicle_id, event) == ("voss_attack_helicopter", "start")
+        else None
+    )
+    session.vehicles = {
+        9: {"id": 9, "vehicle_type": "voss_attack_helicopter", "x": 5.0, "y": 5.0, "z": 0.0}
+    }
+    session.process_message(
+        StateDelta(
+            entities=[],
+            vehicles=session.vehicles.values(),
+            events=[{"type": "took_off", "vehicle_id": 9, "x": 5.0, "y": 5.0, "z": 4.0}],
+        )
+    )
+    args, kwargs = session.engine.play.call_args
+    assert args[0] == str(session.sounds_dir / "heli_start.ogg")
+    assert args[1] == SoundCategory.VEHICLE
+    assert kwargs["position"] == (5.0, 5.0, 4.0)
+
+
+def test_took_off_without_a_start_mapping_stays_quiet_but_speaks_to_the_pilot(session):
+    session.engine = MagicMock()
+    session.own.vehicle_id = 9
+    session.process_message(
+        StateDelta(entities=[], events=[{"type": "took_off", "vehicle_id": 9, "x": 5.0, "y": 5.0, "z": 4.0}])
+    )
+    session.engine.play.assert_not_called()  # buggy maps no start sound
+    assert session.speech.output.call_args[0][0] == "Airborne."

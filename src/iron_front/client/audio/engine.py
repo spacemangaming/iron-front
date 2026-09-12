@@ -47,6 +47,13 @@ class SoundCategory(StrEnum):
     AMBIENCE = "ambience"
     UI = "ui"
     VOICE = "voice"
+    VEHICLE = "vehicle"
+    """Vehicle engine loops and destruction (Phase 2.5). Split from
+    MOVEMENT -- which vehicle sounds originally piggybacked on -- because
+    a vehicle has to be audible from far outside footstep range: the
+    distant engine noise of an approaching tank, and especially a jet,
+    IS the awareness cue (README §7c calls fixed-wing the hardest
+    accessibility case). A footstep-scale rolloff can't serve both."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +71,7 @@ DEFAULT_ROLLOFF: dict[SoundCategory, Rolloff] = {
     SoundCategory.AMBIENCE: Rolloff(min_distance=5.0, max_distance=60.0),
     SoundCategory.UI: Rolloff(min_distance=1.0, max_distance=1.0),  # non-positional
     SoundCategory.VOICE: Rolloff(min_distance=1.0, max_distance=40.0),
+    SoundCategory.VEHICLE: Rolloff(min_distance=10.0, max_distance=250.0),
 }
 
 
@@ -131,11 +139,22 @@ class AudioEngine:
         self.system.update()
 
     def set_listener_position(
-        self, x: float, y: float, z: float, facing_deg: float = 0.0
+        self,
+        x: float,
+        y: float,
+        z: float,
+        facing_deg: float = 0.0,
+        velocity: tuple[float, float, float] | None = None,
     ) -> None:
+        """`velocity` (world units/second) feeds FMOD's doppler -- without
+        it a jet flyby is a static pan+volume fade; with it, the rising
+        pitch as it closes and the drop as it passes are the strongest
+        single distance/speed cue an aircraft has."""
         forward = listener_forward_vector(facing_deg)
         listener = self.system.listener(0)
         listener.position = [x, y, z]
+        if velocity is not None:
+            listener.velocity = list(velocity)
         listener.set_orientation(forward=list(forward), up=[0.0, 0.0, 1.0])
 
     def load_sound(self, path: str | Path, stream: bool = False) -> Any:
@@ -154,6 +173,7 @@ class AudioEngine:
         position: tuple[float, float, float] | None = None,
         loop: bool = False,
         stream: bool = False,
+        velocity: tuple[float, float, float] | None = None,
     ) -> Any:
         sound = self.load_sound(path, stream=stream)
         if loop:
@@ -164,6 +184,8 @@ class AudioEngine:
         if position is not None:
             channel.mode = MODE.THREED
             channel.position = list(position)
+            if velocity is not None:
+                channel.velocity = list(velocity)
             rolloff = DEFAULT_ROLLOFF[category]
             channel.min_distance = rolloff.min_distance
             channel.max_distance = rolloff.max_distance

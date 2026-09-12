@@ -85,3 +85,10 @@ def test_all_default_bindings_have_a_pygame_mapping():
     mapped_names = set(PYGAME_KEY_TO_NAME.values()) | set(PYGAME_MODIFIER_KEY_TO_NAME.values())
     for action, key in DEFAULT_BINDINGS.items():
         assert key in mapped_names, f"{action} is bound to {key!r}, which no pygame key maps to"
+
+
+def test_page_up_and_page_down_map_to_climb_key_names():
+    assert key_name_for_event(pygame.K_PAGEUP) == "pageup"
+    assert key_name_for_event(pygame.K_PAGEDOWN) == "pagedown"
+    held = held_key_names(FakePressed({pygame.K_PAGEUP}))
+    assert "pageup" in held

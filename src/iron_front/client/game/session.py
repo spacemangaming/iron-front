@@ -42,6 +42,7 @@ from iron_front.common.mapformat import MapData, parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.common.smoke import occlusion_between
 from iron_front.common.soundmap import SoundRegistry
+from iron_front.common.soundpack import PACK_URI_PREFIX, SoundPack
 
 # Same reasoning as map_data below: the weapon roster is shared static
 # content, read directly off disk rather than synced over the network,
@@ -178,6 +179,7 @@ class GameSession:
         weapon_registry: dict[str, WeaponConfig] | None = None,
         default_weapon_id: str = "grenner_p9",
         vehicle_registry: dict[str, VehicleConfig] | None = None,
+        sound_pack: SoundPack | None = None,
     ) -> None:
         self.network = network
         self.reader = reader
@@ -188,6 +190,11 @@ class GameSession:
         self.speech = speech
         self.map_data = map_data
         self.sounds_dir = sounds_dir
+        self.sound_pack = sound_pack
+        """The sealed sound archive (Phase 2.7), when one is available --
+        every mapped filename then plays from `ifp://<name>` through
+        FMOD's file callbacks instead of from the raw sounds/ directory.
+        None on dev boxes running unpacked."""
         self.sound_registry = sound_registry or SoundRegistry()
         self.weapon_registry: dict[str, WeaponConfig] = weapon_registry or {}
         self.current_weapon_id = default_weapon_id
@@ -197,12 +204,25 @@ class GameSession:
         self.entities: dict[int, dict] = {}
         self.smoke: list[dict] = []
         self.vehicles: dict[int, dict] = {}
-        self._vehicle_motion: dict[int, tuple[float, float, float]] = {}
-        """vehicle_id -> (x, y, monotonic time last seen), for estimating
-        ground speed between StateDeltas -- the protocol carries position,
-        not velocity, so this is a simple distance-over-wall-clock-time
-        proxy, recomputed each time self.vehicles is replaced."""
+        self._vehicle_motion: dict[int, tuple[float, float, float, float]] = {}
+        """vehicle_id -> (x, y, z, monotonic time last seen), for estimating
+        velocity between StateDeltas -- the protocol carries position,
+        not velocity, so this is a simple displacement-over-wall-clock-time
+        proxy, recomputed each time self.vehicles is replaced. Velocity
+        feeds FMOD's doppler (a flyby's rising/falling pitch) as well as
+        the speed-based engine pitch."""
         self._vehicle_pitch: dict[int, float] = {}
+        self._vehicle_velocity: dict[int, tuple[float, float, float]] = {}
+        """Estimated velocity (units/second) per vehicle, from the same
+        StateDelta-to-StateDelta displacement as _vehicle_pitch."""
+        self._own_motion: tuple[float, float, float, float] | None = None
+        """Own (x, y, z, time) as of the last StateDelta, for estimating
+        the listener's own velocity -- doppler is a *relative* velocity
+        effect; flying past a stationary source in a vehicle should sound
+        exactly as pitch-shifted as the source flying past you."""
+        self._own_velocity: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        """Estimated own velocity (units/second), stationary until the
+        second StateDelta gives us a displacement to diff against."""
         self.incoming: queue.Queue = queue.Queue()
         self.engine: AudioEngine | None = None
         self.pool: SoundPool | None = None
@@ -254,6 +274,16 @@ class GameSession:
             self._update_vehicle_engine_pitch()
             own = self.entities.get(self.own.entity_id)
             if own is not None:
+                now = time.monotonic()
+                if self._own_motion is not None:
+                    prev_x, prev_y, prev_z, prev_t = self._own_motion
+                    dt = max(now - prev_t, 1e-6)
+                    self._own_velocity = (
+                        (own["x"] - prev_x) / dt,
+                        (own["y"] - prev_y) / dt,
+                        (own["z"] - prev_z) / dt,
+                    )
+                self._own_motion = (own["x"], own["y"], own["z"], now)
                 self.own.x, self.own.y, self.own.z = own["x"], own["y"], own["z"]
                 self.own.facing = own["facing"]
                 self.own.hp = own["hp"]
@@ -286,6 +316,10 @@ class GameSession:
             self._handle_switched_seat(event)
         elif etype == "vehicle_destroyed":
             self._handle_vehicle_destroyed(event)
+        elif etype == "took_off":
+            self._handle_took_off(event)
+        elif etype == "landed":
+            self._handle_landed(event)
         elif etype == "stunned":
             self._handle_stunned(event)
         elif etype == "resupplied":
@@ -305,7 +339,7 @@ class GameSession:
 
     def _play_positioned_one_shot(
         self,
-        path: Path,
+        path: str | Path,
         category: SoundCategory,
         position: tuple[float, float, float],
         label: str,
@@ -341,7 +375,7 @@ class GameSession:
             log.warning("no footstep sound mapped for tiletype %r", tiletype)
             return
         self._play_positioned_one_shot(
-            self.sounds_dir / filename,
+            self._sound_path(filename),
             SoundCategory.MOVEMENT,
             (entity["x"], entity["y"], entity["z"]),
             "footstep",
@@ -357,7 +391,7 @@ class GameSession:
             log.warning("no fire sound mapped for weapon_id %r", weapon_id)
             return
         self._play_positioned_one_shot(
-            self.sounds_dir / filename,
+            self._sound_path(filename),
             SoundCategory.COMBAT,
             (shooter["x"], shooter["y"], shooter["z"]),
             "gunshot",
@@ -397,7 +431,7 @@ class GameSession:
             log.warning("no %s sound mapped for weapon_id %r", key, weapon_id)
             return
         self._play_positioned_one_shot(
-            self.sounds_dir / filename, category, position, f"weapon {key}"
+            self._sound_path(filename), category, position, f"weapon {key}"
         )
 
     def _play_explosion(self, event: dict) -> None:
@@ -423,7 +457,7 @@ class GameSession:
             log.warning("no explosion sound mapped for weapon_id %r", weapon_id)
             return
         self._play_positioned_one_shot(
-            self.sounds_dir / filename, SoundCategory.COMBAT, position, "explosion"
+            self._sound_path(filename), SoundCategory.COMBAT, position, "explosion"
         )
 
     def _vehicle_label(self, vehicle_type: str) -> str:
@@ -462,24 +496,64 @@ class GameSession:
         if filename is None or position is None:
             return
         self._play_positioned_one_shot(
-            self.sounds_dir / filename, SoundCategory.COMBAT, position, "vehicle destroyed"
+            self._sound_path(filename), SoundCategory.VEHICLE, position, "vehicle destroyed"
         )
 
+    def _handle_took_off(self, event: dict) -> None:
+        """Two audiences. Nearby players get the positioned `start` sound
+        a vehicle maps for takeoff (the rotor spinning up from idle is
+        the everyone-else cue; most vehicles have no distinct asset, so
+        the mapping is optional). Occupants additionally get it *said* --
+        a pilot can't see the wheels leave the ground, and engine pitch
+        at takeoff is a gradual change, not a statement. For a fixed-wing
+        the announcement doubles as the handoff cue: from here on the
+        aircraft flies itself forward and the keys that matter are climb
+        and turn."""
+        position = _event_position(event)
+        filename = self.sound_registry.resolve_vehicle_sound(
+            self._vehicle_type_of(event.get("vehicle_id")), "start"
+        )
+        if filename is not None and position is not None:
+            self._play_positioned_one_shot(
+                self._sound_path(filename), SoundCategory.VEHICLE, position, "vehicle takeoff"
+            )
+        if event.get("vehicle_id") != self.own.vehicle_id:
+            return
+        self._speak("Airborne.", Priority.NORMAL)
+
+    def _vehicle_type_of(self, vehicle_id: int | None) -> str:
+        vehicle = self.vehicles.get(vehicle_id) if vehicle_id is not None else None
+        return (vehicle or {}).get("vehicle_type") or "default"
+
+    def _handle_landed(self, event: dict) -> None:
+        if event.get("vehicle_id") != self.own.vehicle_id:
+            return
+        self._speak("Landed.", Priority.NORMAL)
+
     def _update_vehicle_engine_pitch(self) -> None:
-        """Recompute each known vehicle's engine pitch from how far it
-        moved since the last StateDelta, relative to its own top speed --
-        called once per StateDelta (not once per frame: between two
-        StateDeltas self.vehicles doesn't change, so a per-frame version
-        would see near-zero elapsed distance and flicker back to idle)."""
+        """Recompute each known vehicle's engine pitch and velocity from
+        how far it moved since the last StateDelta, relative to its own
+        top speed -- called once per StateDelta (not once per frame:
+        between two StateDeltas self.vehicles doesn't change, so a
+        per-frame version would see near-zero elapsed distance and
+        flicker back to idle)."""
         now = time.monotonic()
-        new_motion: dict[int, tuple[float, float, float]] = {}
+        new_motion: dict[int, tuple[float, float, float, float]] = {}
         new_pitch: dict[int, float] = {}
+        new_velocity: dict[int, tuple[float, float, float]] = {}
         for vehicle_id, vehicle in self.vehicles.items():
             fraction = 0.0
+            velocity = (0.0, 0.0, 0.0)
             prev = self._vehicle_motion.get(vehicle_id)
             if prev is not None:
-                prev_x, prev_y, prev_t = prev
+                prev_x, prev_y, prev_z, prev_t = prev
                 dt = max(now - prev_t, 1e-6)
+                displacement = (
+                    (vehicle["x"] - prev_x) / dt,
+                    (vehicle["y"] - prev_y) / dt,
+                    (vehicle["z"] - prev_z) / dt,
+                )
+                velocity = displacement
                 distance = math.dist((prev_x, prev_y), (vehicle["x"], vehicle["y"]))
                 config = self.vehicle_registry.get(vehicle.get("vehicle_type") or "")
                 max_speed = config.speed if config is not None else 0.0
@@ -488,9 +562,11 @@ class GameSession:
             new_pitch[vehicle_id] = ENGINE_PITCH_IDLE + fraction * (
                 ENGINE_PITCH_MOVING_MAX - ENGINE_PITCH_IDLE
             )
-            new_motion[vehicle_id] = (vehicle["x"], vehicle["y"], now)
+            new_velocity[vehicle_id] = velocity
+            new_motion[vehicle_id] = (vehicle["x"], vehicle["y"], vehicle["z"], now)
         self._vehicle_motion = new_motion
         self._vehicle_pitch = new_pitch
+        self._vehicle_velocity = new_velocity
 
     def _sound_for_vehicle(self, vehicle: dict) -> tuple[str, SoundCategory] | None:
         """The continuous engine loop for one vehicle, or None for
@@ -502,7 +578,16 @@ class GameSession:
         )
         if filename is None:
             return None
-        return str(self.sounds_dir / filename), SoundCategory.MOVEMENT
+        return self._sound_path(filename), SoundCategory.VEHICLE
+
+    def _sound_path(self, filename: str) -> str:
+        """Where a mapped sound filename plays from. Either the packed
+        archive (Phase 2.7 -- an in-memory seal, never unpacked to disk)
+        or the raw sounds/ directory when no pack is available (dev boxes;
+        the library isn't shipped raw)."""
+        if self.sound_pack is not None:
+            return f"{PACK_URI_PREFIX}{filename}"
+        return str(self.sounds_dir / filename)
 
     def _handle_stunned(self, event: dict) -> None:
         """A flash-stun has to be *heard*, not seen.
@@ -589,7 +674,7 @@ class GameSession:
         if self.engine is None:
             return
         try:
-            self.engine.play(str(self.sounds_dir / filename), SoundCategory.UI, loop=False)
+            self.engine.play(self._sound_path(filename), SoundCategory.UI, loop=False)
         except Exception:
             log.warning("could not play %s sound", label, exc_info=True)
 
@@ -903,6 +988,7 @@ class GameSession:
     # -- main loop ------------------------------------------------------
 
     def run(self) -> None:
+        from iron_front.client.audio.pack_file_system import open_server_from_env
         from iron_front.client.dll_bootstrap import bootstrap
 
         bootstrap()
@@ -914,6 +1000,22 @@ class GameSession:
         self.engine = AudioEngine()
         self.engine.init()
         self.pool = SoundPool(self.engine)
+
+        # The sealed library (Phase 2.7), when configured -- file I/O is
+        # rerouted so `ifp://<entry>` paths decrypt straight out of the
+        # archive; everything else falls through to disk unchanged.
+        # self.sound_pack is set alongside so every mapped filename is
+        # *addressed* as a pack URI too (see _sound_path) -- addressing
+        # and serving flip together or not at all.
+        pack_server = open_server_from_env()
+        if pack_server is not None:
+            self.sound_pack = pack_server.pack
+            pack_server.attach(self.engine.system)
+            log.info(
+                "playing sounds from archive %s (%d entries)",
+                pack_server.pack.path,
+                len(pack_server.pack),
+            )
 
         self.start_networking()
         self._running = True
@@ -938,11 +1040,21 @@ class GameSession:
                     last_move_send = now
 
                 self.engine.set_listener_position(
-                    self.own.x, self.own.y, self.own.z, facing_deg=self.own.facing
+                    self.own.x,
+                    self.own.y,
+                    self.own.z,
+                    facing_deg=self.own.facing,
+                    velocity=self._own_velocity,
                 )
                 self.engine.update()
                 sync_ambience(
-                    self.pool, self.map_data, self.own.x, self.own.y, self.own.z, self.sounds_dir
+                    self.pool,
+                    self.map_data,
+                    self.own.x,
+                    self.own.y,
+                    self.own.z,
+                    self.sounds_dir,
+                    path_for=self._sound_path,
                 )
                 # sync_entity_sounds keys pooled channels by "entity:<id>"
                 # -- fine today since it has no other caller, but if a
@@ -957,6 +1069,7 @@ class GameSession:
                         f"{ENTITY_KEY_PREFIX}{vehicle_id}",
                         volume=ENGINE_VOLUME,
                         pitch=self._vehicle_pitch.get(vehicle_id, ENGINE_PITCH_IDLE),
+                        velocity=self._vehicle_velocity.get(vehicle_id),
                     )
 
                 clock.tick(FRAME_RATE)

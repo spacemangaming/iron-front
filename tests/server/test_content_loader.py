@@ -381,14 +381,71 @@ def test_vehicle_turreted_with_mounted_weapon_is_accepted():
 
 
 def test_vehicle_unknown_terrain_is_rejected():
-    data = {**VALID_VEHICLE, "terrain": "air"}
+    # "air" used to be the unknown-terrain example here; it's a real
+    # terrain since Phase 2.5, so the negative case moved to a name that
+    # will stay meaningless.
+    data = {**VALID_VEHICLE, "terrain": "lava"}
     errors = validate_vehicle_data(data, "test")
-    assert any("unknown terrain 'air'" in e for e in errors)
+    assert any("unknown terrain 'lava'" in e for e in errors)
 
 
 def test_vehicle_water_terrain_is_accepted():
     data = {**VALID_VEHICLE, "terrain": "water"}
     assert validate_vehicle_data(data, "test") == []
+
+
+# --- air vehicles (Phase 2.5) ----------------------------------------------
+
+
+def _air_vehicle(**overrides):
+    data = {
+        **VALID_VEHICLE,
+        "terrain": "air",
+        "fixed_wing": False,
+        "min_altitude": 4,
+        "max_altitude": 45,
+        "climb_rate": 7,
+    }
+    data.update(overrides)
+    return data
+
+
+def test_air_vehicle_with_all_fields_is_accepted():
+    assert validate_vehicle_data(_air_vehicle(), "test") == []
+
+
+def test_air_vehicle_missing_climb_fields_is_rejected():
+    for key in ("min_altitude", "max_altitude", "climb_rate"):
+        data = {k: v for k, v in _air_vehicle().items() if k != key}
+        errors = validate_vehicle_data(data, "test")
+        assert any(f"terrain 'air' requires {key}" in e for e in errors), key
+
+
+def test_air_vehicle_altitudes_must_stack():
+    errors = validate_vehicle_data(_air_vehicle(min_altitude=50, max_altitude=45), "test")
+    assert any("max_altitude (45) must be above min_altitude (50)" in e for e in errors)
+
+
+def test_air_vehicle_min_altitude_must_be_positive():
+    errors = validate_vehicle_data(_air_vehicle(min_altitude=0), "test")
+    assert any("min_altitude must be > 0" in e for e in errors)
+
+
+def test_air_vehicle_climb_rate_must_be_positive():
+    errors = validate_vehicle_data(_air_vehicle(climb_rate=0), "test")
+    assert any("climb_rate must be > 0" in e for e in errors)
+
+
+def test_altitude_fields_are_air_only():
+    for key in ("min_altitude", "max_altitude", "climb_rate"):
+        data = {**VALID_VEHICLE, key: 10}
+        errors = validate_vehicle_data(data, "test")
+        assert any(f"{key} is only meaningful on a terrain 'air' vehicle" in e for e in errors), key
+
+
+def test_fixed_wing_is_air_only():
+    errors = validate_vehicle_data({**VALID_VEHICLE, "fixed_wing": True}, "test")
+    assert any("fixed_wing is only meaningful on a terrain 'air' vehicle" in e for e in errors)
 
 
 def test_ships_vehicle_content_loads_clean():

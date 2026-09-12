@@ -11,6 +11,8 @@ follow-up, not wired in yet.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from iron_front.client.ui.keymap import Action, KeyMap
 from iron_front.common.protocol import Intent
 from iron_front.common.rotation import move as rotate_move
@@ -48,7 +50,14 @@ def move_intent_for_held_keys(
     single move vector via common.rotation.move at 0/90/180/270 offsets
     from current facing, so "forward" always means forward regardless of
     which way the player is looking. Holding the sprint modifier scales
-    the step by common.tuning.SPRINT_SPEED_MULTIPLIER."""
+    the step by common.tuning.SPRINT_SPEED_MULTIPLIER.
+
+    On foot the climb/descend keys do nothing (a pure-vertical dz with no
+    horizontal component is ignored like any other zero move, and the
+    server's walking sim has no vertical intent to apply). Piloting an
+    air vehicle (Phase 2.5), they ride along in the same intent as `dz`
+    -- one poller, one wire format; the server routes dz to the vehicle's
+    climb_rate only from the driver's seat."""
     dx = dy = 0.0
     for action, turn_offset in (
         (Action.MOVE_FORWARD, 0),
@@ -62,11 +71,17 @@ def move_intent_for_held_keys(
             dx += step.x
             dy += step.y
 
+    dz = 0
+    if _held(keymap, Action.CLIMB, held_keys):
+        dz += 1
+    if _held(keymap, Action.DESCEND, held_keys):
+        dz -= 1
+
     # opposing keys (e.g. forward+backward) should fully cancel, but
     # sin/cos of exactly-opposite angles leaves floating-point noise
     # (~1e-16) rather than an exact zero -- an epsilon avoids emitting a
     # spurious near-zero move intent every frame both are held.
-    if abs(dx) <= 1e-9 and abs(dy) <= 1e-9:
+    if abs(dx) <= 1e-9 and abs(dy) <= 1e-9 and dz == 0:
         return None
 
     dx *= MOVE_STEP_SIZE
@@ -77,7 +92,15 @@ def move_intent_for_held_keys(
         dx *= SPRINT_SPEED_MULTIPLIER
         dy *= SPRINT_SPEED_MULTIPLIER
 
-    return Intent(kind="move", data={"dx": dx, "dy": dy, "sprint": sprinting})
+    data: dict[str, Any] = {"dx": dx, "dy": dy, "sprint": sprinting}
+    if dz != 0:
+        data["dz"] = float(dz)
+    return Intent(kind="move", data=data)
+
+
+def _held(keymap: KeyMap, action: Action, held_keys: set[str]) -> bool:
+    key = keymap.key_for_action(action)
+    return key is not None and key in held_keys
 
 
 def intent_for_key_press(key: str, keymap: KeyMap, facing: float = 0.0) -> Intent | None:

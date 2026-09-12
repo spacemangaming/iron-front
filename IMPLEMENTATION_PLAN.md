@@ -203,10 +203,10 @@ and stats land in Postgres. Playtested with the screen reader on and the monitor
 | 2.3 | **Done (26 of 30 entries).** Full §7b roster authored as config — 3 pistols, 3 SMGs, 4 ARs, 3 shotguns, 2 LMGs, 2 marksman, 2 heavy, 3 melee, 2 throwables, 1 deployable — each with `category` (new schema field per §7), `display_name`, stats baselined on ZHA's roster, and fire/reload/empty/throw/explode sounds mapped to real assets. **Not a pure data task after all:** reload was unimplemented (keybind bound to `r`, no intent sent, no server handler), so every magazine-fed weapon ran dry permanently; wiring it end-to-end came first — see 2.3a. 134 roster tests guard the invariants (every weapon named/categorized, magazines can reload, each behavior class has its required sounds, no two weapons in one category share a fire sound) | ZHA weapon JSONs as stat baselines |
 | 2.3a | **Done.** Reload end-to-end: `reload` intent, server handler + completion tick, and the three cues a player can only get by ear — dry-fire `weapon_empty` (silence is indistinguishable from a weapon that just isn't firing), own reload start/finish spoken, and *other* players' reloads positional (says where they are and that they're briefly harmless). Cooldown stays silent since it self-corrects | — |
 | 2.3b | **Done — §7b roster complete at 30/30.** Deployables gained a `deployable_kind`: *mine* detonates on proximity, *cover* is inert geometry blocking shots **and** blasts, *resupply* refills a magazine via a new `interact` intent (`f`) and is consumed by use. Flash-stun applies a timed `stunned_until` gating combat intents while leaving movement and chat alone. Smoke (`common/smoke.py`) occludes by how much of the listener→source path crosses a cloud, applied through FMOD's own 3D occlusion. Its design constraints are tested, not just documented: occlusion is **capped below total** (hearing is the whole interface, so smoke degrades certainty and never removes signal), symmetric (cover costs you as much as it gives), path-based (a cloud you walked around does nothing), and non-stacking. Reverb occlusion stays at zero — damping the tail makes a room sound *smaller*, misleading when room size is a navigation cue. **Unverified on real hardware:** the FMOD `set_3d_occlusion` call itself needs a live listen | CoD `trap.py`, `shipment.py`; ZHA `entities/mine.py` |
-| 2.4 | Vehicles: movement profiles (ground/air/water), seats, mounted weapons reusing the weapon system | ZHA `entities/motor.py`, `bike.py` |
-| 2.5 | README §7c vehicle roster as config, incl. the hard case — fixed-wing audio design | — |
+| 2.4 | **Done.** Vehicles: movement profiles (ground/water/air), seats, mounted weapons reusing the weapon system | ZHA `entities/motor.py`, `bike.py` |
+| 2.5 | **Done.** §7c air roster: `voss_attack_helicopter` (hover-capable, turreted gunner seat) and `ostmark_attack_jet` (fixed-wing, fixed-forward M2HB for strafing runs), both `terrain: air` configs with `min/max_altitude` + `climb_rate` validated in the 2.1 loader. The fixed-wing model: an airborne wing always advances at cruise speed in the per-tick `VehicleSim.step()` — a jet passes whether you react or not, which is what makes a flyby a *timing problem you can hear* rather than a turret you hold a key for. Landing = descending through the wheels-off line (snap to surface, no hover band below it); `took_off`/`landed` events are spoken to the occupants. Audio: new `SoundCategory.VEHICLE` bus with a 250-unit rolloff (engine noise must carry far beyond footstep range — the distant turbine IS the awareness cue), and per-channel + listener **velocity feeds FMOD's doppler** (estimated from StateDelta displacement, since the wire carries position only) so a flyby rises in pitch as it closes and falls as it passes. Climb/descend on held PageUp/PageDown folded into the existing move intent as `dz`. Tuning note: speeds are set for the current 1u≈1m maps (see §6); a dedicated large air map is content work once the map-scale question has a final answer, no schema change needed. **Unverified on real hardware:** the doppler itself needs a live FMOD listen | — |
 | 2.6 | **Done.** `tools/validate_content.py` checks every referenced sound file exists in `sounds/`, every weapon has the sounds its behavior class needs (explosive needs `explode`, deployable needs `deploy`+`explode`, throwable needs `throw`), and every map's walkable surfaces and ambience files resolve. Weapon configs are validated through the 2.1 registry in the same pass. Exit code 1 on any problem, so it drops straight into CI and pre-pack; 12 tests cover the negative cases, since a validator that only passes on good content is worthless | ZHA `utils/packchecker.py`, `audio/sound_len_checker.py` |
-| 2.7 | `tools/pack_sounds.py` — `SFPv`-style archive **plus** the README §7a keyed obfuscation layer; FMOD loads from it via custom file callbacks, never unpacking to disk | ZHA `utils/pack_file.py`, `pack_sounds.py`, `unpack_sounds.py` |
+| 2.7 | **Done.** `common/soundpack.py` + `tools/pack_sounds.py`/`unpack_sounds.py`: the `IFP1` container — encrypted index *and* bodies, per-entry crc32, random-access keystream so FMOD's mid-file buffered reads cost two seeks and one hash, not a sequential decrypt. The client attaches `client/audio/pack_file_system.py` through FMOD's own `set_file_system` callbacks and plays `ifp://<entry>` straight out of the archive — never unpacked to disk — while non-pack paths fall through to the raw `sounds/` dir unchanged (dev boxes). The validator gained `--pack` mode (validate mappings against the archive), and the packer refuses to run without a key from the CLI/env — never the source tree, the exact mistake ZHA's packer made. Keystream-XOR chosen over AES (§6 decision below). **Unverified on real hardware:** the FMOD callback signatures (pyfmodex `FILE_*` prototypes, vendored 2.3.14 header) need a live load; the routing logic underneath is fully tested | ZHA `utils/pack_file.py`, `pack_sounds.py`, `unpack_sounds.py` |
 | 2.8 | **Superseded — the asset library doesn't follow a constructible convention.** Its real names are `fraggrenadeexplode.ogg`, `rocket_57mm_weap_fire1.wav`, `concrete14step3.ogg`. Rather than mass-renaming 5,300 files, `content/sounds/*.json` maps event key -> list of real filenames (multiple candidates per key, picked at random so a repeated action doesn't machine-gun one waveform), with a `_default` entry so a new weapon is audible rather than silent. 2.6 enforces the mapping instead of the packer enforcing names | README §6 |
 
 **Exit test:** adding a weapon means adding one JSON file and its sounds — zero code changes,
@@ -301,9 +301,17 @@ structured playtesting with screen-reader users before wider release.
   before Phase 3.
 - **Progression gating** — is the full roster available immediately, or unlocked by rank?
   Shapes `inventory` usage and Phase 4.1/4.2.
-- **Map scale/coordinate units** — ZHA maps are ~500×500 with 1 unit ≈ 1 metre. Keep that, or
-  go larger for vehicles (a jet crosses 500 units in seconds)? Affects Phase 1.2 and 2.5.
-- **Sound archive obfuscation** — XOR (fast) vs AES (stronger). Needed at Phase 2.7.
+- ~~**Map scale/coordinate units**~~ — **Decided (2026-09-12, with Phase 2.5):** keep ZHA's
+  convention — 1 unit ≈ 1 metre, compass degrees, z up. Aircraft speeds are tuned to be
+  *controllable* on current-scale maps in Tier 1; a dedicated large air-operations map is pure
+  content work later (a bigger `.map` needs no schema or vehicle-model change, which is the
+  point of keeping the model scale-free).
+- ~~**Sound archive obfuscation**~~ — **Decided (2026-09-12, with Phase 2.7):** keyed
+  keystream-XOR (sha256 counter blocks), not AES. Not a strength argument — a threat-model one:
+  these are our own sounds, the goal is casual-unextractable + single-file distribution, and the
+  audio read path needs small random-access decrypts (FMOD buffers a few KB at a time, per
+  playing sound), where AES-per-block latency buys nothing. Per-entry crc32 is what actually
+  catches corruption/wrong-key damage.
 - **NPCs/bots in the persistent world?** ZHA has a large `npc.py` and bot spawner; the README
   doesn't mention them. If yes, that's a Phase 4-sized addition.
 
@@ -320,20 +328,26 @@ structured playtesting with screen-reader users before wider release.
 
 ## 8. Immediate next actions
 
-Status as of 2026-08-21: **Phase 0 and Phase 1 (1.1–1.13) both complete**,
-all verified either by the automated test suite (337 tests) or live against
-real Windows hardware/NVDA/a running server. The first delivered milestone
-(playable vertical slice — login, walk, hear the world, shoot, die, respawn,
-now with chat) is met and exceeded (1.13 chat was pulled forward from
-Phase 4).
+Status as of 2026-09-12: **Phase 0, Phase 1 (1.1–1.13) and Phase 2 (2.1–2.8)
+all complete** — the content pipeline is closed out: the full §7b weapon
+roster (30) and §7c vehicle roster (6, including air) are data, validated by
+`tools/validate_content.py` and sealed into `sounds.dat` by
+`tools/pack_sounds.py`. Both §6 blockers under Phase 2 (map scale, archive
+obfuscation) are decided and recorded.
+
+Two items carry live-verification debt (same status as 2.3b's occlusion call
+at the time): the FMOD doppler path (2.5) and the `set_file_system` callback
+signatures against the vendored 2.3.14 DLL (2.7) — both need a real Windows
+box with the sound library; everything underneath them is unit-tested.
 
 Next up:
-1. Phase 2: content pipeline (full weapon/vehicle roster as data, sound
-   packing/validation at scale) — currently a single weapon and one map.
-2. Phase 3: scale-out (gateway/zone workers, load testing) — not needed
-   until concurrent player counts require it.
+1. Phase 3: scale-out (gateway/zone workers, interest-radius batching, load
+   testing) — not needed until concurrent player counts require it, and
+   **blocked on the target-player-count question (§6)**.
+2. Phase 4: progression & social (ranks/loadouts/squads/skills/chat polish) —
+   can start any time; unblocked.
 3. Rotate the leaked ZHA server key if it's ever live anywhere (§7, first row;
    confirmed dead/unused as of 2026-08-18, so not urgent).
-4. Answer the two questions blocking later work: target concurrent player
-   count (§6, blocks Phase 3), and map scale/coordinate units for vehicles
-   (§6, blocks Phase 2.5).
+4. Decide the remaining §6 questions when their phase nears: progression
+   gating (before Phase 4.1/4.2), target player count (before Phase 3),
+   NPCs/bots (Phase 4-sized if yes).
