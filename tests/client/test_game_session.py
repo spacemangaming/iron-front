@@ -11,7 +11,12 @@ import pygame
 import pytest
 
 from iron_front.client.audio.engine import SoundCategory
-from iron_front.client.game.session import ChatMode, GameSession
+from iron_front.client.game.session import (
+    ENGINE_PITCH_IDLE,
+    ENGINE_PITCH_MOVING_MAX,
+    ChatMode,
+    GameSession,
+)
 from iron_front.client.ui.keymap import KeyMap
 from iron_front.common.mapformat import parse_map
 from iron_front.common.protocol import Announce, StateDelta
@@ -1001,6 +1006,38 @@ class TestVehicles:
         )
         session.process_message(state)
         assert session.vehicles[9]["vehicle_type"] == "voss_scout_buggy"
+
+    def test_engine_pitch_starts_idle_for_a_newly_seen_vehicle(self, session):
+        state = StateDelta(
+            vehicles=[{"id": 9, "vehicle_type": "voss_scout_buggy", "x": 6.0, "y": 6.0, "z": 0.0}]
+        )
+        session.process_message(state)
+        assert session._vehicle_pitch[9] == ENGINE_PITCH_IDLE
+
+    def test_engine_pitch_rises_to_max_at_top_speed(self, session, monkeypatch):
+        times = iter([100.0, 101.0])  # 1 second apart
+        monkeypatch.setattr("iron_front.client.game.session.time.monotonic", lambda: next(times))
+        session.process_message(
+            StateDelta(
+                vehicles=[{"id": 9, "vehicle_type": "voss_scout_buggy", "x": 0.0, "y": 0.0, "z": 0.0}]
+            )
+        )
+        # voss_scout_buggy's config speed is 10.0 -- moving 10 units in 1
+        # second is exactly top speed, so fraction=1.0 -> max pitch.
+        session.process_message(
+            StateDelta(
+                vehicles=[{"id": 9, "vehicle_type": "voss_scout_buggy", "x": 0.0, "y": 10.0, "z": 0.0}]
+            )
+        )
+        assert session._vehicle_pitch[9] == pytest.approx(ENGINE_PITCH_MOVING_MAX)
+
+    def test_engine_pitch_stays_idle_when_stationary(self, session, monkeypatch):
+        times = iter([100.0, 101.0])
+        monkeypatch.setattr("iron_front.client.game.session.time.monotonic", lambda: next(times))
+        vehicle = {"id": 9, "vehicle_type": "voss_scout_buggy", "x": 5.0, "y": 5.0, "z": 0.0}
+        session.process_message(StateDelta(vehicles=[vehicle]))
+        session.process_message(StateDelta(vehicles=[dict(vehicle)]))
+        assert session._vehicle_pitch[9] == ENGINE_PITCH_IDLE
 
     def test_sound_for_vehicle_resolves_the_engine_loop(self, session):
         sound = session._sound_for_vehicle(

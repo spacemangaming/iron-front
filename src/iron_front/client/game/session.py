@@ -30,7 +30,7 @@ import pygame
 from iron_front.client.audio.ambience import sync_ambience
 from iron_front.client.audio.engine import AudioEngine, SoundCategory
 from iron_front.client.audio.pool import SoundPool
-from iron_front.client.audio.positioning import sync_entity_sounds
+from iron_front.client.audio.positioning import ENTITY_KEY_PREFIX, sync_entity_sounds
 from iron_front.client.game.awareness import describe_location, location_to_speech, radar_probe
 from iron_front.client.game.pygame_keys import held_key_names, key_name_for_event
 from iron_front.client.speech.tts import Priority, SpeechEngine
@@ -75,6 +75,23 @@ from this directory by filename for now."""
 
 
 LOW_HEALTH_THRESHOLD = 25.0
+
+ENGINE_VOLUME = 0.45
+"""Flat multiplier on a vehicle's engine loop. Its 3D position always
+coincides with the vehicle's own -- an occupant is always AT the emitter,
+inside SoundCategory.MOVEMENT's min_distance, so rolloff never attenuates
+it for the very player who hears it loudest. Complaint (2026-09-12): the
+tank's idle loop at full channel volume was uncomfortably loud to ride;
+this is a flat per-vehicle cut, not a rolloff change, since rolloff can't
+help a sound whose source and listener are the same point."""
+
+ENGINE_PITCH_IDLE = 1.0
+ENGINE_PITCH_MOVING_MAX = 1.3
+"""Engine pitch scales with how fast a vehicle is actually covering
+ground, relative to its own top speed (VehicleConfig.speed) -- README's
+audio-first design means speed has to be heard, not read off a HUD that
+doesn't exist here. 1.3 is a noticeable rise without turning the engine
+loop into a chipmunk."""
 
 IS_DEV_BUILD = not getattr(sys, "frozen", False)
 """True unless running from a PyInstaller-frozen executable (Phase 7
@@ -180,6 +197,12 @@ class GameSession:
         self.entities: dict[int, dict] = {}
         self.smoke: list[dict] = []
         self.vehicles: dict[int, dict] = {}
+        self._vehicle_motion: dict[int, tuple[float, float, float]] = {}
+        """vehicle_id -> (x, y, monotonic time last seen), for estimating
+        ground speed between StateDeltas -- the protocol carries position,
+        not velocity, so this is a simple distance-over-wall-clock-time
+        proxy, recomputed each time self.vehicles is replaced."""
+        self._vehicle_pitch: dict[int, float] = {}
         self.incoming: queue.Queue = queue.Queue()
         self.engine: AudioEngine | None = None
         self.pool: SoundPool | None = None
@@ -228,6 +251,7 @@ class GameSession:
             self.entities = {e["id"]: e for e in message.entities}
             self.smoke = message.smoke
             self.vehicles = {v["id"]: v for v in message.vehicles}
+            self._update_vehicle_engine_pitch()
             own = self.entities.get(self.own.entity_id)
             if own is not None:
                 self.own.x, self.own.y, self.own.z = own["x"], own["y"], own["z"]
@@ -440,6 +464,33 @@ class GameSession:
         self._play_positioned_one_shot(
             self.sounds_dir / filename, SoundCategory.COMBAT, position, "vehicle destroyed"
         )
+
+    def _update_vehicle_engine_pitch(self) -> None:
+        """Recompute each known vehicle's engine pitch from how far it
+        moved since the last StateDelta, relative to its own top speed --
+        called once per StateDelta (not once per frame: between two
+        StateDeltas self.vehicles doesn't change, so a per-frame version
+        would see near-zero elapsed distance and flicker back to idle)."""
+        now = time.monotonic()
+        new_motion: dict[int, tuple[float, float, float]] = {}
+        new_pitch: dict[int, float] = {}
+        for vehicle_id, vehicle in self.vehicles.items():
+            fraction = 0.0
+            prev = self._vehicle_motion.get(vehicle_id)
+            if prev is not None:
+                prev_x, prev_y, prev_t = prev
+                dt = max(now - prev_t, 1e-6)
+                distance = math.dist((prev_x, prev_y), (vehicle["x"], vehicle["y"]))
+                config = self.vehicle_registry.get(vehicle.get("vehicle_type") or "")
+                max_speed = config.speed if config is not None else 0.0
+                if max_speed > 0:
+                    fraction = min(1.0, (distance / dt) / max_speed)
+            new_pitch[vehicle_id] = ENGINE_PITCH_IDLE + fraction * (
+                ENGINE_PITCH_MOVING_MAX - ENGINE_PITCH_IDLE
+            )
+            new_motion[vehicle_id] = (vehicle["x"], vehicle["y"], now)
+        self._vehicle_motion = new_motion
+        self._vehicle_pitch = new_pitch
 
     def _sound_for_vehicle(self, vehicle: dict) -> tuple[str, SoundCategory] | None:
         """The continuous engine loop for one vehicle, or None for
@@ -899,6 +950,14 @@ class GameSession:
                 # instance ids (VehicleSim._next_id) and entity ids
                 # (World._next_id) are separate sequences that can collide.
                 sync_entity_sounds(self.pool, list(self.vehicles.values()), self._sound_for_vehicle)
+                for vehicle_id, vehicle in self.vehicles.items():
+                    if vehicle.get("destroyed"):
+                        continue
+                    self.pool.set_channel_params(
+                        f"{ENTITY_KEY_PREFIX}{vehicle_id}",
+                        volume=ENGINE_VOLUME,
+                        pitch=self._vehicle_pitch.get(vehicle_id, ENGINE_PITCH_IDLE),
+                    )
 
                 clock.tick(FRAME_RATE)
         finally:

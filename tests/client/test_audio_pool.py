@@ -103,6 +103,31 @@ def test_a_failed_key_is_not_retried_every_frame(fake_engine):
     fake_engine.play.assert_called_once()
 
 
+def test_set_channel_params_adjusts_volume_and_pitch(fake_engine):
+    pool = SoundPool(fake_engine)
+    pool.update_or_play("entity:9", "engine.wav", SoundCategory.MOVEMENT, (0, 0, 0))
+    channel = fake_engine.play.return_value
+    pool.set_channel_params("entity:9", volume=0.45, pitch=1.2)
+    assert channel.volume == 0.45
+    assert channel.pitch == 1.2
+
+
+def test_set_channel_params_partial_update_leaves_the_other_alone(fake_engine):
+    pool = SoundPool(fake_engine)
+    pool.update_or_play("entity:9", "engine.wav", SoundCategory.MOVEMENT, (0, 0, 0))
+    channel = fake_engine.play.return_value
+    pool.set_channel_params("entity:9", volume=0.45)
+    assert channel.volume == 0.45
+    pool.set_channel_params("entity:9", pitch=1.2)
+    assert channel.pitch == 1.2
+    assert channel.volume == 0.45  # untouched by the pitch-only call
+
+
+def test_set_channel_params_on_unknown_key_is_a_no_op(fake_engine):
+    pool = SoundPool(fake_engine)
+    pool.set_channel_params("nonexistent", volume=0.5, pitch=1.5)  # should not raise
+
+
 def test_a_different_key_is_still_attempted_after_another_key_fails(fake_engine):
     fake_engine.play.side_effect = [RuntimeError("FILE NOTFOUND"), MagicMock()]
     pool = SoundPool(fake_engine)

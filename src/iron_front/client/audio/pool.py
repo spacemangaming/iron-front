@@ -70,6 +70,20 @@ class SoundPool:
             channel=channel, category=category, last_touched=self._tick
         )
 
+    def set_channel_params(
+        self, key: str, *, volume: float | None = None, pitch: float | None = None
+    ) -> None:
+        """Adjust a currently-pooled channel's volume/pitch in place, e.g.
+        a vehicle engine loop's speed-dependent pitch -- a no-op if `key`
+        isn't currently playing (already stopped, or never started)."""
+        source = self._sources.get(key)
+        if source is None:
+            return
+        if volume is not None:
+            source.channel.volume = volume
+        if pitch is not None:
+            source.channel.pitch = pitch
+
     def stop(self, key: str) -> None:
         source = self._sources.pop(key, None)
         if source is not None:
