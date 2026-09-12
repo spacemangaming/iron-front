@@ -30,6 +30,8 @@ PYGAME_KEY_TO_NAME: dict[int, str] = {
     pygame.K_F4: "f4",
     pygame.K_F5: "f5",
     pygame.K_F6: "f6",
+    pygame.K_F7: "f7",
+    pygame.K_F8: "f8",
     pygame.K_PAGEUP: "pageup",
     pygame.K_PAGEDOWN: "pagedown",
 }

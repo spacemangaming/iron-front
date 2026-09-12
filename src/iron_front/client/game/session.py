@@ -702,7 +702,14 @@ class GameSession:
         elif announce.kind == "chat_error":
             self._play_ui_one_shot(CHAT_ERROR_SOUND, "chat_error")
             self._speak(announce.text, Priority.NORMAL)
-        elif announce.kind in ("auth_error", "online_players", "server_uptime"):
+        elif announce.kind in (
+            "auth_error",
+            "online_players",
+            "server_uptime",
+            "stats",
+            "leaderboard",
+            "rank_up",
+        ):
             self._speak(announce.text, Priority.NORMAL)
         elif announce.kind == "pong":
             sent_at = announce.data.get("sent_at")
@@ -763,6 +770,12 @@ class GameSession:
             return
         if action is Action.SERVER_UPTIME:
             self.send_intent(Intent(kind="server_uptime"))
+            return
+        if action is Action.MY_STATS:
+            self.send_intent(Intent(kind="stats"))
+            return
+        if action is Action.LEADERBOARD:
+            self.send_intent(Intent(kind="leaderboard"))
             return
         if action is Action.PING:
             self.send_intent(Intent(kind="ping", data={"sent_at": time.monotonic()}))

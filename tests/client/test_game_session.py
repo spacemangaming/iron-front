@@ -1103,6 +1103,38 @@ class TestVehicles:
         assert session._sound_path("gun.ogg") == f"{PACK_URI_PREFIX}gun.ogg"
 
 
+# --- progression announces (Phase 4.1) ---------------------------------------
+
+
+def test_stats_announce_is_spoken(session):
+    from iron_front.common.protocol import Announce
+
+    session._handle_announce(Announce(kind="stats", text="7 kills, 2 deaths."))
+    assert session.speech.output.call_args[0][0] == "7 kills, 2 deaths."
+
+
+def test_leaderboard_announce_is_spoken(session):
+    from iron_front.common.protocol import Announce
+
+    session._handle_announce(Announce(kind="leaderboard", text="Top players by kills: a 5."))
+    assert session.speech.output.call_args[0][0] == "Top players by kills: a 5."
+
+
+def test_rank_up_announce_is_spoken(session):
+    from iron_front.common.protocol import Announce
+
+    session._handle_announce(Announce(kind="rank_up", text="Promoted to Sergeant."))
+    assert session.speech.output.call_args[0][0] == "Promoted to Sergeant."
+
+
+def test_stats_and_leaderboard_keys_send_their_intents(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_F7)
+    assert session.send_intent.call_args[0][0].kind == "stats"
+    session.handle_keydown(pygame.K_F8)
+    assert session.send_intent.call_args[0][0].kind == "leaderboard"
+
+
 def test_cleanup_closes_the_connection(session):
     session._cleanup()  # pygame.quit() is safe to call without init()
     assert len(session.network.submitted) == 1

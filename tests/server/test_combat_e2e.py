@@ -7,7 +7,7 @@ import asyncio
 import uuid
 
 from iron_front.common.crypto import SecureChannel, read_secure_message, send_secure_message
-from iron_front.common.protocol import Intent, StateDelta
+from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.server.db.repo.players import PlayerRepo
 from iron_front.server.db.repo.stats import StatsRepo
 from iron_front.server.entity import EntityState
@@ -146,6 +146,77 @@ async def test_shot_fired_event_emitted_on_both_hit_and_miss(running_server, db_
         hit_shots = [ev for ev in hit_events if ev["type"] == "shot_fired"]
         assert len(hit_shots) == 1, "a landed hit must still emit shot_fired"
         assert any(ev["type"] == "damage" for ev in hit_events)
+    finally:
+        writer_a.close()
+        writer_b.close()
+        for name in (name_a, name_b):
+            player = await PlayerRepo(db_session).get_by_username(name)
+            if player is not None:
+                await db_session.delete(player)
+        await db_session.commit()
+
+
+async def test_kill_xp_ranks_up_and_stats_intent_reports_it(
+    running_server_fast_respawn, db_session
+):
+    """Phase 4.1 exit path: five kills at kill_xp 100 cross Recruit ->
+    Private (500 XP), the killer hears "Promoted to Private.", the stats
+    intent reports the new rank from the session caches, and the XP lands
+    in Postgres next to the kill."""
+    server_obj, port = running_server_fast_respawn
+    name_a = f"xp_{uuid.uuid4().hex[:12]}"
+    name_b = f"xp_{uuid.uuid4().hex[:12]}"
+
+    reader_a, writer_a, channel_a, welcome_a = await _register(port, name_a)
+    reader_b, writer_b, channel_b, welcome_b = await _register(port, name_b)
+    id_a, id_b = welcome_a.data["entity_id"], welcome_b.data["entity_id"]
+
+    try:
+        # New accounts start at the ladder's bottom with a known welcome.
+        assert welcome_a.data["xp"] == 0
+        assert welcome_a.data["rank"] == "Recruit"
+
+        entity_a = server_obj.world.entities[id_a]
+        entity_b = server_obj.world.entities[id_b]
+        entity_a.facing = 0.0
+
+        rank_up_seen = False
+        for _ in range(40):
+            if entity_b.state is EntityState.ALIVE:
+                entity_b.x, entity_b.y = entity_a.x, entity_a.y + 5.0
+                await send_secure_message(writer_a, Intent(kind="fire"), channel_a)
+            events_a, _ = await asyncio.gather(
+                _drain_events(reader_a, channel_a, duration=0.35),
+                _drain_events(reader_b, channel_b, duration=0.35),
+            )
+            if any(ev["type"] == "rank_up" for ev in events_a):
+                rank_up_seen = True
+                break
+        assert rank_up_seen, "no rank_up announce after the five-kill grind"
+        assert server_obj.player_xp[id_a] >= 500
+
+        # The stats intent reads the session caches -- ask over the wire
+        # and look for the promoted rank in the reply.
+        await send_secure_message(writer_a, Intent(kind="stats"), channel_a)
+        saw_stats = False
+        for _ in range(5):
+            message = await read_secure_message(reader_a, channel_a)
+            if isinstance(message, Announce) and message.kind == "stats":
+                assert "Private" in message.text
+                saw_stats = True
+                break
+        assert saw_stats
+
+        # ...and the XP is persisted next to the kill (async write: poll).
+        stats_repo = StatsRepo(db_session)
+        killer_player_id = uuid.UUID(entity_a.player_id)
+        for _ in range(20):
+            db_session.expire_all()
+            killer_stats = await stats_repo.get(killer_player_id)
+            if killer_stats is not None and killer_stats.xp >= 500:
+                break
+            await asyncio.sleep(0.1)
+        assert killer_stats.xp >= 500
     finally:
         writer_a.close()
         writer_b.close()

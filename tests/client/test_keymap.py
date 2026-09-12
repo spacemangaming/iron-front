@@ -120,3 +120,21 @@ def test_climb_keys_remap_like_any_other_action():
     displaced = keymap.remap(Action.CLIMB, "home")
     assert displaced is None
     assert keymap.key_for_action(Action.CLIMB) == "home"
+
+
+# --- stats / leaderboard hotkeys (Phase 4.1) ---------------------------------
+
+
+def test_stats_and_leaderboard_default_to_f7_and_f8():
+    assert DEFAULT_BINDINGS[Action.MY_STATS] == "f7"
+    assert DEFAULT_BINDINGS[Action.LEADERBOARD] == "f8"
+
+
+def test_f7_is_free_before_stats_claimed_it():
+    # The F1-F6 set existed first; F7/F8 must not have stolen any.
+    assert DEFAULT_BINDINGS[Action.ONLINE_PLAYERS] == "f1"
+    assert DEFAULT_BINDINGS[Action.SERVER_UPTIME] == "f2"
+    assert DEFAULT_BINDINGS[Action.PING] == "f3"
+    assert DEFAULT_BINDINGS[Action.WHERE_AM_I] == "f4"
+    assert DEFAULT_BINDINGS[Action.CHANNEL_SELECT] == "f5"
+    assert DEFAULT_BINDINGS[Action.RADAR_PROBE] == "f6"

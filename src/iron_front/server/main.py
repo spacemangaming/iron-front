@@ -32,6 +32,7 @@ from iron_front.common.crypto import (
 )
 from iron_front.common.mapformat import parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta
+from iron_front.common.ranks import promotion_message
 from iron_front.common.rotation import get_2d_distance
 from iron_front.common.smoke import SmokeCloud
 from iron_front.server.combat.behavior import WeaponBehavior, behavior_for
@@ -79,6 +80,16 @@ class Server:
         # content file must fail here, not mid-fight.
         self.content = ContentRegistry.load(content_dir)
         self.default_weapon = self.content.weapon(default_weapon_id)
+        self.rank_ladder = self.content.ranks
+        self.kill_xp = self.content.kill_xp
+        # Per-connection stat caches (Phase 4.1), seeded from Postgres at
+        # login so the stats hotkey never waits on a query mid-fight, and
+        # kept current in-memory as kills/deaths/XP happen. Persistence is
+        # the async fire-and-forget path in _record_kill_stats; a crash
+        # before the write lands loses at most one kill's worth of stat.
+        self.player_kills: dict[int, int] = {}
+        self.player_deaths: dict[int, int] = {}
+        self.player_xp: dict[int, int] = {}
         self.weapon_states: dict[int, WeaponState] = {}
         self.projectiles = ProjectileSim()
         self.deployables = DeployableSim()
@@ -165,7 +176,9 @@ class Server:
         self.weapon_states[entity.entity_id] = WeaponState(config=self.default_weapon)
         self.clients[entity.entity_id] = (writer, channel)
         self.chat_channels[entity.entity_id] = DEFAULT_CHANNEL
+        await self._seed_session_stats(entity.entity_id, player_id)
         log.info("player %s connected from %s as entity %d", player_id, peer, entity.entity_id)
+        current_xp = self.player_xp.get(entity.entity_id, 0)
         await send_secure_message(
             writer,
             Announce(
@@ -175,6 +188,12 @@ class Server:
                     "x": entity.x,
                     "y": entity.y,
                     "z": entity.z,
+                    "xp": current_xp,
+                    "rank": (
+                        self.rank_ladder.rank_for(current_xp).name
+                        if self.rank_ladder is not None
+                        else None
+                    ),
                 },
             ),
             channel,
@@ -205,8 +224,27 @@ class Server:
             self.world.despawn(entity.entity_id)
             self.weapon_states.pop(entity.entity_id, None)
             self.chat_channels.pop(entity.entity_id, None)
+            self.player_kills.pop(entity.entity_id, None)
+            self.player_deaths.pop(entity.entity_id, None)
+            self.player_xp.pop(entity.entity_id, None)
             del self.clients[entity.entity_id]
             writer.close()
+
+    async def _seed_session_stats(self, entity_id: int, player_id: uuid.UUID) -> None:
+        """Load persisted totals into the per-connection caches. A DB
+        hiccup must not block spawning -- zeros just mean the stats hotkey
+        reads low until the next write commits."""
+        kills = deaths = xp = 0
+        try:
+            async with async_session() as session:
+                stats = await StatsRepo(session).get(player_id)
+                if stats is not None:
+                    kills, deaths, xp = stats.kills, stats.deaths, stats.xp
+        except Exception:
+            log.exception("could not load stats for entity %d", entity_id)
+        self.player_kills[entity_id] = kills
+        self.player_deaths[entity_id] = deaths
+        self.player_xp[entity_id] = xp
 
     COMBAT_INTENTS = frozenset(
         {
@@ -299,6 +337,10 @@ class Server:
             await self._handle_server_uptime(entity_id)
         elif intent.kind == "ping":
             await self._handle_ping(entity_id, intent)
+        elif intent.kind == "stats":
+            await self._handle_stats(entity_id)
+        elif intent.kind == "leaderboard":
+            await self._handle_leaderboard(entity_id)
 
     def _handle_fire(self, entity_id: int, thrown: bool = False) -> None:
         shooter = self.world.entities.get(entity_id)
@@ -742,7 +784,52 @@ class Server:
         )
         attacker = self.world.entities.get(attacker_id) if attacker_id is not None else None
         if attacker is not None and attacker.player_id and target.player_id:
-            asyncio.create_task(self._record_kill_stats(attacker.player_id, target.player_id))
+            self._tally_kill(attacker, target)
+            xp_awarded = self._award_kill_xp(attacker)
+            asyncio.create_task(
+                self._record_kill_stats(attacker.player_id, target.player_id, xp_awarded)
+            )
+
+    def _tally_kill(self, attacker: Entity, target: Entity) -> None:
+        """Bump the per-connection stat caches the stats hotkey reads, so
+        the numbers move the instant the kill lands rather than whenever
+        the DB write happens to commit."""
+        self.player_kills[attacker.entity_id] = self.player_kills.get(attacker.entity_id, 0) + 1
+        self.player_deaths[target.entity_id] = self.player_deaths.get(target.entity_id, 0) + 1
+
+    def _award_kill_xp(self, attacker: Entity) -> int:
+        """Credit a kill's XP to the attacker's session total and announce
+        any rank it crossed. Returns the amount awarded (0 when
+        progression is off -- no content/ranks.json, or kill_xp 0).
+
+        The rank-up is a *personal* announcement, not a world event: it
+        goes straight to the attacker's client as speech, so it needs no
+        interest filtering and nobody else hears their own grind celebrated
+        at them. Crossing several thresholds in one kill (a huge kill_xp
+        edit, or an admin grant) announces the rank landed on, not each
+        rung -- "Promoted to Captain" once beats a recited ladder."""
+        if self.rank_ladder is None or self.kill_xp <= 0:
+            return 0
+        before = self.rank_ladder.rank_for(self.player_xp.get(attacker.entity_id, 0))
+        new_xp = self.player_xp.get(attacker.entity_id, 0) + self.kill_xp
+        self.player_xp[attacker.entity_id] = new_xp
+        after = self.rank_ladder.rank_for(new_xp)
+        if after.name != before.name:
+            asyncio.create_task(
+                self._send_announce(
+                    attacker.entity_id,
+                    Announce(
+                        kind="rank_up",
+                        text=promotion_message(after),
+                        data={
+                            "rank": after.name,
+                            "xp": new_xp,
+                            "topped_out": self.rank_ladder.next_rank(new_xp) is None,
+                        },
+                    ),
+                )
+            )
+        return self.kill_xp
 
     def _resolve_explosives(self, dt: float, now: float | None = None) -> None:
         """Advance in-flight projectiles and armed deployables, turning
@@ -842,11 +929,15 @@ class Server:
                     if entity is not None:
                         self._vacate_seat(entity)
 
-    async def _record_kill_stats(self, killer_player_id: str, victim_player_id: str) -> None:
+    async def _record_kill_stats(
+        self, killer_player_id: str, victim_player_id: str, xp_awarded: int = 0
+    ) -> None:
         async with async_session() as session:
             stats = StatsRepo(session)
             await stats.record_kill(uuid.UUID(killer_player_id))
             await stats.record_death(uuid.UUID(victim_player_id))
+            if xp_awarded > 0:
+                await stats.add_xp(uuid.UUID(killer_player_id), xp_awarded)
 
     # -- chat/social (Phase 1.13) ------------------------------------
 
@@ -967,6 +1058,66 @@ class Server:
     async def _handle_ping(self, entity_id: int, intent: Intent) -> None:
         await self._send_announce(
             entity_id, Announce(kind="pong", data={"sent_at": intent.data.get("sent_at")})
+        )
+
+    def _stats_text(self, entity_id: int) -> tuple[str, dict]:
+        """The spoken stats line + its data payload, from the per-
+        connection caches. Pure enough to test without a client attached:
+        the Announce wrapper around it is the only thing that touches the
+        socket."""
+        kills = self.player_kills.get(entity_id, 0)
+        deaths = self.player_deaths.get(entity_id, 0)
+        xp = self.player_xp.get(entity_id, 0)
+        data: dict = {"kills": kills, "deaths": deaths, "xp": xp}
+        if self.rank_ladder is None:
+            text = f"{kills} kills, {deaths} deaths."
+            return text, data
+        rank = self.rank_ladder.rank_for(xp)
+        data["rank"] = rank.name
+        to_next = self.rank_ladder.xp_to_next(xp)
+        if to_next is None:
+            text = f"{kills} kills, {deaths} deaths. {xp:,} XP. Rank: {rank.name}."
+        else:
+            data["xp_to_next"] = to_next
+            text = (
+                f"{kills} kills, {deaths} deaths. {xp:,} XP. Rank: {rank.name}. "
+                f"{to_next:,} XP to {self.rank_ladder.next_rank(xp).name}."
+            )
+        return text, data
+
+    async def _handle_stats(self, entity_id: int) -> None:
+        text, data = self._stats_text(entity_id)
+        await self._send_announce(entity_id, Announce(kind="stats", text=text, data=data))
+
+    async def _handle_leaderboard(self, entity_id: int, limit: int = 5) -> None:
+        """Top players by kills. The one progression read that has to hit
+        the DB (it spans every player, not this session's caches) -- and
+        a down database answers with a spoken "unavailable" rather than
+        silence, which would read exactly like a broken key."""
+        try:
+            async with async_session() as session:
+                rows = await StatsRepo(session).top_by_kills(limit)
+        except Exception:
+            log.exception("leaderboard query failed")
+            await self._send_announce(
+                entity_id,
+                Announce(kind="leaderboard", text="Stats are unavailable right now.", data={}),
+            )
+            return
+        if not rows:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="leaderboard", text="No kills recorded yet.", data={"rows": []}),
+            )
+            return
+        listing = ", ".join(f"{username} {kills}" for username, kills in rows)
+        await self._send_announce(
+            entity_id,
+            Announce(
+                kind="leaderboard",
+                text=f"Top players by kills: {listing}.",
+                data={"rows": [{"username": u, "kills": k} for u, k in rows]},
+            ),
         )
 
     def _process_respawns(self) -> None:

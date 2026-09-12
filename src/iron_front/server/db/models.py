@@ -50,6 +50,10 @@ class PlayerStats(Base):
     deaths: Mapped[int] = mapped_column(default=0)
     playtime_seconds: Mapped[int] = mapped_column(default=0)
     currency: Mapped[int] = mapped_column(default=0)
+    xp: Mapped[int] = mapped_column(default=0)
+    """Progression total (Phase 4.1) -- the rank ladder's input. Score-shaped
+    by design: it only ever goes up, so a bad death streak can't demote
+    anyone; per-game standing is what kills/deaths are for."""
 
     player: Mapped[Player] = relationship(back_populates="stats")
 

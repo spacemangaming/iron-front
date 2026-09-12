@@ -33,6 +33,8 @@ class Action(StrEnum):
     CHANNEL_SELECT = "channel_select"  # pick which language channel chat_global uses
     ONLINE_PLAYERS = "online_players"
     SERVER_UPTIME = "server_uptime"
+    MY_STATS = "my_stats"  # kills/deaths/XP/rank readout (Phase 4.1)
+    LEADERBOARD = "leaderboard"  # top players by kills (Phase 4.1)
     PING = "ping"
     WEAPON_SELECT = "weapon_select"  # browse/equip from the content roster (Phase 2.3)
     THROW = "throw"  # alt-fire for weapons with `thrown` stats (e.g. a thrown knife)
@@ -61,6 +63,8 @@ DEFAULT_BINDINGS: dict[Action, str] = {
     Action.CHAT_LOCAL: "\\",
     Action.ONLINE_PLAYERS: "f1",
     Action.SERVER_UPTIME: "f2",
+    Action.MY_STATS: "f7",
+    Action.LEADERBOARD: "f8",
     Action.PING: "f3",
     Action.WEAPON_SELECT: "v",
     Action.THROW: "g",

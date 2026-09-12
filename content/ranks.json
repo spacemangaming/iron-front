@@ -1,0 +1,16 @@
+{
+  "kill_xp": 100,
+  "ranks": [
+    { "name": "Recruit", "xp": 0 },
+    { "name": "Private", "xp": 500 },
+    { "name": "Corporal", "xp": 1500 },
+    { "name": "Sergeant", "xp": 3000 },
+    { "name": "Staff Sergeant", "xp": 5000 },
+    { "name": "Gunnery Sergeant", "xp": 7500 },
+    { "name": "Lieutenant", "xp": 10500 },
+    { "name": "Captain", "xp": 14000 },
+    { "name": "Major", "xp": 18000 },
+    { "name": "Colonel", "xp": 22500 },
+    { "name": "General", "xp": 27500 }
+  ]
+}

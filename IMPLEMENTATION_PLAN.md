@@ -232,7 +232,7 @@ Pulled forward from CoD, since these are what make a persistent world worth retu
 
 | # | Task | Donor |
 |---|---|---|
-| 4.1 | Ranks/score/currency, persisted | ZHA `data/ranks/ranks.json` |
+| 4.1 | **Done.** Ranks/score/currency, persisted: `content/ranks.json` (11-rung ladder + `kill_xp`, validated by the 2.1 loader — ordering, zero-based bottom rung, duplicate names all caught at load), `common/ranks.py` (pure threshold math shared server/client), `player_stats.xp` column + migration `0002`, and `StatsRepo.add_xp`/`top_by_kills`. Kills award XP; crossing a threshold speaks **"Promoted to X."** to the killer only (a personal Announce, not a world event — nobody else needs their grind recited at them, and multi-rung crossings announce the landing rank once). Per-connection stat caches seeded from Postgres at login keep the hotkeys off the DB mid-fight: **F7 stats** ("7 kills, 2 deaths. 1,400 XP. Rank: Private. 100 XP to Corporal.") and **F8 leaderboard** (top 5 by kills; a down DB answers with a spoken "unavailable", never silence). XP is deliberately score-shaped — it only goes up, so a death streak can't demote anyone; standing is what k/d is for | ZHA `data/ranks/ranks.json` |
 | 4.2 | Loadouts + inventory + loot | ZHA `data/npc/loadouts.json`, `data/items/loot_table.json`, `utils/inventory.py` |
 | 4.3 | Squads/teams: invites, leader, shared state | CoD `server/teams.py` |
 | 4.4 | Skill tree (unlock levels, cooldowns) | CoD `server/skills.py` |
@@ -328,12 +328,11 @@ structured playtesting with screen-reader users before wider release.
 
 ## 8. Immediate next actions
 
-Status as of 2026-09-12: **Phase 0, Phase 1 (1.1–1.13) and Phase 2 (2.1–2.8)
-all complete** — the content pipeline is closed out: the full §7b weapon
-roster (30) and §7c vehicle roster (6, including air) are data, validated by
-`tools/validate_content.py` and sealed into `sounds.dat` by
-`tools/pack_sounds.py`. Both §6 blockers under Phase 2 (map scale, archive
-obfuscation) are decided and recorded.
+Status as of 2026-09-12: **Phases 0, 1, 2 complete; Phase 4.1 (ranks/XP/
+stats) complete.** The content pipeline is closed out (31 weapons, 6
+vehicles incl. air, rank ladder); progression has a persisted spine and
+two spoken hotkeys. Both former §6 blockers under Phase 2 are decided and
+recorded.
 
 Two items carry live-verification debt (same status as 2.3b's occlusion call
 at the time): the FMOD doppler path (2.5) and the `set_file_system` callback
@@ -341,13 +340,13 @@ signatures against the vendored 2.3.14 DLL (2.7) — both need a real Windows
 box with the sound library; everything underneath them is unit-tested.
 
 Next up:
-1. Phase 3: scale-out (gateway/zone workers, interest-radius batching, load
-   testing) — not needed until concurrent player counts require it, and
-   **blocked on the target-player-count question (§6)**.
-2. Phase 4: progression & social (ranks/loadouts/squads/skills/chat polish) —
-   can start any time; unblocked.
-3. Rotate the leaked ZHA server key if it's ever live anywhere (§7, first row;
-   confirmed dead/unused as of 2026-08-18, so not urgent).
-4. Decide the remaining §6 questions when their phase nears: progression
-   gating (before Phase 4.1/4.2), target player count (before Phase 3),
-   NPCs/bots (Phase 4-sized if yes).
+1. Phase 4.3: squads (create/invite/leave, leader, squad chat scope) — the
+   chat scoping plumbing in common/chat.py is the natural anchor.
+2. Phase 4.2: loadouts as saved presets — NOTE the §6 progression-gating
+   decision applies: the roster stays open to everyone, so loadouts are
+   convenience (quick-switch), not a store.
+3. Phase 4.7: i18n scaffolding — the string count is growing (every stats/
+   rank line adds more); scaffold before Phase 4.3 lands more.
+4. Phase 3 scale-out — still blocked on the target-player-count question.
+5. Rotate the leaked ZHA server key if it's ever live anywhere (§7; dead
+   key, not urgent).

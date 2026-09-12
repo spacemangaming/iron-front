@@ -19,6 +19,7 @@ import json
 from pathlib import Path
 
 from iron_front.common.mapformat import MapData, parse_map_file
+from iron_front.common.ranks import Rank, RankLadder
 from iron_front.server.combat.weapon import WeaponConfig, weapon_config_from_dict
 from iron_front.server.vehicle import VehicleConfig, vehicle_config_from_dict
 
@@ -297,6 +298,15 @@ _KNOWN_VEHICLE_FIELDS = set(_REQUIRED_VEHICLE_FIELDS) | set(_OPTIONAL_VEHICLE_FI
 VEHICLE_TERRAINS = frozenset({"ground", "water", "air"})
 _AIR_ONLY_FIELDS = ("min_altitude", "max_altitude", "climb_rate")
 
+# --- ranks (Phase 4.1) ------------------------------------------------------
+
+_REQUIRED_RANK_ENTRY_FIELDS: dict[str, type | tuple[type, ...]] = {
+    "name": str,
+    "xp": int,
+}
+_KNOWN_RANK_ENTRY_FIELDS = set(_REQUIRED_RANK_ENTRY_FIELDS)
+_KNOWN_RANKS_FIELDS = {"kill_xp", "ranks"}
+
 
 def validate_vehicle_data(
     data: object, vehicle_id: str, known_weapons: set[str] = frozenset()
@@ -389,6 +399,73 @@ def validate_vehicle_data(
     return errors
 
 
+def validate_ranks_data(data: object, where: str = "ranks.json") -> list[str]:
+    """Every problem with the rank ladder file, as human-readable strings.
+
+    The ladder is spoken to players on every promotion, so ordering
+    problems are caught here rather than heard live ("Recruit" awarded at
+    5,000 XP *after* "General" at 100 would be a promotion bug for
+    exactly the players who grind past it).
+    """
+    if not isinstance(data, dict):
+        return [f"{where}: expected a JSON object, got {type(data).__name__}"]
+
+    errors: list[str] = []
+    for key in sorted(set(data) - _KNOWN_RANKS_FIELDS):
+        errors.append(f"{where}: unknown field '{key}'")
+
+    ranks = data.get("ranks")
+    if ranks is None:
+        errors.append(f"{where}: missing required field 'ranks'")
+        return errors
+    if not isinstance(ranks, list) or not ranks:
+        errors.append(f"{where}: 'ranks' must be a non-empty list")
+        return errors
+
+    names: set[str] = set()
+    previous_xp: int | None = None
+    for index, entry in enumerate(ranks):
+        label = f"{where}: rank {index}"
+        if not isinstance(entry, dict):
+            errors.append(f"{label}: expected a JSON object, got {type(entry).__name__}")
+            continue
+        for key in sorted(set(entry) - _KNOWN_RANK_ENTRY_FIELDS):
+            errors.append(f"{label}: unknown field '{key}'")
+        for key, expected in _REQUIRED_RANK_ENTRY_FIELDS.items():
+            value = entry.get(key)
+            if value is None:
+                errors.append(f"{label}: missing required field '{key}'")
+            elif not _type_ok(value, expected):
+                errors.append(f"{label}: field '{key}' must be {_type_name(expected)}")
+        name = entry.get("name")
+        xp = entry.get("xp")
+        if isinstance(name, str) and name.strip():
+            if name in names:
+                errors.append(f"{where}: duplicate rank name '{name}'")
+            names.add(name)
+        elif isinstance(name, str):
+            errors.append(f"{label}: name must not be empty")
+        if isinstance(xp, int) and not isinstance(xp, bool) and xp < 0:
+            errors.append(f"{label}: xp must be >= 0")
+        if isinstance(xp, int) and not isinstance(xp, bool):
+            if index == 0 and xp != 0:
+                errors.append(f"{where}: the first rank must sit at xp 0 (got {xp})")
+            if previous_xp is not None and xp <= previous_xp:
+                errors.append(
+                    f"{where}: rank '{name}' xp ({xp}) must be above the previous rank's "
+                    f"({previous_xp})"
+                )
+            previous_xp = xp
+
+    kill_xp = data.get("kill_xp")
+    if kill_xp is not None and (not isinstance(kill_xp, int) or isinstance(kill_xp, bool)):
+        errors.append(f"{where}: field 'kill_xp' must be int")
+    elif isinstance(kill_xp, int) and kill_xp < 0:
+        errors.append(f"{where}: kill_xp must be >= 0")
+
+    return errors
+
+
 class ContentRegistry:
     """Everything under content/, loaded once and looked up by id.
 
@@ -402,6 +479,11 @@ class ContentRegistry:
         self.weapons: dict[str, WeaponConfig] = {}
         self.vehicles: dict[str, VehicleConfig] = {}
         self.map_paths: dict[str, Path] = {}
+        self.ranks: RankLadder | None = None
+        """The rank ladder (Phase 4.1), or None when content/ranks.json is
+        absent -- the progression system is then simply off, the same way
+        a missing vehicles/ directory means no vehicles."""
+        self.kill_xp: int = 0
         self.errors: list[str] = []
         self._map_cache: dict[str, MapData] = {}
 
@@ -425,7 +507,8 @@ class ContentRegistry:
         # cross-checks against the roster that's already loaded.
         vehicles, vehicle_errors = self._load_vehicles(set(weapons))
         map_paths = self._index_maps()
-        errors = weapon_errors + vehicle_errors
+        ranks, kill_xp, ranks_errors = self._load_ranks()
+        errors = weapon_errors + vehicle_errors + ranks_errors
 
         if errors and strict:
             raise ContentError(errors)
@@ -433,9 +516,30 @@ class ContentRegistry:
         self.weapons = weapons
         self.vehicles = vehicles
         self.map_paths = map_paths
+        self.ranks = ranks
+        self.kill_xp = kill_xp
         self.errors = errors
         self._map_cache.clear()
         return errors
+
+    def _load_ranks(self) -> tuple[RankLadder | None, int, list[str]]:
+        """content/ranks.json (Phase 4.1). A single optional file, unlike
+        the per-id roster directories -- there's exactly one ladder."""
+        path = self.content_dir / "ranks.json"
+        if not path.is_file():
+            return None, 0, []
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, json.JSONDecodeError) as exc:
+            return None, 0, [f"ranks.json: cannot read: {exc}"]
+
+        errors = validate_ranks_data(data)
+        if errors:
+            return None, 0, errors
+
+        ladder = RankLadder([Rank(entry["name"], entry["xp"]) for entry in data["ranks"]])
+        return ladder, data.get("kill_xp", 0), []
 
     def _load_weapons(self) -> tuple[dict[str, WeaponConfig], list[str]]:
         weapons: dict[str, WeaponConfig] = {}
