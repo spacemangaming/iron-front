@@ -1,0 +1,11 @@
+{
+  "display_name": "Roskam Patrol Boat",
+  "speed": 8,
+  "turn_rate": 25,
+  "hp": 180,
+  "seats": ["driver", "gunner"],
+  "mounted_weapon_id": "roskam_m240",
+  "weapon_seat": "gunner",
+  "turreted": true,
+  "terrain": "water"
+}

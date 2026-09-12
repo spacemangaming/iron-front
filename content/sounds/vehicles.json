@@ -6,5 +6,13 @@
   "roskam_apc": {
     "engine": ["m1114_bf02_vehicles_engine_idle_loop_01_0.wav"],
     "destroyed": ["motorexplode.ogg"]
+  },
+  "stahl_mbt": {
+    "engine": ["m1abrams_bf01_vehicles_engine_turbine_noise_1000rpm_loop_01_0.wav"],
+    "destroyed": ["motorexplode.ogg"]
+  },
+  "roskam_patrol_boat": {
+    "engine": ["rhib_bf01_vehicles_engine_idle_loop_01_0.wav"],
+    "destroyed": ["motorexplode.ogg"]
   }
 }

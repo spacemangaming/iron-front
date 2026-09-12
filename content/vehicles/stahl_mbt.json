@@ -1,0 +1,10 @@
+{
+  "display_name": "Stahl MBT",
+  "speed": 6,
+  "turn_rate": 12,
+  "hp": 450,
+  "seats": ["driver", "gunner"],
+  "mounted_weapon_id": "roskam_m2hb",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

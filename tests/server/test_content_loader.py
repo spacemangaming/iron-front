@@ -380,12 +380,26 @@ def test_vehicle_turreted_with_mounted_weapon_is_accepted():
     assert validate_vehicle_data(data, "test", known_weapons={"grenner_p9"}) == []
 
 
+def test_vehicle_unknown_terrain_is_rejected():
+    data = {**VALID_VEHICLE, "terrain": "air"}
+    errors = validate_vehicle_data(data, "test")
+    assert any("unknown terrain 'air'" in e for e in errors)
+
+
+def test_vehicle_water_terrain_is_accepted():
+    data = {**VALID_VEHICLE, "terrain": "water"}
+    assert validate_vehicle_data(data, "test") == []
+
+
 def test_ships_vehicle_content_loads_clean():
     """The vehicle roster in content/ must always pass its own validator."""
     registry = ContentRegistry.load(CONTENT_DIR)
     assert registry.errors == []
     assert "voss_scout_buggy" in registry.vehicles
     assert "roskam_apc" in registry.vehicles
+    assert "stahl_mbt" in registry.vehicles
+    assert "roskam_patrol_boat" in registry.vehicles
+    assert registry.vehicle("roskam_patrol_boat").terrain == "water"
 
 
 def test_vehicle_id_comes_from_the_filename(tmp_path):

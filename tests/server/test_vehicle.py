@@ -36,6 +36,17 @@ spawn:5:5:0
 """
 )
 
+WATER_MAP = parse_map(
+    """mapname:water
+maxx:200
+maxy:200
+maxz:50
+platform:0:200:0:200:0:0:concrete
+platform:50:150:50:150:0:0:water
+spawn:5:5:0
+"""
+)
+
 
 def registry() -> ContentRegistry:
     return ContentRegistry.load(CONTENT_DIR)
@@ -71,6 +82,16 @@ TURRETED = VehicleConfig(
     mounted_weapon_id="grenner_p9",
     weapon_seat="gunner",
     turreted=True,
+)
+
+BOAT = VehicleConfig(
+    vehicle_id="test_boat",
+    display_name="Test Boat",
+    speed=8.0,
+    turn_rate=25.0,
+    hp=100.0,
+    seats=("driver",),
+    terrain="water",
 )
 
 
@@ -173,6 +194,44 @@ def test_drive_syncs_occupant_position():
 
     sim.drive(v.vehicle_id, dx=0.0, dy=1.0, world=w)
     assert (driver.x, driver.y, driver.z) == (v.x, v.y, v.z)
+
+
+# --- terrain gating (Phase 2.4 Tier 2) --------------------------------------
+
+
+def test_drive_ground_vehicle_is_blocked_by_water():
+    sim = VehicleSim()
+    v = sim.spawn(BUGGY, 50.0, 45.0, 0.0)  # facing north, water starts at y=50
+    w = world(WATER_MAP)
+    for _ in range(50):
+        sim.drive(v.vehicle_id, dx=0.0, dy=1.0, world=w)
+    assert v.y < 50.0
+
+
+def test_drive_water_vehicle_is_blocked_leaving_water():
+    sim = VehicleSim()
+    v = sim.spawn(BOAT, 100.0, 55.0, 0.0)  # inside water, facing north
+    w = world(WATER_MAP)
+    for _ in range(50):
+        sim.drive(v.vehicle_id, dx=0.0, dy=-1.0, world=w)  # reverse toward the y=50 edge
+    assert v.y >= 50.0
+
+
+def test_drive_water_vehicle_moves_freely_within_water():
+    sim = VehicleSim()
+    v = sim.spawn(BOAT, 100.0, 100.0, 0.0)
+    w = world(WATER_MAP)
+    assert sim.drive(v.vehicle_id, dx=0.0, dy=1.0, world=w) is True
+    assert v.y > 100.0
+
+
+def test_drive_water_vehicle_cannot_enter_from_dry_land():
+    sim = VehicleSim()
+    v = sim.spawn(BOAT, 5.0, 45.0, 0.0)  # on concrete, water starts at y=50
+    w = world(WATER_MAP)
+    for _ in range(50):
+        sim.drive(v.vehicle_id, dx=0.0, dy=1.0, world=w)
+    assert v.y < 50.0
 
 
 # --- turning ---------------------------------------------------------------
@@ -319,6 +378,23 @@ def test_vehicle_config_from_dict_defaults_turreted_to_false():
     }
     config = vehicle_config_from_dict(data, "voss_scout_buggy")
     assert config.turreted is False
+    assert config.terrain == "ground"
+
+
+def test_vehicle_config_from_dict_reads_terrain():
+    data = {
+        "display_name": "Roskam Patrol Boat",
+        "speed": 8,
+        "turn_rate": 25,
+        "hp": 180,
+        "seats": ["driver", "gunner"],
+        "mounted_weapon_id": "roskam_m240",
+        "weapon_seat": "gunner",
+        "turreted": True,
+        "terrain": "water",
+    }
+    config = vehicle_config_from_dict(data, "roskam_patrol_boat")
+    assert config.terrain == "water"
 
 
 # --- damage/destruction ------------------------------------------------

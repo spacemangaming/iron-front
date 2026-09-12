@@ -187,3 +187,96 @@ async def test_turreted_gunner_can_hit_a_target_off_the_hulls_facing(running_ser
             if player is not None:
                 await db_session.delete(player)
         await db_session.commit()
+
+
+async def test_tank_turret_hits_a_target_off_the_hulls_facing(running_server, db_session):
+    """Phase 2.4 Tier 2: the new stahl_mbt reuses the exact same turreted
+    fire redirect the roskam_apc proved above -- this confirms it carries
+    over to new content, not just the one vehicle it was built against."""
+    server_obj, port = running_server
+    name_gunner = f"e2e_{uuid.uuid4().hex[:12]}"
+    name_target = f"e2e_{uuid.uuid4().hex[:12]}"
+    reader_g, writer_g, channel_g, welcome_g = await _register(port, name_gunner)
+    _reader_t, writer_t, _channel_t, welcome_t = await _register(port, name_target)
+    gunner_id = welcome_g.data["entity_id"]
+    target_id = welcome_t.data["entity_id"]
+
+    try:
+        tank = _first_vehicle_of_type(server_obj, "stahl_mbt")
+        assert tank.config.turreted is True
+        gunner = server_obj.world.entities[gunner_id]
+        target = server_obj.world.entities[target_id]
+
+        gunner.vehicle_id, gunner.seat = tank.vehicle_id, "gunner"
+        tank.occupants["gunner"] = gunner_id
+        tank.facing = 0.0
+        gunner.x, gunner.y, gunner.z, gunner.facing = tank.x, tank.y, tank.z, 0.0
+        target.x, target.y = tank.x + 5.0, tank.y  # due east, off the hull's facing
+
+        for _ in range(8):  # turn_rate=12 -> several presses to reach 90
+            await send_secure_message(
+                writer_g, Intent(kind="turn", data={"facing": 90.0}), channel_g
+            )
+            await _drain_events(reader_g, channel_g, duration=0.1)
+        assert tank.turret_facing == 90.0
+        assert tank.facing == 0.0
+
+        await send_secure_message(writer_g, Intent(kind="fire"), channel_g)
+        events = await _drain_events(reader_g, channel_g, duration=0.4)
+        shot = next(ev for ev in events if ev["type"] == "shot_fired")
+        assert shot["weapon_id"] == "roskam_m2hb"
+        damage = next(ev for ev in events if ev["type"] == "damage")
+        assert damage["entity_id"] == target_id
+    finally:
+        writer_g.close()
+        writer_t.close()
+        for name in (name_gunner, name_target):
+            player = await PlayerRepo(db_session).get_by_username(name)
+            if player is not None:
+                await db_session.delete(player)
+        await db_session.commit()
+
+
+async def test_patrol_boat_drives_across_water_a_ground_vehicle_cannot_enter(
+    running_server, db_session
+):
+    """Phase 2.4 Tier 2: proves the terrain gate both ways at once -- the
+    boat can cross its own water, and a ground vehicle placed at the same
+    spot can't follow it in."""
+    server_obj, port = running_server
+    name = f"e2e_{uuid.uuid4().hex[:12]}"
+    reader, writer, channel, welcome = await _register(port, name)
+    entity_id = welcome.data["entity_id"]
+
+    try:
+        boat = _first_vehicle_of_type(server_obj, "roskam_patrol_boat")
+        assert boat.config.terrain == "water"
+        entity = server_obj.world.entities[entity_id]
+        entity.x, entity.y = boat.x, boat.y
+
+        await send_secure_message(
+            writer, Intent(kind="enter_vehicle", data={"vehicle_id": boat.vehicle_id}), channel
+        )
+        await _drain_events(reader, channel, duration=0.4)
+        assert entity.vehicle_id == boat.vehicle_id
+
+        start_y = boat.y
+        await send_secure_message(writer, Intent(kind="move", data={"dx": 0.0, "dy": 1.0}), channel)
+        await _drain_events(reader, channel, duration=0.3)
+        assert boat.y != start_y, "the boat should drive freely within its own water"
+
+        # A ground vehicle (reach-in, not a real enter_vehicle -- this is
+        # about VehicleSim.drive()'s terrain gate, not seat assignment)
+        # dropped at the boat's own position can't move it onto water.
+        buggy = _first_vehicle_of_type(server_obj, "voss_scout_buggy")
+        buggy.x, buggy.y, buggy.z, buggy.facing = boat.x, boat.y, boat.z, 0.0
+        assert (
+            server_obj.vehicles.drive(buggy.vehicle_id, dx=0.0, dy=1.0, world=server_obj.world)
+            is False
+        )
+    finally:
+        writer.close()
+        player = await PlayerRepo(db_session).get_by_username(name)
+        if player is not None:
+            await db_session.delete(player)
+            await db_session.commit()

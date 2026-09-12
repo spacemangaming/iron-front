@@ -32,6 +32,12 @@ MAX_STEP_UP = 1.5
 """Same value as entity.py's MAX_STEP_UP -- a vehicle can climb the same
 curb height a player can step up; no separate tuning for Tier 1."""
 
+WATER_TILETYPES = frozenset({"water", "deepwater"})
+"""Platform tiletypes a config.terrain == "water" vehicle may enter, and a
+"ground" vehicle may not. Matches content/sounds/footsteps.json's existing
+(previously unused) water/deepwater step-sound entries -- not new
+vocabulary invented for this feature."""
+
 
 @dataclass(frozen=True, slots=True)
 class VehicleConfig:
@@ -52,6 +58,14 @@ class VehicleConfig:
     wherever the turret is currently pointed rather than the hull's
     facing. A hull-mounted gun (turreted: false, the default) can only
     hit what the driver is already facing."""
+    terrain: str = "ground"
+    """Which surface drive() will allow -- "ground" (the default) or
+    "water" (Phase 2.4 Tier 2). Checked against the tiletype of the
+    platform under the vehicle's destination, not the vehicle's own
+    physics: a ground vehicle can never enter a WATER_TILETYPES platform,
+    a water vehicle can never leave one. No buoyancy/depth model, no
+    restriction on where a *player on foot* can walk -- this only gates
+    vehicles."""
 
 
 def vehicle_config_from_dict(data: dict, vehicle_id: str) -> VehicleConfig:
@@ -68,6 +82,7 @@ def vehicle_config_from_dict(data: dict, vehicle_id: str) -> VehicleConfig:
         mounted_weapon_id=data.get("mounted_weapon_id"),
         weapon_seat=data.get("weapon_seat"),
         turreted=data.get("turreted", False),
+        terrain=data.get("terrain", "ground"),
     )
 
 
@@ -204,12 +219,23 @@ class VehicleSim:
 
         new_x = vehicle.x + forward_x * step
         new_y = vehicle.y + forward_y * step
+        if not self._passable(vehicle.config.terrain, new_x, new_y, world):
+            return False
         target_z = world.ground_height(new_x, new_y)
         if target_z is None or abs(target_z - vehicle.z) > MAX_STEP_UP:
             return False
         vehicle.x, vehicle.y, vehicle.z = new_x, new_y, target_z
         self._sync_occupants(vehicle, world)
         return True
+
+    def _passable(self, terrain: str, x: float, y: float, world: World) -> bool:
+        """Surface-type gate for drive() -- a "water" vehicle may only be
+        where the topmost platform is a WATER_TILETYPES surface, a
+        "ground" vehicle may never be. Independent of ground_height's own
+        None/step-up check, which still applies afterward."""
+        platform = world.map_data.platform_at(x, y)
+        is_water = platform is not None and platform.tiletype in WATER_TILETYPES
+        return is_water if terrain == "water" else not is_water
 
     def turn(self, vehicle_id: int, target_facing: float, world: World) -> bool:
         """Turn the hull -- the driver's own turn intents. Never

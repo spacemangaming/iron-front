@@ -286,8 +286,11 @@ _OPTIONAL_VEHICLE_FIELDS: dict[str, type | tuple[type, ...]] = {
     "mounted_weapon_id": str,
     "weapon_seat": str,
     "turreted": bool,
+    "terrain": str,
 }
 _KNOWN_VEHICLE_FIELDS = set(_REQUIRED_VEHICLE_FIELDS) | set(_OPTIONAL_VEHICLE_FIELDS)
+
+VEHICLE_TERRAINS = frozenset({"ground", "water"})
 
 
 def validate_vehicle_data(
@@ -345,6 +348,11 @@ def validate_vehicle_data(
         errors.append(f"{where}: unknown mounted_weapon_id '{mounted_weapon_id}' (known: {known})")
     if data.get("turreted") and mounted_weapon_id is None:
         errors.append(f"{where}: turreted is set but the vehicle has no mounted_weapon_id")
+
+    terrain = data.get("terrain")
+    if terrain is not None and terrain not in VEHICLE_TERRAINS:
+        known = ", ".join(sorted(VEHICLE_TERRAINS))
+        errors.append(f"{where}: unknown terrain '{terrain}' (known: {known})")
 
     return errors
 

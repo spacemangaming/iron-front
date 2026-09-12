@@ -34,3 +34,10 @@ spawn:55:5:0
 // Vehicles (Phase 2.4) -- parked on open grass, clear of the building.
 vehicle:15:15:0:voss_scout_buggy
 vehicle:45:15:0:roskam_apc
+
+// Water (Phase 2.4 Tier 2) -- a pond for the patrol boat, clear of
+// everything above.
+platform:2:18:42:58:0:water
+
+vehicle:25:45:0:stahl_mbt
+vehicle:10:50:0:roskam_patrol_boat
