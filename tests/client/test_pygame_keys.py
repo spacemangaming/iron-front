@@ -97,3 +97,9 @@ def test_page_up_and_page_down_map_to_climb_key_names():
 def test_f7_and_f8_map_to_stats_and_leaderboard_names():
     assert key_name_for_event(pygame.K_F7) == "f7"
     assert key_name_for_event(pygame.K_F8) == "f8"
+
+
+def test_squad_keys_map():
+    assert key_name_for_event(pygame.K_k) == "k"
+    assert key_name_for_event(pygame.K_j) == "j"
+    assert key_name_for_event(pygame.K_y) == "y"

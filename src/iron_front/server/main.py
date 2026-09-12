@@ -33,7 +33,7 @@ from iron_front.common.crypto import (
 from iron_front.common.mapformat import parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.common.ranks import promotion_message
-from iron_front.common.rotation import get_2d_distance
+from iron_front.common.rotation import clock_position, get_2d_distance
 from iron_front.common.smoke import SmokeCloud
 from iron_front.server.combat.behavior import WeaponBehavior, behavior_for
 from iron_front.server.combat.damage import apply_damage, respawn, vehicles_in_blast
@@ -46,6 +46,7 @@ from iron_front.server.db.repo.stats import StatsRepo
 from iron_front.server.db.session import async_session
 from iron_front.server.entity import Entity, EntityState, World
 from iron_front.server.interest import InterestGrid
+from iron_front.server.squads import LeaveOutcome, SquadError, SquadManager
 from iron_front.server.vehicle import VehicleSim
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -97,6 +98,10 @@ class Server:
         self._spawn_map_vehicles()
         self.smoke: list[SmokeCloud] = []
         self._next_cloud_id = 1
+        self.squads = SquadManager()
+        # Error messages speak player names, not entity ids -- the
+        # manager only phrases refusals, the server owns the roster.
+        self.squads.set_name_lookup(self._entity_display_name)
         self.clients: dict[int, tuple[asyncio.StreamWriter, SecureChannel]] = {}
         self.chat_channels: dict[int, str] = {}
         self.interest = InterestGrid()
@@ -221,6 +226,14 @@ class Server:
         finally:
             log.info("client disconnected: entity %d", entity.entity_id)
             self._vacate_seat(entity)
+            # Squad cleanup while the entity still exists (succession and
+            # the goodbye need the roster's name), then despawn.
+            try:
+                departure = self.squads.remove_player(entity.entity_id)
+                if departure is not None:
+                    await self._announce_departure(departure)
+            except Exception:
+                log.exception("squad cleanup failed for entity %d", entity.entity_id)
             self.world.despawn(entity.entity_id)
             self.weapon_states.pop(entity.entity_id, None)
             self.chat_channels.pop(entity.entity_id, None)
@@ -331,6 +344,8 @@ class Server:
             self._handle_switch_seat(entity_id)
         elif intent.kind == "chat":
             await self._handle_chat(entity_id, intent)
+        elif intent.kind == "squad":
+            await self._handle_squad(entity_id, intent)
         elif intent.kind == "online_players":
             await self._handle_online_players(entity_id)
         elif intent.kind == "server_uptime":
@@ -1008,6 +1023,22 @@ class Server:
             for recipient_id in recipients_for_map_chat(self.world.entities, entity_id):
                 await self._send_announce(recipient_id, announce)
 
+        elif scope == "squad":
+            squad = self.squads.squad_of(entity_id)
+            if squad is None:
+                await self._send_announce(
+                    entity_id,
+                    Announce(kind="chat_error", text="You are not in a squad."),
+                )
+                return
+            announce = Announce(
+                kind="chat",
+                text=f"Squad {sender_name}: {text}",
+                data={"scope": "squad", "sender": sender_name, "sender_id": entity_id},
+            )
+            for member_id in squad.member_list():
+                await self._send_announce(member_id, announce)
+
         elif scope == "private":
             target_name = str(intent.data.get("target", "")).strip()
             target_id = self._entity_id_for_username(target_name)
@@ -1033,6 +1064,213 @@ class Server:
                         data={"scope": "private", "sender": sender_name, "target": target_name},
                     ),
                 )
+
+    # -- squads (Phase 4.3) ---------------------------------------------
+
+    def _entity_display_name(self, entity_id: int) -> str:
+        entity = self.world.entities.get(entity_id)
+        return (entity.username or f"player {entity_id}") if entity is not None else f"player {entity_id}"
+
+    async def _handle_squad(self, entity_id: int, intent: Intent) -> None:
+        """Squad actions: create/invite/accept/decline/leave/kick/disband/
+        status. Every refusal carries a spoken reason -- pressing accept
+        with nothing pending has to say so, not sound like a dead key."""
+        action = str(intent.data.get("action", "")).strip().lower()
+        target = str(intent.data.get("target", "")).strip()
+        try:
+            if action == "create":
+                await self._squad_create(entity_id, str(intent.data.get("name", "")))
+            elif action == "status":
+                await self._squad_status(entity_id)
+            elif action in ("invite", "kick") and target:
+                await self._squad_member_action(entity_id, action, target)
+            elif action in ("accept", "decline", "leave", "disband"):
+                await self._squad_self_action(entity_id, action)
+            else:
+                await self._send_announce(
+                    entity_id,
+                    Announce(kind="squad_error", text=f"Unknown squad action: {action or 'none'}."),
+                )
+        except SquadError as exc:
+            await self._send_announce(entity_id, Announce(kind="squad_error", text=str(exc)))
+
+    async def _squad_create(self, entity_id: int, name: str) -> None:
+        squad = self.squads.create(entity_id, name)
+        await self._send_announce(
+            entity_id,
+            Announce(
+                kind="squad",
+                text=f"Squad '{squad.name}' created. Invite players with /sq invite name.",
+                data={"event": "created", "squad_id": squad.squad_id, "squad": squad.name},
+            ),
+        )
+
+    async def _squad_member_action(self, entity_id: int, action: str, target_name: str) -> None:
+        """Leader-only actions aimed at another player."""
+        squad = self.squads.squad_of(entity_id)
+        if squad is None:
+            raise SquadError("You are not in a squad.")
+        target_id = self._entity_id_for_username(target_name)
+        if target_id is None:
+            raise SquadError(f"{target_name} is not online.")
+        if action == "invite":
+            invited_squad, invited_id = self.squads.invite(squad.squad_id, entity_id, target_id)
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="squad",
+                    text=f"Invited {target_name} to the squad.",
+                    data={"event": "invited", "target": target_name},
+                ),
+            )
+            await self._send_announce(
+                invited_id,
+                Announce(
+                    kind="squad",
+                    text=(
+                        f"{self._entity_display_name(entity_id)} invites you to join squad "
+                        f"'{invited_squad.name}'. Press Y to accept or N to decline."
+                    ),
+                    data={"event": "invite_received", "squad": invited_squad.name},
+                ),
+            )
+            return
+        # kick
+        outcome = self.squads.kick(squad.squad_id, entity_id, target_id)
+        await self._send_announce(
+            target_id,
+            Announce(
+                kind="squad",
+                text=f"You were removed from squad '{outcome.squad.name}'.",
+                data={"event": "kicked"},
+            ),
+        )
+        await self._announce_departure(outcome, announce_departed=False)
+
+    async def _squad_self_action(self, entity_id: int, action: str) -> None:
+        if action == "accept":
+            squad = self.squads.accept(entity_id)
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="squad",
+                    text=f"You joined squad '{squad.name}'.",
+                    data={"event": "joined", "squad": squad.name},
+                ),
+            )
+            await self._announce_joined(squad, entity_id)
+            return
+        if action == "decline":
+            squad = self.squads.decline(entity_id)
+            await self._send_announce(
+                entity_id,
+                Announce(kind="squad", text="Invitation declined.", data={"event": "declined"}),
+            )
+            await self._send_announce(
+                squad.leader_id,
+                Announce(
+                    kind="squad",
+                    text=f"{self._entity_display_name(entity_id)} declined your invite.",
+                    data={"event": "invite_declined"},
+                ),
+            )
+            return
+        if action == "leave":
+            outcome = self.squads.leave(entity_id)
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="squad",
+                    text=f"You left squad '{outcome.squad.name}'.",
+                    data={"event": "left"},
+                ),
+            )
+            await self._announce_departure(outcome)
+            return
+        # disband
+        squad = self.squads.squad_of(entity_id)
+        if squad is None:
+            raise SquadError("You are not in a squad.")
+        squad = self.squads.disband(squad.squad_id, entity_id)
+        announce = Announce(
+            kind="squad",
+            text=f"Squad '{squad.name}' has been disbanded.",
+            data={"event": "disbanded"},
+        )
+        for member_id in squad.member_list():
+            await self._send_announce(member_id, announce)
+
+    async def _announce_joined(self, squad, joined_id: int) -> None:
+        """Everyone already in the squad hears about the newcomer."""
+        announce = Announce(
+            kind="squad",
+            text=f"{self._entity_display_name(joined_id)} joined the squad.",
+            data={"event": "member_joined"},
+        )
+        for member_id in squad.member_list():
+            if member_id != joined_id:
+                await self._send_announce(member_id, announce)
+
+    async def _announce_departure(
+        self, outcome: LeaveOutcome, announce_departed: bool = True
+    ) -> None:
+        """Tell the squad someone left (choice, kick, or dropped
+        connection -- identical roster consequences). Skipped entirely
+        when the squad disbanded: nobody remains to tell."""
+        if outcome.squad_disbanded:
+            return
+        departed_name = self._entity_display_name(outcome.departed_id)
+        reason_text = {
+            "left": f"{departed_name} left the squad.",
+            "kicked": f"{departed_name} was removed from the squad.",
+            "disconnected": f"{departed_name} disconnected.",
+        }[outcome.reason]
+        if not announce_departed:
+            reason_text = f"{departed_name} was removed from the squad."
+        announce = Announce(kind="squad", text=reason_text, data={"event": "departed"})
+        for member_id in outcome.squad.member_list():
+            await self._send_announce(member_id, announce)
+        if outcome.new_leader_id is not None:
+            await self._send_announce(
+                outcome.new_leader_id,
+                Announce(
+                    kind="squad",
+                    text="You are now the squad leader.",
+                    data={"event": "leadership"},
+                ),
+            )
+
+    async def _squad_status(self, entity_id: int) -> None:
+        """The readout that makes a squad navigable by ear: everyone's
+        clock position, distance, and state, relative to the asker.
+        Clock hours, not bearings -- "2 o'clock" points you the right way
+        with no mental rotation."""
+        squad = self.squads.squad_of(entity_id)
+        if squad is None:
+            raise SquadError("You are not in a squad.")
+        viewer = self.world.entities.get(entity_id)
+        if viewer is None:
+            return
+        parts: list[str] = []
+        for member_id in squad.member_list():
+            if member_id == entity_id:
+                continue
+            member = self.world.entities.get(member_id)
+            if member is None:
+                continue
+            name = self._entity_display_name(member_id)
+            if member.state is not EntityState.ALIVE:
+                parts.append(f"{name}, down")
+                continue
+            hour = clock_position(viewer.x, viewer.y, member.x, member.y, viewer.facing)
+            distance = round(get_2d_distance(viewer.x, viewer.y, member.x, member.y))
+            parts.append(f"{name}, {hour} o'clock, {distance} meters")
+        text = (
+            f"Squad {squad.name}: " + ("; ".join(parts) if parts else "just you.")
+        )
+        await self._send_announce(
+            entity_id, Announce(kind="squad_status", text=text, data={"squad": squad.name})
+        )
 
     async def _handle_online_players(self, entity_id: int) -> None:
         names = sorted(e.username or f"player{e.entity_id}" for e in self.world.entities.values())
@@ -1132,6 +1370,25 @@ class Server:
                 entity.respawn_at = None
                 self._pending_events.append({"type": "respawn", "entity_id": entity.entity_id})
 
+    def _visible_entities(self, viewer: Entity) -> list[Entity]:
+        """Everything one client's StateDelta carries: the interest-radius
+        set, plus squad mates at any range.
+
+        Squad mates are README §4's "explicitly tracked" exception -- the
+        status hotkey needs their position wherever they are. Distant
+        footsteps still attenuate to silence on the audio side; this
+        widens what a client *knows*, not what it hears up close."""
+        visible = self.interest.visible_to(viewer)
+        squad = self.squads.squad_of(viewer.entity_id)
+        if squad is not None:
+            known = {e.entity_id for e in visible}
+            for member_id in squad.member_list():
+                if member_id not in known:
+                    member = self.world.entities.get(member_id)
+                    if member is not None:
+                        visible.append(member)
+        return visible
+
     def _event_visible_to(self, event: dict, viewer: Entity, visible_ids: set[int]) -> bool:
         """Interest filtering for one event (Phase 1.4, extended in 2.2).
 
@@ -1172,7 +1429,7 @@ class Server:
                 viewer = self.world.entities.get(viewer_id)
                 if viewer is None:
                     continue
-                visible = self.interest.visible_to(viewer)
+                visible = self._visible_entities(viewer)
                 visible_ids = {e.entity_id for e in visible}
                 state = StateDelta(
                     entities=[e.to_state() for e in visible],

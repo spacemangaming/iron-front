@@ -5,6 +5,7 @@ import math
 import pytest
 
 from iron_front.common import rotation
+from iron_front.common.rotation import clock_position
 
 
 def test_cardinal_constants():
@@ -137,3 +138,35 @@ def test_turn_toward_already_on_target_does_not_move():
 
 def test_turn_toward_max_delta_of_zero_never_turns():
     assert rotation.turn_toward(10, 300, 0) == pytest.approx(10)
+
+
+# --- clock positions (Phase 4.3 squad status) --------------------------------
+
+
+def test_clock_dead_ahead_is_twelve():
+    assert clock_position(0, 0, 0, 10, 0) == 12
+
+
+def test_clock_right_is_three():
+    assert clock_position(0, 0, 10, 0, 0) == 3
+
+
+def test_clock_behind_is_six():
+    assert clock_position(0, 0, 0, -10, 0) == 6
+
+
+def test_clock_left_is_nine():
+    assert clock_position(0, 0, -10, 0, 0) == 9
+
+
+def test_clock_is_relative_to_facing():
+    # Same target, facing away: behind (6) instead of ahead (12).
+    assert clock_position(0, 0, 0, 10, 180) == 6
+
+
+def test_clock_diagonal_front_right_is_between_one_and_three():
+    assert clock_position(0, 0, 10, 10, 0) in (1, 2)
+
+
+def test_clock_rounds_to_the_nearest_hour():
+    assert clock_position(0, 0, 10, 0, 90) == 12  # dead ahead of east-facing

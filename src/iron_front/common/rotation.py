@@ -120,6 +120,20 @@ def calculate_x_y_angle(x1: float, y1: float, x2: float, y2: float, facing_deg: 
     return round((bearing - facing_deg) % 360)
 
 
+def clock_position(x1: float, y1: float, x2: float, y2: float, facing_deg: float) -> int:
+    """Which clock hour target (x2, y2) sits on from an observer at
+    (x1, y1) facing `facing_deg` -- 12 dead ahead, 3 right, 6 behind,
+    9 left.
+
+    Clock hours instead of compass degrees for relative callouts because
+    they need no mental rotation: "Alice, 2 o'clock, 45 meters" points a
+    blind player the right way in one step, the same reason the radar
+    probe speaks tiletype+distance rather than coordinates."""
+    offset = calculate_x_y_angle(x1, y1, x2, y2, facing_deg)
+    hour = round(offset / 30) % 12
+    return 12 if hour == 0 else hour
+
+
 def turn_toward(current: float, target: float, max_delta: float) -> float:
     """Turn `current` toward `target` (both compass degrees) by at most
     `max_delta` degrees this step, via whichever rotation direction is

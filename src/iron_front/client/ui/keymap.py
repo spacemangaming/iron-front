@@ -35,6 +35,10 @@ class Action(StrEnum):
     SERVER_UPTIME = "server_uptime"
     MY_STATS = "my_stats"  # kills/deaths/XP/rank readout (Phase 4.1)
     LEADERBOARD = "leaderboard"  # top players by kills (Phase 4.1)
+    SQUAD_CHAT = "squad_chat"  # compose to squad members only (Phase 4.3)
+    SQUAD_STATUS = "squad_status"  # speak squad roster with clock positions (Phase 4.3)
+    SQUAD_ACCEPT = "squad_accept"  # accept a pending squad invite (Phase 4.3)
+    SQUAD_DECLINE = "squad_decline"  # decline a pending squad invite (Phase 4.3)
     PING = "ping"
     WEAPON_SELECT = "weapon_select"  # browse/equip from the content roster (Phase 2.3)
     THROW = "throw"  # alt-fire for weapons with `thrown` stats (e.g. a thrown knife)
@@ -65,12 +69,16 @@ DEFAULT_BINDINGS: dict[Action, str] = {
     Action.SERVER_UPTIME: "f2",
     Action.MY_STATS: "f7",
     Action.LEADERBOARD: "f8",
+    Action.SQUAD_CHAT: "k",
+    Action.SQUAD_STATUS: "j",
+    Action.SQUAD_ACCEPT: "y",
+    Action.SQUAD_DECLINE: "n",
     Action.PING: "f3",
     Action.WEAPON_SELECT: "v",
     Action.THROW: "g",
     Action.INTERACT: "f",
     Action.ENTER_VEHICLE: "b",
-    Action.SWITCH_SEAT: "n",
+    Action.SWITCH_SEAT: "m",  # dev-only; "n" went to squad-decline in Phase 4.3
     Action.CLIMB: "pageup",
     Action.DESCEND: "pagedown",
 }

@@ -234,7 +234,7 @@ Pulled forward from CoD, since these are what make a persistent world worth retu
 |---|---|---|
 | 4.1 | **Done.** Ranks/score/currency, persisted: `content/ranks.json` (11-rung ladder + `kill_xp`, validated by the 2.1 loader — ordering, zero-based bottom rung, duplicate names all caught at load), `common/ranks.py` (pure threshold math shared server/client), `player_stats.xp` column + migration `0002`, and `StatsRepo.add_xp`/`top_by_kills`. Kills award XP; crossing a threshold speaks **"Promoted to X."** to the killer only (a personal Announce, not a world event — nobody else needs their grind recited at them, and multi-rung crossings announce the landing rank once). Per-connection stat caches seeded from Postgres at login keep the hotkeys off the DB mid-fight: **F7 stats** ("7 kills, 2 deaths. 1,400 XP. Rank: Private. 100 XP to Corporal.") and **F8 leaderboard** (top 5 by kills; a down DB answers with a spoken "unavailable", never silence). XP is deliberately score-shaped — it only goes up, so a death streak can't demote anyone; standing is what k/d is for | ZHA `data/ranks/ranks.json` |
 | 4.2 | Loadouts + inventory + loot | ZHA `data/npc/loadouts.json`, `data/items/loot_table.json`, `utils/inventory.py` |
-| 4.3 | Squads/teams: invites, leader, shared state | CoD `server/teams.py` |
+| 4.3 | **Done.** Squads ported from the CoD donor's shape (members/leader/invites/kick, max 6) minus its globals, tokens, rights lists and timer plumbing: `server/squads.py` is a pure `SquadManager` with injected name lookup, succession = earliest remaining member in join order, last out disbands. Server wires it at intent kind `squad` (`/sq create\\|invite\\|kick\\|leave\\|disband` client-side); leader-only invite/kick, spoken errors verbatim ("The squad is full.", "Not your squad."). **J** reads the roster with clock-hour callouts ("bob, 12 o'clock, 20 meters" — `common/rotation.clock_position`), **K** opens a squad-chat compose box, invites arrive as speech with "Press Y to accept or N to decline." Squad mates are always interest-tracked (visible at any range on the minimap) but audio attenuation is unchanged; disconnect removes the player and announces departure while the name still resolves. Kill-friendliness is NOT gated — squads are coordination, not factions | CoD `server/teams.py` |
 | 4.4 | Skill tree (unlock levels, cooldowns) | CoD `server/skills.py` |
 | 4.5 | Weapon attachments + crafting costs | CoD `server/weapon_attachment.py` |
 | 4.6 | Chat channels (proximity / squad / global) with accessible routing and per-channel verbosity | ZHA `modules/net/zh_net_chat.py` |
@@ -340,13 +340,11 @@ signatures against the vendored 2.3.14 DLL (2.7) — both need a real Windows
 box with the sound library; everything underneath them is unit-tested.
 
 Next up:
-1. Phase 4.3: squads (create/invite/leave, leader, squad chat scope) — the
-   chat scoping plumbing in common/chat.py is the natural anchor.
-2. Phase 4.2: loadouts as saved presets — NOTE the §6 progression-gating
+1. Phase 4.2: loadouts as saved presets — NOTE the §6 progression-gating
    decision applies: the roster stays open to everyone, so loadouts are
    convenience (quick-switch), not a store.
-3. Phase 4.7: i18n scaffolding — the string count is growing (every stats/
-   rank line adds more); scaffold before Phase 4.3 lands more.
-4. Phase 3 scale-out — still blocked on the target-player-count question.
-5. Rotate the leaked ZHA server key if it's ever live anywhere (§7; dead
+2. Phase 4.7: i18n scaffolding — the string count is growing (every stats/
+   rank line adds more; 4.3's squad speech adds more still); scaffold now.
+3. Phase 3 scale-out — still blocked on the target-player-count question.
+4. Rotate the leaked ZHA server key if it's ever live anywhere (§7; dead
    key, not urgent).

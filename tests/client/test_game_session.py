@@ -19,7 +19,7 @@ from iron_front.client.game.session import (
 )
 from iron_front.client.ui.keymap import KeyMap
 from iron_front.common.mapformat import parse_map
-from iron_front.common.protocol import Announce, StateDelta
+from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.common.soundmap import SoundRegistry
 from iron_front.server.combat.weapon import WeaponConfig
 from iron_front.server.vehicle import VehicleConfig
@@ -890,14 +890,14 @@ class TestVehicles:
         session.own.vehicle_id = 9
         session.own.seat = "driver"
         session.send_intent = MagicMock()
-        session.handle_keydown(pygame.K_n)
+        session.handle_keydown(pygame.K_m)  # moved off "n" when squads claimed it
         intent = session.send_intent.call_args[0][0]
         assert intent.kind == "switch_seat"
 
     def test_switch_seat_key_while_not_seated_sends_nothing(self, session, monkeypatch):
         monkeypatch.setattr("iron_front.client.game.session.IS_DEV_BUILD", True)
         session.send_intent = MagicMock()
-        session.handle_keydown(pygame.K_n)
+        session.handle_keydown(pygame.K_m)
         session.send_intent.assert_not_called()
 
     def test_switch_seat_key_does_nothing_when_not_a_dev_build(self, session, monkeypatch):
@@ -905,7 +905,7 @@ class TestVehicles:
         session.own.vehicle_id = 9
         session.own.seat = "driver"
         session.send_intent = MagicMock()
-        session.handle_keydown(pygame.K_n)
+        session.handle_keydown(pygame.K_m)
         session.send_intent.assert_not_called()
 
     def test_switched_seat_event_updates_own_seat_and_speaks(self, session):
@@ -1133,6 +1133,88 @@ def test_stats_and_leaderboard_keys_send_their_intents(session):
     assert session.send_intent.call_args[0][0].kind == "stats"
     session.handle_keydown(pygame.K_F8)
     assert session.send_intent.call_args[0][0].kind == "leaderboard"
+
+
+# --- squads (Phase 4.3) -------------------------------------------------------
+
+
+def test_squad_chat_compose_prompt_and_send(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_k)
+    prompt = session.speech.output.call_args[0][0]
+    assert "Squad chat" in prompt
+    session.handle_text_input("k")  # suppressed trigger char
+    session.handle_text_input("push north")
+    session.handle_keydown(pygame.K_RETURN)
+    sent = session.send_intent.call_args[0][0]
+    assert sent == Intent(kind="chat", data={"scope": "squad", "text": "push north"})
+
+
+def test_squad_status_key_sends_status_action(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_j)
+    assert session.send_intent.call_args[0][0].data == {"action": "status"}
+
+
+def test_accept_and_decline_keys_send_their_actions(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_y)
+    assert session.send_intent.call_args[0][0].data == {"action": "accept"}
+    session.handle_keydown(pygame.K_n)
+    assert session.send_intent.call_args[0][0].data == {"action": "decline"}
+
+
+def test_slash_sq_create_sends_create_with_name(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_SLASH)  # opens global compose
+    session.handle_text_input("/")  # suppressed trigger char
+    session.handle_text_input("/sq create Bravo Six")
+    session.handle_keydown(pygame.K_RETURN)
+    sent = session.send_intent.call_args[0][0]
+    assert sent.kind == "squad"
+    assert sent.data == {"action": "create", "name": "Bravo Six"}
+
+
+def test_slash_sq_invite_sends_target(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_SLASH)
+    session.handle_text_input("/")  # suppressed trigger char
+    session.handle_text_input("/sq invite bob")
+    session.handle_keydown(pygame.K_RETURN)
+    sent = session.send_intent.call_args[0][0]
+    assert sent.data == {"action": "invite", "target": "bob"}
+
+
+def test_slash_sq_leave_needs_no_argument(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_SLASH)
+    session.handle_text_input("/")  # suppressed trigger char
+    session.handle_text_input("/sq leave")
+    session.handle_keydown(pygame.K_RETURN)
+    assert session.send_intent.call_args[0][0].data == {"action": "leave"}
+
+
+def test_slash_sq_unknown_speaks_help_locally(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_SLASH)
+    session.handle_text_input("/")  # suppressed trigger char
+    session.handle_text_input("/sq frobnicate")
+    session.handle_keydown(pygame.K_RETURN)
+    session.send_intent.assert_not_called()
+    spoken = session.speech.output.call_args[0][0]
+    assert "/sq create" in spoken
+
+
+def test_squad_announces_are_spoken(session):
+    from iron_front.common.protocol import Announce
+
+    session._handle_announce(Announce(kind="squad", text="bob joined the squad."))
+    session._handle_announce(Announce(kind="squad_error", text="You are not in a squad."))
+    session._handle_announce(Announce(kind="squad_status", text="Squad S: bob, 12 o'clock."))
+    spoken = [c[0][0] for c in session.speech.output.call_args_list]
+    assert "bob joined the squad." in spoken
+    assert "You are not in a squad." in spoken
+    assert "Squad S: bob, 12 o'clock." in spoken
 
 
 def test_cleanup_closes_the_connection(session):

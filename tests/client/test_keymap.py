@@ -138,3 +138,13 @@ def test_f7_is_free_before_stats_claimed_it():
     assert DEFAULT_BINDINGS[Action.WHERE_AM_I] == "f4"
     assert DEFAULT_BINDINGS[Action.CHANNEL_SELECT] == "f5"
     assert DEFAULT_BINDINGS[Action.RADAR_PROBE] == "f6"
+
+
+# --- squad keys (Phase 4.3) ---------------------------------------------------
+
+
+def test_squad_defaults():
+    assert DEFAULT_BINDINGS[Action.SQUAD_CHAT] == "k"
+    assert DEFAULT_BINDINGS[Action.SQUAD_STATUS] == "j"
+    assert DEFAULT_BINDINGS[Action.SQUAD_ACCEPT] == "y"
+    assert DEFAULT_BINDINGS[Action.SQUAD_DECLINE] == "n"

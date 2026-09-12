@@ -112,6 +112,7 @@ class ChatMode(StrEnum):
     NONE = "none"
     COMPOSE_GLOBAL = "compose_global"
     COMPOSE_MAP = "compose_map"
+    COMPOSE_SQUAD = "compose_squad"
     CHANNEL_SELECT = "channel_select"
     WEAPON_SELECT = "weapon_select"
 
@@ -129,6 +130,7 @@ _COMPOSE_PROMPTS: dict[ChatMode, str] = {
     "Enter to send, Escape to cancel.",
     ChatMode.COMPOSE_MAP: "Map chat, everyone within 100 meters. Type your message, "
     "Enter to send, Escape to cancel.",
+    ChatMode.COMPOSE_SQUAD: "Squad chat. Type your message, Enter to send, Escape to cancel.",
 }
 
 def _event_position(event: dict) -> tuple[float, float, float] | None:
@@ -709,6 +711,9 @@ class GameSession:
             "stats",
             "leaderboard",
             "rank_up",
+            "squad",
+            "squad_error",
+            "squad_status",
         ):
             self._speak(announce.text, Priority.NORMAL)
         elif announce.kind == "pong":
@@ -776,6 +781,18 @@ class GameSession:
             return
         if action is Action.LEADERBOARD:
             self.send_intent(Intent(kind="leaderboard"))
+            return
+        if action is Action.SQUAD_CHAT:
+            self._start_compose(ChatMode.COMPOSE_SQUAD)
+            return
+        if action is Action.SQUAD_STATUS:
+            self.send_intent(Intent(kind="squad", data={"action": "status"}))
+            return
+        if action is Action.SQUAD_ACCEPT:
+            self.send_intent(Intent(kind="squad", data={"action": "accept"}))
+            return
+        if action is Action.SQUAD_DECLINE:
+            self.send_intent(Intent(kind="squad", data={"action": "decline"}))
             return
         if action is Action.PING:
             self.send_intent(Intent(kind="ping", data={"sent_at": time.monotonic()}))
@@ -848,6 +865,8 @@ class GameSession:
             self._submit_global_or_command(text)
         elif mode is ChatMode.COMPOSE_MAP:
             self.send_intent(Intent(kind="chat", data={"scope": "map", "text": text}))
+        elif mode is ChatMode.COMPOSE_SQUAD:
+            self.send_intent(Intent(kind="chat", data={"scope": "squad", "text": text}))
 
     def _submit_global_or_command(self, text: str) -> None:
         """The global chat box doubles as where /pm and /r commands are
@@ -878,9 +897,36 @@ class GameSession:
                 )
             )
             return
+        if lowered == "/sq" or lowered.startswith("/sq "):
+            self._submit_squad_command(text[len("/sq") :].strip())
+            return
         self.send_intent(
             Intent(kind="chat", data={"scope": "global", "channel": self.chat_channel, "text": text})
         )
+
+    def _submit_squad_command(self, rest: str) -> None:
+        """The /sq commands typed in the global box drive squad
+        management -- same pattern as /pm and /r, so no pile of new
+        modal screens. Accept/decline are the exception: they're keys
+        (Y/N), because an invite you accept should be one press."""
+        parts = rest.split(None, 1)
+        command = parts[0].lower() if parts else ""
+        argument = parts[1].strip() if len(parts) > 1 else ""
+        if command == "create" and argument:
+            self.send_intent(Intent(kind="squad", data={"action": "create", "name": argument}))
+        elif command == "invite" and argument:
+            self.send_intent(Intent(kind="squad", data={"action": "invite", "target": argument}))
+        elif command == "kick" and argument:
+            self.send_intent(Intent(kind="squad", data={"action": "kick", "target": argument}))
+        elif command == "leave":
+            self.send_intent(Intent(kind="squad", data={"action": "leave"}))
+        elif command == "disband":
+            self.send_intent(Intent(kind="squad", data={"action": "disband"}))
+        else:
+            self._speak(
+                "Squad commands: /sq create name, /sq invite player, /sq leave, "
+                "/sq kick player, /sq disband. Y accepts an invite, N declines."
+            )
 
     def _start_channel_select(self) -> None:
         self.chat_mode = ChatMode.CHANNEL_SELECT
