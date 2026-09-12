@@ -25,15 +25,21 @@ MAX_STEP_UP = 1.5
 """Height difference (world units) a horizontal move may climb instantly
 (a curb/step), vs. requiring a staircase or turning into a fall."""
 
-FOOTSTEP_STEP_DISTANCE = 2.2
+FOOTSTEP_STEP_DISTANCE = 0.5
 """World units between footstep sound events (~a stride length, map
 units ~= metres). Without this, a footstep event fires on every
 successful move tick (20/s) regardless of how little ground was actually
 covered -- audibly a machine-gun rattle rather than footsteps, reported
-live during testing (session 2026-08-19). Scaled up from 0.9 alongside
-the base move speed increase to ~6 m/s (client/ui/input_loop.py,
-2026-08-23) -- at the old stride length the new speed cadenced at
-~6.7 steps/sec, absurdly fast; 2.2 gives ~2.7 steps/sec, a jog."""
+live during testing (session 2026-08-19). Scaled up from 0.9 to 2.2
+alongside the base move speed increase to ~6 m/s (client/ui/input_loop.py,
+2026-08-23) for a realistic ~2.7 steps/sec jog cadence -- then back down
+to 0.5 (2026-09-12) after live feedback that a single brief tap of the
+move key (one MOVE_STEP_SIZE=0.3 intent, or a couple in quick succession)
+crossed neither 2.2 nor 0.9, so a lone tap played no sound at all --
+silence read as "my input didn't register," worse for a screen-reader-
+first game than a faster continuous-walk cadence (~12 steps/sec) reads as
+unrealistic. Deliberate trade of jog realism for tap responsiveness; may
+need another live-tuning pass."""
 
 GRAVITY = 20.0
 JUMP_VELOCITY = 6.0

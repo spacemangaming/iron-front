@@ -67,9 +67,7 @@ async def test_register_move_receive_state_delta(running_server, db_session):
         entity_id = welcome.data["entity_id"]
 
         # Two moves under MAX_MOVE_PER_TICK (2.0), spaced past a tick
-        # interval so the anti-cheat move budget resets between them --
-        # together they cross FOOTSTEP_STEP_DISTANCE (2.2), which a
-        # single one no longer would.
+        # interval so the anti-cheat move budget resets between them.
         await send_secure_message(
             writer, Intent(kind="move", data={"dx": 1.2, "dy": 0.0}), channel
         )
@@ -98,6 +96,7 @@ async def test_register_move_receive_state_delta(running_server, db_session):
                 for ev in state.events
             ):
                 saw_footstep = True
+            if last_x is not None and last_x == pytest.approx(start_x + 2.4):
                 break
 
         assert last_x == pytest.approx(start_x + 2.4)

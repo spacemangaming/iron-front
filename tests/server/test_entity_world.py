@@ -58,15 +58,8 @@ class TestFootstepThrottling:
     FOOTSTEP_STEP_DISTANCE."""
 
     def test_first_move_past_the_threshold_triggers_a_footstep(self, world):
-        # FOOTSTEP_STEP_DISTANCE (2.2) now exceeds MAX_MOVE_PER_TICK (2.0),
-        # so crossing it always takes at least two ticks -- a single
-        # over-threshold apply_move call would just get rate-limited,
-        # which is also true of any real client (it never sends a move
-        # that big in one intent either).
         e = world.spawn()
-        step = 1.5  # under MAX_MOVE_PER_TICK; two of these cross FOOTSTEP_STEP_DISTANCE
-        world.apply_move(e.entity_id, step, 0.0)
-        world.reset_tick_budgets()
+        step = 1.5  # under MAX_MOVE_PER_TICK (2.0), and past FOOTSTEP_STEP_DISTANCE alone
         result = world.apply_move(e.entity_id, step, 0.0)
         assert result.footstep is True
 
