@@ -92,7 +92,7 @@ to launch the game session."""
 
 if WX_AVAILABLE:
 
-    MAIN_MENU_ITEMS = ["Log In", "Register", "Settings", "Quit"]
+    MAIN_MENU_ITEMS = ["Log In", "Register", "Weapon Editor", "Settings", "Quit"]
 
     class MainMenuFrame(wx.Frame):
         """First screen shown -- no connection is made until the player
@@ -144,6 +144,19 @@ if WX_AVAILABLE:
         def _on_select(self, label: str) -> None:
             if label in ("Log In", "Register"):
                 self._open_login("login" if label == "Log In" else "register")
+            elif label == "Weapon Editor":
+                # 6.5: the data editor logs in with its own owner
+                # account on its own connection -- publishable content
+                # edits shouldn't ride a player's game session.
+                from iron_front.client.ui.weapon_editor import WX_AVAILABLE, WeaponEditorFrame
+
+                if not WX_AVAILABLE:
+                    self._speak("The weapon editor needs wx (Windows).")
+                    return
+                self.editor_frame = WeaponEditorFrame(
+                    self.network, self.speech, self.host, self.port
+                )
+                self.editor_frame.Show()
             elif label == "Settings":
                 self._speak("Settings are not implemented yet.")
             elif label == "Quit":

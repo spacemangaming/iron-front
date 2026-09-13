@@ -56,7 +56,8 @@
         "staff_chat",
         "appeals_review",
         "roles_manage",
-        "server_update"
+        "server_update",
+        "content_publish"
       ]
     }
   ]

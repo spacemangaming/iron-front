@@ -13,9 +13,11 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import datetime
+import json
 import logging
 import os
 import random
+import re
 import time
 import uuid
 from collections import deque
@@ -49,7 +51,9 @@ from iron_front.server.content.loader import (
     CONSUMABLE_CATEGORIES,
     DEFAULT_CONTENT_DIR,
     AttachmentDef,
+    ContentError,
     ContentRegistry,
+    validate_weapon_data,
 )
 from iron_front.server.db.models import Player
 from iron_front.server.db.repo.inventory import InventoryRepo
@@ -586,6 +590,8 @@ class Server:
             await self._handle_attachment(entity_id, intent)
         elif intent.kind == "staff":
             await self._handle_staff(entity_id, intent)
+        elif intent.kind == "data_edit":
+            await self._handle_data_edit(entity_id, intent)
         elif intent.kind == "online_players":
             await self._handle_online_players(entity_id)
         elif intent.kind == "server_uptime":
@@ -596,6 +602,112 @@ class Server:
             await self._handle_stats(entity_id)
         elif intent.kind == "leaderboard":
             await self._handle_leaderboard(entity_id)
+
+    async def _handle_data_edit(self, entity_id: int, intent: Intent) -> None:
+        """The wire side of the wx data editor (6.5/6.6, README §8b) --
+        ZHA's editor was a menu tree over its network protocol and this
+        keeps that shape: the server owns content/ and writes to it,
+        gated by the content_publish permission (owner in the shipped
+        catalog). Publishes are audited (5.3) before they take effect,
+        and validation is the server's own boot-time gate, so an
+        editor-published file can't be one the server would refuse on
+        the next restart."""
+        actor = self.world.entities.get(entity_id)
+        if actor is None or not self._has_permission(entity_id, "content_publish"):
+            await self._send_announce(
+                entity_id,
+                Announce(kind="data_edit_result", data={"ok": False, "errors": ["You don't have that power."]}),
+            )
+            return
+        action = str(intent.data.get("action", ""))
+        if action == "get_weapon":
+            weapon_id = str(intent.data.get("weapon_id", ""))
+            config = self.content.weapons.get(weapon_id)
+            if config is None:
+                await self._send_announce(
+                    entity_id,
+                    Announce(kind="data_edit_result", data={"ok": False, "errors": ["No such weapon."]}),
+                )
+                return
+            doc = dataclasses.asdict(config)
+            # Not authored fields: weapon_id is the filename, silenced is
+            # stamped at runtime by the Suppressor attachment (4.5).
+            doc.pop("weapon_id", None)
+            doc.pop("silenced", None)
+            await self._send_announce(
+                entity_id,
+                Announce(kind="data_edit_result", data={"ok": True, "weapon_id": weapon_id, "doc": doc}),
+            )
+            return
+        if action == "publish_weapon":
+            weapon_id = str(intent.data.get("weapon_id", "")).strip()
+            doc = intent.data.get("doc")
+            if not weapon_id or not re.fullmatch(r"[a-z0-9_]+", weapon_id):
+                await self._send_announce(
+                    entity_id,
+                    Announce(
+                        kind="data_edit_result",
+                        data={"ok": False, "errors": ["Weapon id must be lowercase letters, digits, underscores."]},
+                    ),
+                )
+                return
+            if not isinstance(doc, dict):
+                await self._send_announce(
+                    entity_id,
+                    Announce(kind="data_edit_result", data={"ok": False, "errors": ["Missing weapon document."]}),
+                )
+                return
+            errors = validate_weapon_data(doc, weapon_id)
+            if errors:
+                await self._send_announce(
+                    entity_id,
+                    Announce(kind="data_edit_result", data={"ok": False, "errors": errors[:6]}),
+                )
+                return
+            if not await self._audit(actor, f"publish weapon {weapon_id}", self._reason_of(intent) or "-", None):
+                await self._send_announce(
+                    entity_id,
+                    Announce(kind="data_edit_result", data={"ok": False, "errors": ["Staff system unavailable; not published."]}),
+                )
+                return
+            target = self.content.content_dir / "weapons" / f"{weapon_id}.json"
+            tmp = target.with_suffix(".json.new")
+            tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            tmp.replace(target)
+            reloaded = False
+            if intent.data.get("reload"):
+                try:
+                    fresh = ContentRegistry.load(self.content.content_dir)
+                except ContentError as exc:
+                    # The written file is valid per-weapon but the whole
+                    # registry load can still fail (e.g. a duplicate
+                    # elsewhere); roll the file back rather than leave a
+                    # server that can't boot.
+                    target.unlink(missing_ok=True)
+                    await self._send_announce(
+                        entity_id,
+                        Announce(
+                            kind="data_edit_result",
+                            data={"ok": False, "errors": [f"Registry reload failed, publish rolled back: {exc}"]},
+                        ),
+                    )
+                    return
+                self.content = fresh
+                if self.content.weapons.get(self.default_weapon.weapon_id) is not None:
+                    self.default_weapon = self.content.weapons[self.default_weapon.weapon_id]
+                reloaded = True
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="data_edit_result",
+                    data={"ok": True, "weapon_id": weapon_id, "saved": str(target), "reloaded": reloaded},
+                ),
+            )
+            return
+        await self._send_announce(
+            entity_id,
+            Announce(kind="data_edit_result", data={"ok": False, "errors": [f"Unknown data edit action '{action}'."]}),
+        )
 
     async def _handle_fire(self, entity_id: int, thrown: bool = False) -> None:
         shooter = self.world.entities.get(entity_id)
