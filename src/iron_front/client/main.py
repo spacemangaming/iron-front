@@ -17,10 +17,29 @@ def main() -> None:
     args = parser.parse_args()
 
     _maybe_update()
+    _attribution_splash()
 
     from iron_front.client.ui.shell import main as shell_main
 
     shell_main(args.host, args.port)
+
+
+def _attribution_splash() -> None:
+    """FMOD's license wants attribution in the product (plan Phase 7);
+    in an audio-first game the honest place is the speakers: spoken once
+    before the menu, with a text fallback when there's no TTS. Skippable
+    for dev runs via IRON_FRONT_NO_SPLASH."""
+    import os
+
+    if os.environ.get("IRON_FRONT_NO_SPLASH"):
+        return
+    line = "Iron Front. Sound engine: FMOD Studio, by Firelight Technologies."
+    try:
+        from iron_front.client.speech.tts import Priority, SpeechEngine
+
+        SpeechEngine().output(line, priority=Priority.NORMAL)
+    except Exception:  # noqa: BLE001 -- attribution must never block launch
+        print(line)
 
 
 def _maybe_update() -> None:

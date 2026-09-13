@@ -93,6 +93,7 @@ class AudioEngine:
         self._header_version = header_version
         self.system: Any = None
         self.groups: dict[SoundCategory, Any] = {}
+        self.group_volumes: dict[SoundCategory, float] = {}
         self.echo_dsp: Any = None
         self.lowpass_dsp: Any = None
         self.limiter_dsp: Any = None
@@ -133,7 +134,9 @@ class AudioEngine:
         self.system.master_channel_group.add_dsp(2, self.limiter_dsp)
 
         for category in SoundCategory:
-            self.groups[category] = self.system.create_channel_group(category.value)
+            group = self.system.create_channel_group(category.value)
+            self.groups[category] = group
+            self.group_volumes[category] = 1.0
 
     def update(self) -> None:
         self.system.update()
@@ -212,6 +215,18 @@ class AudioEngine:
         for sound in self._sound_cache.values():
             sound.release()
         self._sound_cache.clear()
+
+    def set_category_volume(self, category: SoundCategory, volume: float) -> None:
+        """Phase 8: the per-category verbosity toggle IS this -- a bus
+        (channel group) volume, not per-sound logic. 0.0 is a spoken
+        "muted" without touching what the game sends."""
+        volume = max(0.0, min(1.0, volume))
+        self.group_volumes[category] = volume
+        if category in self.groups:
+            self.groups[category].volume = volume
+
+    def category_volume(self, category: SoundCategory) -> float:
+        return self.group_volumes.get(category, 1.0)
 
     def close(self) -> None:
         self.clear_sound_cache()

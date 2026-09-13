@@ -56,6 +56,7 @@ class Action(StrEnum):
     DESCEND = "descend"  # held: pilot input, lose altitude / land (air vehicles, Phase 2.5)
     TUTORIAL = "tutorial"  # replay/restart the onboarding coach (Phase 8)
     REMAP = "remap"  # open the spoken key-remap browser (Phase 8)
+    AUDIO_SETTINGS = "audio_settings"  # per-category FMOD bus volumes (Phase 8)
 
 
 DEFAULT_BINDINGS: dict[Action, str] = {
@@ -97,6 +98,7 @@ DEFAULT_BINDINGS: dict[Action, str] = {
     Action.DESCEND: "pagedown",
     Action.TUTORIAL: "f10",
     Action.REMAP: "f11",
+    Action.AUDIO_SETTINGS: "f12",
 }
 
 LOCK_ON_ASSIST_CONE_DEGREES = 15.0

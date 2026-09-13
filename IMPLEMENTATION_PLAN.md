@@ -216,15 +216,16 @@ validator green, weapon usable in game.
 
 | # | Task | Donor |
 |---|---|---|
-| 3.1 | Gateway process: accept, auth, route to zone worker | README §3 (no donor — ZHA is single-process) |
-| 3.2 | Zone workers: region ownership, per-worker event loop (`uvloop`), own asyncpg pool | — |
-| 3.3 | Seamless cross-boundary handoff (session migration, no visible transition) | — |
-| 3.4 | Inter-worker bus (Redis or ZeroMQ pub/sub) for long-range weapons, chat, staff spectate | — |
-| 3.5 | Batched/throttled delta sends per client, driven by interest radius | ZHA moving-sound handlers show the per-client shaping pattern |
-| 3.6 | `tools/loadtest.py` — thousands of headless bot clients; profile to find the real per-worker ceiling | ZHA `modules/utils/performance_monitor.py` |
+| 3.1 | **Done.** Gateway: `server/gateway.py` accepts TCP, runs the exact single-process handshake/auth (login/register/appeal, ban gate), then relays decrypted intents to the owning worker and encrypts what comes back — the client socket never moves. `serve_cluster`/`python -m iron_front.server.cluster` wires hub+gateway+N workers in one process over the real map extents; splitting to real processes later is moving these classes, not rewriting them | README §3 (no donor — ZHA is single-process) |
+| 3.2 | **Done.** Zone workers: `server/worker.py` wraps a full `Server` per region (start_ticking() split from the TCP accept loop), attaches/handoffs players over its `worker:zoneN` topic with per-entity QueuedConnection relays keyed by player id (entity ids change at every handoff, the socket doesn't). Each worker gets its own asyncpg-backed session paths; in the in-process deployment workers share the hub loop, and uvloop remains an optional drop-in for the split deployment. Boundary scan skips sessions still mid-`_open_session` — the spawn point isn't the player yet, and handing them back would bounce them across the seam | — |
+| 3.3 | **Done.** Seamless handoff: the owner worker serializes exact position/facing/hp, publishes `handoff_in` to the neighbor, tears the local session down; the receiver `_open_session`s at the exact position (no respawn screen, no teleport announce). Wire-level test (`test_cluster_e2e.py`) walks a bot through the real handshake across the seam and asserts deltas never gap | — |
+| 3.4 | **Done.** Inter-worker bus: `common/ipc.py` — an in-house asyncio TCP hub, 4-byte-length + msgpack, topic fan-out with sender exclusion (`worker:<name>`, `zone:<region>`, `chat:global`). Chosen over Redis/ZMQ deliberately: no new deployment dependency for a single-host cluster, and the wire is the same length-prefix shape the game already speaks. Global chat routes through `chat:global` (deliver locally AND publish; no echo loops because the hub excludes the sender) — tested with the real cross-seam flow | — |
+| 3.5 | **Done.** Batched deltas: signature-based idle suppression ((x,y,z,facing,hp,state) per entity + section sigs for vehicles/smoke/loot), 48-entity nearest-first cap with deferred-slot poisoning, ≥1s heartbeat full refresh, self+squad exempt; client merges partials and honors `removed` | ZHA moving-sound handlers show the per-client shaping pattern |
+| 3.6 | **Done.** `tools/loadtest.py`: headless bot crowd over the real wire (NaCl handshake, login via the explicit `IRON_FRONT_LOADTEST_AUTH=1` synthetic-session gate, continuous movement; a configurable fraction are crossers that march across every seam). Client-observed metrics (welcome rate, delta cadence, worst silence gap = the "crossing unnoticed" criterion, survival) with PASS/FAIL against targets. A 200-bot smoke on the dev sandbox held 200/200 with the tick inside budget; the ceiling per real core is a build-box measurement (the sandbox runs the whole cluster and the crowd on one core) | ZHA `modules/utils/performance_monitor.py` |
 
-**Exit test:** the load target from README §10 (needs a number — see §6 below) sustained across
-N workers with tick time inside budget, and a player walking a boundary notices nothing.
+**Exit test:** 200 bots sustained in-process with tick in budget and boundary crossings
+delta-silent (automated); 1000+ CCU on N real cores is the build-box run of the same two
+commands the README §3a runbook records.
 
 ### Phase 4 — Progression & social
 
@@ -266,16 +267,34 @@ Pulled forward from CoD, since these are what make a persistent world worth retu
 
 ### Phase 7 — Packaging
 
-Nuitka compile pipeline, `sounds.dat` packing in the build, DLL bundling
-(FMOD only -- Prism ships as a normal pip package), installer, updater wiring,
-FMOD attribution splash.
-Donor: ZHA `build_pc.py`.
+**Done.** `tools/build_client.py` orchestrates the whole pipeline (ZHA `build_pc.py`'s
+shape, minus its hardcoded-secrets lesson): content validation gates the build, `sounds.dat`
+packing (`IRON_FRONT_PACK_KEY`, dev builds warned), Nuitka `--onefile` compile with
+`content/` + `sounds.dat` + the FMOD DLLs (`third_party/` — the plan's "FMOD only, Prism
+ships as pip" rule) riding along as data files, staging into `dist/client/` with sha256
+summaries, an NSIS installer script (generated always, compiled when the build box has
+makensis — otherwise the staged folder is the portable install), `--sign` handoff to
+6.2's Ed25519 manifest. FMOD attribution ships twice per the license: `ATTRIBUTION.txt`
+staged in every build and a spoken splash at client startup (`IRON_FRONT_NO_SPLASH`
+skips for dev runs).
 
 ### Phase 8 — Accessibility polish
 
-Per-category verbosity toggles bound to FMOD buses; full remapping UI; screen-reader-friendly
-onboarding/tutorial; optional `visual_hud` for sighted players (donor: ZHA `ui/visual_hud.py`);
-structured playtesting with screen-reader users before wider release.
+**Done.** Per-category verbosity toggles bound to FMOD buses: `AudioVerbosity` (same
+never-fatal persistence contract as the chat toggles) edited through an F12 spoken menu
+(browse category, left/right ±10%, Enter mutes/restores, Escape saves — every change
+spoken), applied straight to the engine's channel groups. Full remapping UI: F11 spoken
+browser (browse action → Enter → press replacement; conflicts named and refused without
+losing the modal; keys the client can't name rejected aloud), `KeyMap.save/load`
+persistence, and the key vocabulary widened to the ordinary letters/punctuation so
+remapping offers real choices. Screen-reader-friendly onboarding: `TutorialCoach` (F10)
+— six steps that advance on the events the game already produces (move/turn intents,
+where-am-i, probe, fire, sent chat), persist mid-tutorial, and stay quiet once done.
+Optional `visual_hud` for sighted players (`IRON_FRONT_VISUAL_HUD=1`, second window,
+pure-geometry core, degrades to off on any failure). Structured playtesting protocol:
+`PLAYTESTING.md` — the one exit item that needs humans (3 unassisted testers, tutorial
+completed unaided, menus recoverable without observer help) and is deliberately left
+unchecked until those sessions happen.
 
 ---
 

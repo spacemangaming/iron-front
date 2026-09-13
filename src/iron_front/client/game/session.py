@@ -37,6 +37,8 @@ from iron_front.client.game.pygame_keys import held_key_names, key_name_for_even
 from iron_front.client.speech.tts import Priority, SpeechEngine
 from iron_front.client.ui.input_loop import intent_for_key_press, move_intent_for_held_keys
 from iron_front.client.ui.keymap import DEFAULT_BINDINGS, Action, KeyMap
+from iron_front.client.ui.visual_hud import visual_hud_enabled
+from iron_front.common.audio_settings import VOLUME_STEP, AudioVerbosity
 from iron_front.common.chat import (
     CHAT_CHANNELS,
     DEFAULT_CHANNEL,
@@ -128,6 +130,7 @@ class ChatMode(StrEnum):
     CHAT_SETTINGS = "chat_settings"
     REMAP_PICK = "remap_pick"  # Phase 8: browse actions, Enter to rebind
     REMAP_PRESS = "remap_press"  # Phase 8: waiting for the replacement key
+    AUDIO_SETTINGS = "audio_settings"  # Phase 8: per-category FMOD bus volumes
     WEAPON_SELECT = "weapon_select"
     LOADOUT_SELECT = "loadout_select"
     SKILL_SELECT = "skill_select"
@@ -274,6 +277,10 @@ class GameSession:
         self._chat_settings_path: Path | None = None
         self._chat_settings_index = 0
         self.tutorial = TutorialCoach()
+        self.audio_verbosity = AudioVerbosity()
+        self._audio_settings_path: Path | None = None
+        self._audio_categories: list[SoundCategory] = list(SoundCategory)
+        self._audio_index = 0
         self._tutorial_path: Path | None = None
         self._keymap_path: Path | None = None
         self._remap_actions: list[Action] = list(DEFAULT_BINDINGS)
@@ -392,6 +399,73 @@ class GameSession:
         self.keymap.save(self._keymap_path)
         self.chat_mode = ChatMode.NONE
         self._speak(f"{pending.value} is now {key_name}.", Priority.NORMAL)
+
+    # -- audio category settings (Phase 8, F12) --------------------------
+
+    def _start_audio_settings(self) -> None:
+        self.chat_mode = ChatMode.AUDIO_SETTINGS
+        self._audio_index = 0
+        self._apply_audio_verbosity()
+        self._speak(
+            "Audio settings. Up and down to browse categories, left and "
+            "right to adjust, Enter to mute or restore, Escape to save "
+            "and close. "
+            + self._audio_category_line(self._audio_categories[0]),
+            Priority.NORMAL,
+        )
+
+    def _audio_category_line(self, category: SoundCategory) -> str:
+        volume = self.audio_verbosity.volume_for(category.value)
+        state = "muted" if volume <= 0.0 else f"{round(volume * 100)} percent"
+        return f"{category.value}: {state}."
+
+    @staticmethod
+    def _spoken_volume(category: SoundCategory, volume: float) -> str:
+        state = "muted" if volume <= 0 else f"{round(volume * 100)} percent"
+        return f"{category.value}: {state}."
+
+    def _apply_audio_verbosity(self) -> None:
+        """Push the persisted volumes onto the FMOD buses. The engine is
+        mocked in most tests, hence the getattr guard."""
+        engine = getattr(self, "engine", None)
+        if engine is None:
+            return
+        for category in self._audio_categories:
+            if hasattr(engine, "set_category_volume"):
+                engine.set_category_volume(category, self.audio_verbosity.volume_for(category.value))
+
+    def _handle_audio_settings_key(self, pg_key: int) -> None:
+        if pg_key == pygame.K_RETURN:
+            category = self._audio_categories[self._audio_index]
+            volume = self.audio_verbosity.toggle_mute(category.value)
+            self._apply_audio_verbosity()
+            self._speak(
+                f"{category.value}: {'muted' if volume <= 0 else 'unmuted'}.",
+                Priority.NORMAL,
+            )
+            return
+        key_name = key_name_for_event(pg_key)
+        if key_name is None:
+            return
+        category = self._audio_categories[self._audio_index]
+        if key_name == "up":
+            self._audio_index = (self._audio_index - 1) % len(self._audio_categories)
+            self._speak(self._audio_category_line(self._audio_categories[self._audio_index]), Priority.NORMAL)
+        elif key_name == "down":
+            self._audio_index = (self._audio_index + 1) % len(self._audio_categories)
+            self._speak(self._audio_category_line(self._audio_categories[self._audio_index]), Priority.NORMAL)
+        elif key_name == "left":
+            volume = self.audio_verbosity.adjust(category.value, -VOLUME_STEP)
+            self._apply_audio_verbosity()
+            self._speak(self._spoken_volume(category, volume), Priority.NORMAL)
+        elif key_name == "right":
+            volume = self.audio_verbosity.adjust(category.value, VOLUME_STEP)
+            self._apply_audio_verbosity()
+            self._speak(self._spoken_volume(category, volume), Priority.NORMAL)
+        elif key_name == "escape":
+            self.chat_mode = ChatMode.NONE
+            self.audio_verbosity.save(self._audio_settings_path)
+            self._speak("Audio settings saved.", Priority.NORMAL)
 
     def _tutorial_intent(self, intent_kind: str) -> None:
         """The coach advances on the same intents the game sends -- the
@@ -989,6 +1063,9 @@ class GameSession:
         if self.chat_mode is ChatMode.REMAP_PRESS:
             self._handle_remap_press_key(pg_key)
             return
+        if self.chat_mode is ChatMode.AUDIO_SETTINGS:
+            self._handle_audio_settings_key(pg_key)
+            return
         if self.chat_mode is not ChatMode.NONE:
             self._handle_compose_key(pg_key)
             return
@@ -1027,6 +1104,9 @@ class GameSession:
             return
         if action is Action.REMAP:
             self._start_remap_pick()
+            return
+        if action is Action.AUDIO_SETTINGS:
+            self._start_audio_settings()
             return
         if action is Action.CHAT_GLOBAL:
             self._start_compose(ChatMode.COMPOSE_GLOBAL)
@@ -1657,6 +1737,17 @@ class GameSession:
         pygame.display.set_mode(WINDOW_SIZE)
         pygame.display.set_caption("Iron Front")
 
+        # Optional visual HUD (Phase 8): a second window for sighted
+        # players. Off by default -- this is an audio-first game.
+        self.visual_hud = None
+        if visual_hud_enabled():
+            try:
+                from iron_front.client.ui.visual_hud import VisualHud
+
+                self.visual_hud = VisualHud(self.map_data.maxx, self.map_data.maxy)
+            except Exception:
+                log.exception("visual HUD unavailable; continuing without it")
+
         self.engine = AudioEngine()
         self.engine.init()
         self.pool = SoundPool(self.engine)
@@ -1732,6 +1823,18 @@ class GameSession:
                         velocity=self._vehicle_velocity.get(vehicle_id),
                     )
 
+                if self.visual_hud is not None:
+                    try:
+                        self.visual_hud.draw(
+                            {"id": self.entity_id, "x": self.own.x, "y": self.own.y,
+                             "facing": self.own.facing, "hp": self.own.hp},
+                            self.entities,
+                            self.vehicles,
+                        )
+                    except Exception:
+                        log.exception("visual HUD draw failed; disabling it")
+                        self.visual_hud = None
+
                 clock.tick(FRAME_RATE)
         finally:
             self._cleanup()
@@ -1775,6 +1878,13 @@ def _chat_settings_path() -> Path:
     if override:
         return Path(override)
     return Path.home() / ".iron_front" / "chat_verbosity.json"
+
+
+def _audio_settings_path() -> Path:
+    override = os.environ.get("IRON_FRONT_AUDIO_SETTINGS")
+    if override:
+        return Path(override)
+    return Path.home() / ".iron_front" / "audio.json"
 
 
 def _keymap_path() -> Path:
@@ -1842,6 +1952,9 @@ def run_game_session(
     session.chat_verbosity = ChatVerbosity.load(session._chat_settings_path)
     session._keymap_path = _keymap_path()
     session._tutorial_path = _tutorial_path()
+    session._audio_settings_path = _audio_settings_path()
+    session.audio_verbosity = AudioVerbosity.load(session._audio_settings_path)
+    session._apply_audio_verbosity()
     session.tutorial = TutorialCoach.load(session._tutorial_path)
     if session.tutorial.active:
         first = session.tutorial.current_instruction()
