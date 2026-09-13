@@ -24,6 +24,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+SOUND_MANIFEST_NAME = "soundmanifest.json"
+SOUND_SIGNATURE_NAME = "soundmanifest.json.sig"
+
 from iron_front.common.release import (
     UpdateError,
     apply_update,
@@ -118,4 +121,116 @@ def run_update_flow(
             return False
     narrate(f"Update installed, {len(installed)} files. Restarting.")
     config.relaunch()
+    return True
+
+# -- sound archive (6.4) ---------------------------------------------------
+
+
+class SoundPackUpdateConfig:
+    """Where the sealed sound archive lives and who vouches for updates.
+    Enabled only when all three of update host, pack path, and pack key
+    are configured -- a dev checkout (no pack) or a keyless install
+    just never checks."""
+
+    def __init__(
+        self,
+        base_url: str = "",
+        pubkey_hex: str = RELEASE_PUBKEY,
+        pack_path: Path | None = None,
+        key: str = "",
+    ) -> None:
+        self.base_url = base_url
+        self.pubkey_hex = pubkey_hex
+        self.pack_path = pack_path
+        self.key = key
+
+    @classmethod
+    def from_env(cls, environ: dict[str, str] | None = None) -> SoundPackUpdateConfig:
+        env = os.environ if environ is None else environ
+        pack_path = env.get("IRON_FRONT_SOUNDS_DAT", "").strip()
+        return cls(
+            base_url=env.get("IRON_FRONT_UPDATE_URL", "").strip(),
+            pubkey_hex=env.get("IRON_FRONT_UPDATE_PUBKEY", RELEASE_PUBKEY).strip(),
+            pack_path=Path(pack_path) if pack_path else None,
+            key=env.get("IRON_FRONT_PACK_KEY", ""),
+        )
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.base_url and self.pack_path and self.key)
+
+    @property
+    def stamp_path(self) -> Path | None:
+        return self.pack_path.with_name(self.pack_path.name + ".version") if self.pack_path else None
+
+    def local_version(self) -> str:
+        if self.stamp_path is None:
+            return "0"
+        try:
+            return self.stamp_path.read_text(encoding="ascii").strip() or "0"
+        except OSError:
+            return "0"  # no stamp = first sound-pack install
+
+    def write_stamp(self, version: str) -> None:
+        if self.stamp_path is not None:
+            self.stamp_path.write_text(version + "\n", encoding="ascii")
+
+
+def run_sound_pack_update_flow(
+    config: SoundPackUpdateConfig,
+    narrate: Callable[[str], None],
+) -> bool:
+    """The sndversion.txt scheme from the donor, reworked onto the same
+    signed channel as the app update: fetch, verify signature, download,
+    re-check checksum, then open the downloaded archive with the real
+    SoundPack reader BEFORE swapping it in (the validator-run-
+    automatically part -- a corrupt or wrong-key pack never replaces a
+    working one), and only then os.replace() + stamp. The swap happens
+    before the game opens the archive this session, so the new sounds
+    need no second restart."""
+    if not config.enabled:
+        return False
+    assert config.pack_path is not None
+    narrate("Checking for sound archive updates.")
+    try:
+        manifest = fetch_signed_manifest(
+            config.base_url,
+            manifest_name=SOUND_MANIFEST_NAME,
+            signature_name=SOUND_SIGNATURE_NAME,
+            pubkey_hex=config.pubkey_hex,
+        )
+    except UpdateError as exc:
+        narrate(f"Sound archive check failed, keeping the current sounds. {exc}")
+        return False
+    current = config.local_version()
+    if not is_newer(manifest.version, current):
+        narrate(f"Sound archive is up to date, version {current}.")
+        return False
+    narrate(f"Sound archive update to version {manifest.version} available. Downloading.")
+    incoming = config.pack_path.with_name(config.pack_path.name + ".new")
+    try:
+        download_package(
+            manifest.url,
+            incoming,
+            manifest.size,
+            on_percent=lambda percent: narrate(f"Downloading: {percent} percent."),
+        )
+        verify_package(incoming, manifest)
+        narrate("Download complete. Validating the new archive.")
+        from iron_front.common.soundpack import SoundPack, SoundPackError
+
+        try:
+            with SoundPack(incoming, config.key) as pack:
+                count = len(pack)
+        except SoundPackError as exc:
+            raise UpdateError(f"the new sound archive is unusable: {exc}") from exc
+        if count == 0:
+            raise UpdateError("the new sound archive is empty")
+    except UpdateError as exc:
+        narrate(f"The sound archive update failed and was not installed. {exc}")
+        incoming.unlink(missing_ok=True)
+        return False
+    incoming.replace(config.pack_path)
+    config.write_stamp(manifest.version)
+    narrate(f"Sound archive updated to version {manifest.version}, {count} sounds.")
     return True

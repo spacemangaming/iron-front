@@ -28,10 +28,15 @@ def _maybe_update() -> None:
     Disabled unless IRON_FRONT_UPDATE_URL is set, and every failure just
     falls through to the game -- an updater must never be the thing that
     keeps a player offline."""
-    from iron_front.client.update import UpdateConfig, run_update_flow
+    from iron_front.client.update import (
+        SoundPackUpdateConfig,
+        UpdateConfig,
+        run_sound_pack_update_flow,
+        run_update_flow,
+    )
 
-    config = UpdateConfig.from_env()
-    if not config.base_url:
+    app_config = UpdateConfig.from_env()
+    if not app_config.base_url:
         return
     try:
         from iron_front.client.speech.tts import Priority, SpeechEngine
@@ -40,7 +45,13 @@ def _maybe_update() -> None:
         narrate = lambda text: engine.output(text, priority=Priority.NORMAL)
     except Exception:  # noqa: BLE001 -- narration is best effort; console wins
         narrate = print
-    run_update_flow(config, narrate)
+    # The sound archive first: it's the bigger, more frequent ship, and
+    # a swap here is picked up by THIS launch (the pack opens later, in
+    # the session's run()).
+    pack_config = SoundPackUpdateConfig.from_env()
+    if pack_config.enabled:
+        run_sound_pack_update_flow(pack_config, narrate)
+    run_update_flow(app_config, narrate)
 
 
 if __name__ == "__main__":
