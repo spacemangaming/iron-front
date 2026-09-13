@@ -41,8 +41,27 @@ PYGAME_KEY_TO_NAME: dict[int, str] = {
     pygame.K_F7: "f7",
     pygame.K_F8: "f8",
     pygame.K_F9: "f9",
+    pygame.K_F10: "f10",
+    pygame.K_F11: "f11",
+    pygame.K_F12: "f12",
     pygame.K_PAGEUP: "pageup",
     pygame.K_PAGEDOWN: "pagedown",
+    # The remaining letters and common punctuation: remapping (Phase 8)
+    # must be able to offer real choices, and an unbound name here is
+    # inert until an Action binds it.
+    pygame.K_a: "a",
+    pygame.K_c: "c",
+    pygame.K_d: "d",
+    pygame.K_h: "h",
+    pygame.K_p: "p",
+    pygame.K_s: "s",
+    pygame.K_t: "t",
+    pygame.K_u: "u",
+    pygame.K_w: "w",
+    pygame.K_x: "x",
+    pygame.K_COMMA: "comma",
+    pygame.K_PERIOD: "period",
+    pygame.K_SEMICOLON: "semicolon",
 }
 
 # Left/right variants of modifier keys both map to the same logical name --

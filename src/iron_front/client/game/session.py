@@ -32,10 +32,11 @@ from iron_front.client.audio.engine import AudioEngine, SoundCategory
 from iron_front.client.audio.pool import SoundPool
 from iron_front.client.audio.positioning import ENTITY_KEY_PREFIX, sync_entity_sounds
 from iron_front.client.game.awareness import describe_location, location_to_speech, radar_probe
+from iron_front.client.game.onboarding import TutorialCoach
 from iron_front.client.game.pygame_keys import held_key_names, key_name_for_event
 from iron_front.client.speech.tts import Priority, SpeechEngine
 from iron_front.client.ui.input_loop import intent_for_key_press, move_intent_for_held_keys
-from iron_front.client.ui.keymap import Action, KeyMap
+from iron_front.client.ui.keymap import DEFAULT_BINDINGS, Action, KeyMap
 from iron_front.common.chat import (
     CHAT_CHANNELS,
     DEFAULT_CHANNEL,
@@ -125,6 +126,8 @@ class ChatMode(StrEnum):
     COMPOSE_SQUAD = "compose_squad"
     CHANNEL_SELECT = "channel_select"
     CHAT_SETTINGS = "chat_settings"
+    REMAP_PICK = "remap_pick"  # Phase 8: browse actions, Enter to rebind
+    REMAP_PRESS = "remap_press"  # Phase 8: waiting for the replacement key
     WEAPON_SELECT = "weapon_select"
     LOADOUT_SELECT = "loadout_select"
     SKILL_SELECT = "skill_select"
@@ -270,6 +273,12 @@ class GameSession:
         from disk at construction and saved on every toggle."""
         self._chat_settings_path: Path | None = None
         self._chat_settings_index = 0
+        self.tutorial = TutorialCoach()
+        self._tutorial_path: Path | None = None
+        self._keymap_path: Path | None = None
+        self._remap_actions: list[Action] = list(DEFAULT_BINDINGS)
+        self._remap_index = 0
+        self._remap_pending: Action | None = None
         self.chat_buffer: str = ""
         self._suppress_next_text_input = False
         """The pygame.KEYDOWN that opens compose mode (e.g. "/") is
@@ -304,6 +313,95 @@ class GameSession:
             await send_secure_message(writer, intent, channel)
 
         self.network.submit(_send())
+        self._tutorial_intent(intent.kind)
+
+    def _tutorial_event(self, event: str) -> None:
+        for line in self.tutorial.notify(event):
+            self._speak(line, Priority.NORMAL)
+        self.tutorial.save(self._tutorial_path)
+
+    def _tutorial_key(self) -> None:
+        """F10: replay the current step; once finished, restart."""
+        for line in self.tutorial.replay_or_restart():
+            self._speak(line, Priority.NORMAL)
+        self.tutorial.save(self._tutorial_path)
+
+    # -- key remapping (Phase 8) -----------------------------------------
+
+    def _start_remap_pick(self) -> None:
+        self.chat_mode = ChatMode.REMAP_PICK
+        self._remap_index = 0
+        action = self._remap_actions[0]
+        self._speak(
+            "Key remap. Up and down to browse actions, Enter to rebind, "
+            f"Escape to cancel. {action.value} is {self.keymap.key_for_action(action)}.",
+            Priority.NORMAL,
+        )
+
+    def _remap_speak_current(self) -> None:
+        action = self._remap_actions[self._remap_index]
+        self._speak(
+            f"{action.value} is {self.keymap.key_for_action(action)}.", Priority.NORMAL
+        )
+
+    def _handle_remap_pick_key(self, pg_key: int) -> None:
+        if pg_key == pygame.K_RETURN:
+            self._remap_pending = self._remap_actions[self._remap_index]
+            self.chat_mode = ChatMode.REMAP_PRESS
+            self._speak(
+                f"Press the new key for {self._remap_pending.value}. Escape cancels.",
+                Priority.NORMAL,
+            )
+            return
+        key_name = key_name_for_event(pg_key)
+        if key_name is None:
+            return
+        if key_name == "up":
+            self._remap_index = (self._remap_index - 1) % len(self._remap_actions)
+            self._remap_speak_current()
+        elif key_name == "down":
+            self._remap_index = (self._remap_index + 1) % len(self._remap_actions)
+            self._remap_speak_current()
+        elif key_name == "escape":
+            self.chat_mode = ChatMode.NONE
+            self._speak("Key remap closed.", Priority.NORMAL)
+
+    def _handle_remap_press_key(self, pg_key: int) -> None:
+        key_name = key_name_for_event(pg_key)
+        if key_name is None:
+            # A key the client can't even name could never fire -- say so
+            # instead of silently swallowing the press (a silent modal is
+            # a trap for this playerbase).
+            self._speak("That key can't be used here. Press another.", Priority.NORMAL)
+            return
+        pending = self._remap_pending
+        assert pending is not None
+        if key_name == "escape":
+            self.chat_mode = ChatMode.NONE
+            self._speak("Key remap cancelled.", Priority.NORMAL)
+            return
+        holder = self.keymap.action_for_key(key_name)
+        if holder is not None and holder is not pending:
+            self._speak(
+                f"{key_name} is already bound to {holder.value}. "
+                "Press a different key, or Escape to cancel.",
+                Priority.NORMAL,
+            )
+            return
+        self.keymap.remap(pending, key_name)
+        self.keymap.save(self._keymap_path)
+        self.chat_mode = ChatMode.NONE
+        self._speak(f"{pending.value} is now {key_name}.", Priority.NORMAL)
+
+    def _tutorial_intent(self, intent_kind: str) -> None:
+        """The coach advances on the same intents the game sends -- the
+        tutorial completes when the server would have seen the action."""
+        event = {"move": "move", "turn": "turn", "fire": "fire"}.get(intent_kind)
+        if event is None:
+            return
+        for line in self.tutorial.notify(event):
+            self._speak(line, Priority.NORMAL)
+        self.tutorial.save(self._tutorial_path)
 
     # -- message handling (pure-ish: only touches engine/pool/speech,
     # all injectable, no pygame/socket calls -- fully unit-testable) -----
@@ -885,6 +983,12 @@ class GameSession:
         if self.chat_mode is ChatMode.ATTACHMENT_SELECT:
             self._handle_attachment_select_key(pg_key)
             return
+        if self.chat_mode is ChatMode.REMAP_PICK:
+            self._handle_remap_pick_key(pg_key)
+            return
+        if self.chat_mode is ChatMode.REMAP_PRESS:
+            self._handle_remap_press_key(pg_key)
+            return
         if self.chat_mode is not ChatMode.NONE:
             self._handle_compose_key(pg_key)
             return
@@ -908,6 +1012,7 @@ class GameSession:
                 self.map_data, self.own.x, self.own.y, self.own.z, self.own.facing
             )
             self._speak(location_to_speech(info))
+            self._tutorial_event("where")
             return
         if action is Action.RADAR_PROBE:
             result = radar_probe(self.map_data, self.own.x, self.own.y, self.own.facing)
@@ -915,6 +1020,13 @@ class GameSession:
                 self._speak(f"{result.tiletype}, {result.distance} meters")
             else:
                 self._speak("Nothing in range.")
+            self._tutorial_event("radar")
+            return
+        if action is Action.TUTORIAL:
+            self._tutorial_key()
+            return
+        if action is Action.REMAP:
+            self._start_remap_pick()
             return
         if action is Action.CHAT_GLOBAL:
             self._start_compose(ChatMode.COMPOSE_GLOBAL)
@@ -1031,6 +1143,7 @@ class GameSession:
         self.chat_buffer = ""
         if not text:
             return
+        self._tutorial_event("chat")
         if mode is ChatMode.COMPOSE_GLOBAL:
             self._submit_global_or_command(text)
         elif mode is ChatMode.COMPOSE_MAP:
@@ -1664,6 +1777,22 @@ def _chat_settings_path() -> Path:
     return Path.home() / ".iron_front" / "chat_verbosity.json"
 
 
+def _keymap_path() -> Path:
+    """Where remapped bindings persist (Phase 8). Same override-and-degrade
+    rules as the chat settings file."""
+    override = os.environ.get("IRON_FRONT_KEYMAP_SETTINGS")
+    if override:
+        return Path(override)
+    return Path.home() / ".iron_front" / "keymap.json"
+
+
+def _tutorial_path() -> Path:
+    override = os.environ.get("IRON_FRONT_TUTORIAL_SETTINGS")
+    if override:
+        return Path(override)
+    return Path.home() / ".iron_front" / "tutorial.json"
+
+
 def _load_language_table() -> LanguageTable:
     """IRON_FRONT_LANG names a content/lang/<name>.lng file; unset or
     "en" means English, which never loads a table (identity). A missing
@@ -1711,4 +1840,11 @@ def run_game_session(
     )
     session._chat_settings_path = _chat_settings_path()
     session.chat_verbosity = ChatVerbosity.load(session._chat_settings_path)
+    session._keymap_path = _keymap_path()
+    session._tutorial_path = _tutorial_path()
+    session.tutorial = TutorialCoach.load(session._tutorial_path)
+    if session.tutorial.active:
+        first = session.tutorial.current_instruction()
+        if first is not None:
+            session._speak(first, Priority.NORMAL)
     session.run()

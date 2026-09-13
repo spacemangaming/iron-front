@@ -72,7 +72,10 @@ def test_key_name_for_event_modifier_key():
 
 
 def test_key_name_for_event_unbound_key_is_none():
-    assert key_name_for_event(pygame.K_p) is None
+    # Phase 8 remapping brought the ordinary letters/punctuation into the
+    # vocabulary (unbound names are inert), so "unmapped" now means keys
+    # no real binding would ever want.
+    assert key_name_for_event(pygame.K_F13) is None
 
 
 def test_all_default_bindings_have_a_pygame_mapping():

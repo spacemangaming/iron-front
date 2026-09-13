@@ -7,8 +7,10 @@ are what make that actually playable without a mouse.
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 
 from iron_front.common.rotation import calculate_x_y_angle, get_2d_distance
 
@@ -52,6 +54,8 @@ class Action(StrEnum):
     SWITCH_SEAT = "switch_seat"  # dev-only: cycle seats in the vehicle you're already in, gated by IS_DEV_BUILD in session.py
     CLIMB = "climb"  # held: pilot input, gain altitude (air vehicles, Phase 2.5)
     DESCEND = "descend"  # held: pilot input, lose altitude / land (air vehicles, Phase 2.5)
+    TUTORIAL = "tutorial"  # replay/restart the onboarding coach (Phase 8)
+    REMAP = "remap"  # open the spoken key-remap browser (Phase 8)
 
 
 DEFAULT_BINDINGS: dict[Action, str] = {
@@ -91,6 +95,8 @@ DEFAULT_BINDINGS: dict[Action, str] = {
     Action.SWITCH_SEAT: "m",  # dev-only; "n" went to squad-decline in Phase 4.3
     Action.CLIMB: "pageup",
     Action.DESCEND: "pagedown",
+    Action.TUTORIAL: "f10",
+    Action.REMAP: "f11",
 }
 
 LOCK_ON_ASSIST_CONE_DEGREES = 15.0
@@ -123,6 +129,29 @@ class KeyMap:
 
     def reset_to_defaults(self) -> None:
         self.bindings = dict(DEFAULT_BINDINGS)
+
+    def save(self, path: Path | None) -> None:
+        """Best-effort persistence, same contract as ChatVerbosity: an
+        unwritable settings file is silently non-persistent, never
+        fatal -- the game must not refuse to start over keybindings."""
+        if path is None:
+            return
+        try:
+            path = Path(path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(self.to_dict()), encoding="utf-8")
+        except OSError:
+            pass
+
+    @classmethod
+    def load(cls, path: Path | None) -> KeyMap:
+        if path is None:
+            return cls()
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            return cls.from_dict(data)
+        except (OSError, ValueError, TypeError):
+            return cls()
 
     def to_dict(self) -> dict[str, str]:
         return {action.value: key for action, key in self.bindings.items()}
