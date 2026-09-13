@@ -1,0 +1,178 @@
+"""The gateway (Phase 3.1): the single client-facing process.
+
+Accepts TCP, runs the NaCl handshake and auth exactly as the
+single-process server always did (the appeal + ban gate included),
+then stops being special: it relays decrypted intents to whichever
+zone worker owns the player and encrypts whatever comes back. The
+client socket never moves -- a handoff (3.3) is the gateway repointing
+its route, invisible to the player.
+
+For the load-test milestone the gateway and one worker can run
+in-process (`serve_cluster`); the split is along these seams when a
+real multi-process deployment is warranted.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+
+from iron_front.common.crypto import (
+    generate_keypair,
+    perform_handshake,
+    read_secure_message,
+    send_secure_message,
+)
+from iron_front.common.ipc import (
+    IpcClient,
+    IpcHub,
+    decode_game_message,
+    encode_game_message,
+    topic_for_worker,
+)
+from iron_front.common.protocol import Intent
+from iron_front.server.main import Server
+from iron_front.server.region import RegionGrid
+from iron_front.server.worker import GATEWAY_NAME, ZoneWorker, worker_name_for_region
+
+log = logging.getLogger(__name__)
+
+
+class Gateway:
+    def __init__(
+        self,
+        auth_server: Server,
+        grid: RegionGrid,
+        hub: IpcHub,
+        workers: list[ZoneWorker],
+    ) -> None:
+        self.auth_server = auth_server
+        """A full Server used only for its auth path (handshake, login/
+        register/appeal, ban gate). In the in-process deployment it can
+        also be one of the workers' sims; in a split deployment it's a
+        bare Server that accepts nothing."""
+        self.grid = grid
+        self.hub = hub
+        self.workers = {worker.name: worker for worker in workers}
+        self.ipc = IpcClient(GATEWAY_NAME)
+        self.clients: dict[str, tuple[asyncio.StreamWriter, object]] = {}
+        """player_id -> (writer, channel) -- the socket that never moves."""
+        self.routes: dict[str, str] = {}
+        """player_id -> worker name."""
+        self._server: asyncio.Server | None = None
+        self._running = False
+
+    async def start(self, host: str, port: int, hub_host: str, hub_port: int) -> None:
+        await self.ipc.connect(hub_host, hub_port, {topic_for_worker(GATEWAY_NAME)})
+        self._server = await asyncio.start_server(self._on_client, host, port)
+        bound = self._server.sockets[0].getsockname()[1]
+        log.info("gateway listening on %s:%d (%d workers)", host, bound, len(self.workers))
+        self._running = True
+        asyncio.create_task(self._from_workers())
+
+    async def stop(self) -> None:
+        self._running = False
+        if self._server is not None:
+            self._server.close()
+            await self._server.wait_closed()
+        if self.ipc._writer is not None:  # type: ignore[union-attr]
+            self.ipc._writer.close()  # type: ignore[union-attr]
+
+    async def _on_client(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        channel = await perform_handshake(reader, writer, generate_keypair())
+        auth = await self.auth_server._authenticate(reader, writer, channel)
+        if auth is None:
+            writer.close()
+            return
+        player_id, username = auth
+        key = str(player_id)
+        self.clients[key] = (writer, channel)
+        worker = self._worker_for(player_id)
+        self.routes[key] = worker.name
+        log.info("gateway routed %s to %s", username, worker.name)
+        await self.ipc.publish(
+            topic_for_worker(worker.name),
+            {"type": "attach", "player_id": str(player_id), "username": username},
+        )
+        try:
+            while True:
+                message = await read_secure_message(reader, channel)
+                if message is None:
+                    break
+                if isinstance(message, Intent):
+                    await self.ipc.publish(
+                        topic_for_worker(self.routes.get(key, worker.name)),
+                        {
+                            "type": "intent",
+                            "player_id": key,
+                            "message": encode_game_message(message),
+                        },
+                    )
+        except (ConnectionResetError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            log.info("gateway lost client %s", username)
+            await self.ipc.publish(
+                topic_for_worker(self.routes.get(key, worker.name)),
+                {"type": "client_lost", "player_id": key},
+            )
+            self.clients.pop(key, None)
+            self.routes.pop(key, None)
+            writer.close()
+
+    def _worker_for(self, player_id: uuid.UUID) -> ZoneWorker:
+        """New players go to the worker owning the default spawn area --
+        spawn position is the worker's business, so drift from it is
+        corrected by an immediate handoff rather than predicted here."""
+        return self.workers[worker_name_for_region(0)]
+
+    async def _from_workers(self) -> None:
+        while self._running:
+            payload = await self.ipc.receive()
+            if payload is None:
+                await asyncio.sleep(0.05)
+                continue
+            client = self.clients.get(str(payload.get("player_id", "")))
+            if client is None:
+                continue  # entity's client vanished mid-flight; drop the frame
+            writer, channel = client
+            try:
+                message = decode_game_message(payload["message"])
+            except (ValueError, KeyError, TypeError):
+                log.exception("gateway got an undecodable frame from a worker")
+                continue
+            try:
+                await send_secure_message(writer, message, channel)
+            except (ConnectionResetError, OSError):
+                pass
+
+
+async def serve_cluster(host: str = "127.0.0.1", port: int = 8765, regions: int = 1) -> None:
+    """The README's topology in one process (dev default): a gateway, an
+    IPC hub, and `regions` zone workers, each owning a strip of the
+    map. Splitting into real processes later is moving these classes,
+    not rewriting them."""
+    hub = IpcHub()
+    hub_port = await hub.start("127.0.0.1", 0)
+    grid = RegionGrid(
+        240.0, 240.0, cols=regions
+    )  # TODO: real map extents from the loaded map
+    auth_server = Server()
+    workers = [
+        ZoneWorker(worker_name_for_region(region_id), region_id, grid)
+        for region_id in range(regions)
+    ]
+    gateway = Gateway(auth_server, grid, hub, workers)
+    await gateway.start(host, port, "127.0.0.1", hub_port)
+    for worker in workers:
+        await worker.start("127.0.0.1", hub_port)
+    log.info("cluster up: gateway on %s:%d, %d worker(s)", host, port, regions)
+    try:
+        await asyncio.Event().wait()  # run until cancelled
+    finally:
+        for worker in workers:
+            await worker.stop()
+        await gateway.stop()
+        await hub.stop()

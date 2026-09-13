@@ -207,6 +207,11 @@ class Server:
         self._pending_events: list[dict] = []
         self._tick_task: asyncio.Task | None = None
         self._role_seed_task: asyncio.Task | None = None
+        self.ghost_states: dict[str, dict] = {}
+        """Neighbor boundary-band entities (Phase 3.4), keyed
+        "ghost:<id>:<owner>" -- read-only mirrors so interest/audio can
+        see across a region seam. Not targetable: damage meant for a
+        ghost is the owner worker's business."""
         self._delta_cache: dict[int, dict[int, tuple | None]] = {}
         """viewer_id -> {entity_id: last-sent state signature} (3.5).
         A None value poisons the slot: "sent long ago or deferred, send
@@ -410,35 +415,9 @@ class Server:
             return
         player_id, username = auth_result
 
-        entity = self.world.spawn(player_id=str(player_id), username=username)
-        self._equip_spawn_kit(entity.entity_id)
-        self.clients[entity.entity_id] = SecureTcpConnection(writer, channel)
-        self.chat_channels[entity.entity_id] = DEFAULT_CHANNEL
-        await self._seed_session_stats(entity.entity_id, player_id)
-        await self._seed_session_skills(entity.entity_id, player_id)
-        await self._seed_session_attachments(entity.entity_id, player_id)
-        await self._seed_staff_profile(entity.entity_id, player_id, username)
+        entity = await self._open_session(player_id, username, SecureTcpConnection(writer, channel))
         log.info("player %s connected from %s as entity %d", player_id, peer, entity.entity_id)
-        current_xp = self.player_xp.get(entity.entity_id, 0)
-        await send_secure_message(
-            writer,
-            Announce(
-                kind="welcome",
-                data={
-                    "entity_id": entity.entity_id,
-                    "x": entity.x,
-                    "y": entity.y,
-                    "z": entity.z,
-                    "xp": current_xp,
-                    "rank": (
-                        self.rank_ladder.rank_for(current_xp).name
-                        if self.rank_ladder is not None
-                        else None
-                    ),
-                },
-            ),
-            channel,
-        )
+        await send_secure_message(writer, self._welcome_announce(entity), channel)
 
         try:
             while True:
@@ -461,19 +440,65 @@ class Server:
             pass
         finally:
             log.info("client disconnected: entity %d", entity.entity_id)
-            self._vacate_seat(entity)
-            # Squad cleanup while the entity still exists (succession and
-            # the goodbye need the roster's name), then despawn.
-            try:
-                departure = self.squads.remove_player(entity.entity_id)
-                if departure is not None:
-                    await self._announce_departure(departure)
-            except Exception:
-                log.exception("squad cleanup failed for entity %d", entity.entity_id)
-            self.world.despawn(entity.entity_id)
-            self._forget_entity(entity.entity_id)
-            del self.clients[entity.entity_id]
+            await self._close_session(entity.entity_id)
             writer.close()
+
+    def _welcome_announce(self, entity: Entity) -> Announce:
+        current_xp = self.player_xp.get(entity.entity_id, 0)
+        return Announce(
+            kind="welcome",
+            data={
+                "entity_id": entity.entity_id,
+                "x": entity.x,
+                "y": entity.y,
+                "z": entity.z,
+                "xp": current_xp,
+                "rank": (
+                    self.rank_ladder.rank_for(current_xp).name
+                    if self.rank_ladder is not None
+                    else None
+                ),
+            },
+        )
+
+    async def _open_session(
+        self, player_id: uuid.UUID, username: str, connection: Connection
+    ) -> Entity:
+        """Spawn, equip, seed caches, register the connection -- shared
+        by the TCP accept path and zone-worker attach (Phase 3.2), so a
+        worker-attached session is indistinguishable from a local one
+        from the sim's point of view."""
+        entity = self.world.spawn(player_id=str(player_id), username=username)
+        self._equip_spawn_kit(entity.entity_id)
+        self.clients[entity.entity_id] = connection
+        self.chat_channels[entity.entity_id] = DEFAULT_CHANNEL
+        await self._seed_session_stats(entity.entity_id, player_id)
+        await self._seed_session_skills(entity.entity_id, player_id)
+        await self._seed_session_attachments(entity.entity_id, player_id)
+        await self._seed_staff_profile(entity.entity_id, player_id, username)
+        return entity
+
+    async def _close_session(self, entity_id: int) -> None:
+        entity = self.world.entities.get(entity_id)
+        if entity is not None:
+            self._vacate_seat(entity)
+        # Squad cleanup while the entity still exists (succession and
+        # the goodbye need the roster's name), then despawn.
+        try:
+            departure = self.squads.remove_player(entity_id)
+            if departure is not None:
+                await self._announce_departure(departure)
+        except Exception:
+            log.exception("squad cleanup failed for entity %d", entity_id)
+        self.world.despawn(entity_id)
+        self._forget_entity(entity_id)
+        self.clients.pop(entity_id, None)
+
+    def entity_for_player(self, player_id: str) -> Entity | None:
+        for entity in self.world.entities.values():
+            if entity.player_id == player_id:
+                return entity
+        return None
 
     def _forget_entity(self, entity_id: int) -> None:
         """Drop every per-connection cache for a departed player. One
@@ -3446,9 +3471,15 @@ class Server:
         server = await asyncio.start_server(self.handle_client, host, port)
         bound_port = server.sockets[0].getsockname()[1]
         log.info("listening on %s:%d, map %s", host, bound_port, self.world.map_data.name)
+        self.start_ticking()
+        return server
+
+    def start_ticking(self) -> None:
+        """The sim without the accept loop -- a zone worker runs this
+        (its players arrive over the IPC bus, not TCP), plus the
+        single-process default where start() does both."""
         self._tick_task = asyncio.create_task(self.tick_loop())
         self._role_seed_task = asyncio.create_task(self._seed_staff_roles())
-        return server
 
     async def stop(self, server: asyncio.Server) -> None:
         if self._tick_task is not None:

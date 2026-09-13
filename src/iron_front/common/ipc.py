@@ -152,6 +152,61 @@ class IpcClient:
         return message.get("payload")
 
 
+def encode_game_message(message) -> dict:
+    """Wire form for game protocol objects crossing the host-internal
+    bus. Explicit fields, not dataclasses.asdict: the classes carry a
+    msgpack-hostile Category enum, and this keeps the envelope shape
+    owned in one place."""
+    from iron_front.common.protocol import Announce, Intent, StateDelta
+
+    if isinstance(message, Intent):
+        return {"t": "intent", "kind": message.kind, "data": message.data}
+    if isinstance(message, Announce):
+        return {
+            "t": "announce",
+            "kind": message.kind,
+            "text": message.text,
+            "priority": message.priority,
+            "data": message.data,
+        }
+    if isinstance(message, StateDelta):
+        return {
+            "t": "delta",
+            "entities": message.entities,
+            "events": message.events,
+            "smoke": message.smoke,
+            "vehicles": message.vehicles,
+            "loot": message.loot,
+            "removed": message.removed,
+        }
+    raise TypeError(f"cannot encode {type(message).__name__} over the IPC bus")
+
+
+def decode_game_message(envelope: dict):
+    from iron_front.common.protocol import Announce, Intent, StateDelta
+
+    kind = envelope.get("t")
+    if kind == "intent":
+        return Intent(kind=envelope["kind"], data=envelope.get("data") or {})
+    if kind == "announce":
+        return Announce(
+            kind=envelope.get("kind", ""),
+            text=envelope.get("text", ""),
+            priority=envelope.get("priority", "normal"),
+            data=envelope.get("data") or {},
+        )
+    if kind == "delta":
+        return StateDelta(
+            entities=envelope.get("entities") or [],
+            events=envelope.get("events") or [],
+            smoke=envelope.get("smoke") or [],
+            vehicles=envelope.get("vehicles") or [],
+            loot=envelope.get("loot") or [],
+            removed=envelope.get("removed") or [],
+        )
+    raise ValueError(f"unknown IPC message envelope type {kind!r}")
+
+
 def topic_for_worker(name: str) -> str:
     return f"worker:{name}"
 
