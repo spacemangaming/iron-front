@@ -256,8 +256,8 @@ Pulled forward from CoD, since these are what make a persistent world worth retu
 
 | # | Task | Donor |
 |---|---|---|
-| 6.1 | Client updater: version check, delta download, apply, relaunch — **every step narrated via TTS** | ZHA `net/updater.py`, `utils/downloader.py` |
-| 6.2 | Signed release manifest (version, checksum, changelog) verified before applying | ZHA `utils/sign.py`, `utils/security.py` |
+| 6.1 | **Done.** Narrated client updater. | Client updater: version check, delta download, apply, relaunch — **every step narrated via TTS** | ZHA `net/updater.py`, `utils/downloader.py` |
+| 6.2 | **Done.** Ed25519-signed manifest, pinned key, post-download checksum. | Signed release manifest (version, checksum, changelog) verified before applying | ZHA `utils/sign.py`, `utils/security.py` |
 | 6.3 | Server updater with rolling per-zone-worker restart | — |
 | 6.4 | Sound-archive live update: repack + reship through the same channel, validator run automatically | ZHA `pack_sounds.py` + `sndversion.txt` scheme |
 | 6.5 | wx weapon editor: stats, behaviour class, sound-key picker searching the live `sounds.dat` index, sandbox test-fire, validate, publish (hot-reload or staged), versioned into the audit log | ZHA `modules/net/zh_net_data_editor.py`, `dev_tool.py` |
