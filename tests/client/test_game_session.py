@@ -584,7 +584,7 @@ class TestKeydownHandling:
         assert session.network.submitted == []
 
     def test_unbound_key_does_nothing(self, session):
-        session.handle_keydown(pygame.K_o)
+        session.handle_keydown(pygame.K_p)
         assert session.network.submitted == []
         session.speech.output.assert_not_called()
 
@@ -1587,3 +1587,66 @@ def test_skill_error_closes_an_open_menu(session):
 def test_skill_announce_when_menu_closed_speaks_summary(session):
     session.process_message(Announce(kind="skill", text="Quick Reload is now level 2 of 3."))
     assert "level 2 of 3" in session.speech.output.call_args[0][0]
+
+
+# --- attachments menu + silenced hearing (Phase 4.5) ----------------------------
+
+
+ATTACHMENT_SNAPSHOT = {
+    "points": 5,
+    "weapon_id": "grenner_p9",
+    "attachments": [
+        {"id": "suppressor", "name": "Suppressor", "cost": 3, "fits": True, "owned": False},
+        {"id": "choke_tube", "name": "Choke Tube", "cost": 2, "fits": False, "owned": False},
+    ],
+}
+
+
+def test_o_opens_the_attachment_menu_and_asks_for_the_snapshot(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_o)
+    assert session.chat_mode is ChatMode.ATTACHMENT_SELECT
+    sent = session.send_intent.call_args[0][0]
+    assert sent.kind == "attachment" and sent.data == {"action": "list"}
+
+
+def test_attachment_menu_browse_buy_and_guard_rails(session):
+    session.attachment_state = ATTACHMENT_SNAPSHOT
+    session.chat_mode = ChatMode.ATTACHMENT_SELECT
+    session.send_intent = MagicMock()
+
+    session.handle_keydown(pygame.K_DOWN)  # Choke Tube
+    assert "doesn't fit this weapon" in session.speech.output.call_args[0][0]
+    session.handle_keydown(pygame.K_RETURN)  # refused locally, no round trip
+    session.send_intent.assert_not_called()
+
+    session.handle_keydown(pygame.K_UP)  # Suppressor
+    assert "costs 3 points" in session.speech.output.call_args[0][0]
+    session.handle_keydown(pygame.K_RETURN)
+    sent = session.send_intent.call_args[0][0]
+    assert sent.data == {"action": "buy", "name": "suppressor"}
+
+
+def test_attachment_error_closes_the_menu(session):
+    session.chat_mode = ChatMode.ATTACHMENT_SELECT
+    session.process_message(Announce(kind="attachment_error", text="Unknown attachment 'x'."))
+    assert session.chat_mode is ChatMode.NONE
+
+
+def test_suppressed_shots_are_not_heard_from_afar(session):
+    from iron_front.common.protocol import StateDelta
+
+    session.engine = MagicMock()
+    distant = {"id": 2, "x": 100.0, "y": 100.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}
+    close = dict(distant, x=10.0, y=5.0)  # 5m from own (5,5)
+    loud = {"type": "shot_fired", "entity_id": 2, "weapon_id": "grenner_p9", "silenced": False}
+    quiet = {"type": "shot_fired", "entity_id": 2, "weapon_id": "grenner_p9", "silenced": True}
+
+    session.process_message(StateDelta(entities=[distant], events=[quiet]))
+    assert session.engine.play.call_count == 0  # suppressed + 100m away
+
+    session.process_message(StateDelta(entities=[close], events=[quiet]))
+    assert session.engine.play.call_count == 1  # suppressed but 10m away
+
+    session.process_message(StateDelta(entities=[distant], events=[loud]))
+    assert session.engine.play.call_count == 2  # unsuppressed carries

@@ -90,11 +90,14 @@ class SkillSet:
         return def_.costs[current]
 
 
-def points_available(xp: int, config: SkillsConfig, set_: SkillSet) -> int:
+def points_available(
+    xp: int, config: SkillsConfig, set_: SkillSet, extra_spent: int = 0
+) -> int:
     """Earned-minus-spent, floored at zero. XP stays monotonic so spent
     can never legitimately exceed earned; the floor is armor against a
-    restored-older-DB edge case, not a mechanic."""
-    return max(0, config.points_for_xp(xp) - set_.spent(config))
+    restored-older-DB edge case, not a mechanic. `extra_spent` is other
+    systems drawing on the same budget (Phase 4.5 attachments)."""
+    return max(0, config.points_for_xp(xp) - set_.spent(config) - extra_spent)
 
 
 def passive_multiplier(

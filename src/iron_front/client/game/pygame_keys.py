@@ -25,6 +25,7 @@ PYGAME_KEY_TO_NAME: dict[int, str] = {
     pygame.K_k: "k",
     pygame.K_i: "i",
     pygame.K_z: "z",
+    pygame.K_o: "o",
     pygame.K_l: "l",
     pygame.K_y: "y",
     pygame.K_m: "m",

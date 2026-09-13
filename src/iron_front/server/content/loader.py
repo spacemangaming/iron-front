@@ -613,6 +613,126 @@ def validate_loot_data(
     return errors
 
 
+@dataclass(frozen=True, slots=True)
+class AttachmentDef:
+    """One weapon attachment (Phase 4.5).
+
+    Effects are declared as data and applied by the server's
+    _apply_attachment_effects -- the donor's per-attachment
+    attach_to_weapon() overrides become rows in a table. Costs are
+    skill points (4.4's budget): the roster stays open per §6, so what
+    you craft for is personalization, priced in the one currency the
+    progression system already mints."""
+
+    id: str
+    display_name: str
+    categories: tuple[str, ...]
+    """Weapon categories this fits (empty = fits any)."""
+    weapons: tuple[str, ...]
+    """Explicit weapon-id allowlist, overriding categories when
+    non-empty (the choke tube fits exactly two shotguns)."""
+    cost: int
+    effects: dict[str, float | bool]
+
+    def fits(self, config: WeaponConfig) -> bool:
+        if self.weapons:
+            return config.weapon_id in self.weapons
+        if not self.categories:
+            return True
+        return config.category in self.categories
+
+
+ATTACHMENT_TOP_LEVEL_FIELDS = {"attachments"}
+ATTACHMENT_FIELDS = {"display_name", "categories", "weapons", "cost", "effects"}
+ATTACHMENT_EFFECTS: dict[str, tuple[bool, type, tuple[float, float] | None]] = {
+    # key: (allowed, type, (min_exclusive, max_exclusive_or_None))
+    "silenced": (True, bool, None),
+    "mag_multiplier": (True, float, (1.0, 10.0)),
+    "range_bonus": (True, float, (0.0, 100.0)),
+    "spread_multiplier": (True, float, (0.0, 1.0)),
+    "reload_multiplier": (True, float, (0.0, 1.0)),
+}
+
+
+def validate_attachments_data(
+    data: object, weapons: dict[str, WeaponConfig], where: str = "attachments.json"
+) -> list[str]:
+    if not isinstance(data, dict):
+        return [f"{where}: expected an object"]
+    errors: list[str] = []
+    unknown = set(data) - ATTACHMENT_TOP_LEVEL_FIELDS
+    if unknown:
+        errors.append(f"{where}: unknown key(s): {', '.join(sorted(unknown))}")
+    attachments = data.get("attachments")
+    if not isinstance(attachments, dict) or not attachments:
+        errors.append(f"{where}: field 'attachments' must be a non-empty object")
+        return errors
+
+    display_names: set[str] = set()
+    for att_id, spec in attachments.items():
+        label = f"{where}: attachment '{att_id}'"
+        if not isinstance(spec, dict):
+            errors.append(f"{label} must be an object")
+            continue
+        unknown_keys = set(spec) - ATTACHMENT_FIELDS
+        if unknown_keys:
+            errors.append(f"{label}: unknown key(s): {', '.join(sorted(unknown_keys))}")
+        display_name = spec.get("display_name")
+        if not isinstance(display_name, str) or not display_name.strip():
+            errors.append(f"{label} needs a non-empty 'display_name'")
+        elif display_name in display_names:
+            errors.append(f"{label}: duplicate display name '{display_name}'")
+        else:
+            display_names.add(display_name)
+
+        categories = spec.get("categories")
+        if categories is not None:
+            if not isinstance(categories, list):
+                errors.append(f"{label}: 'categories' must be a list")
+            else:
+                for category in categories:
+                    if category not in WEAPON_CATEGORIES:
+                        errors.append(f"{label}: unknown category '{category}'")
+
+        allowlist = spec.get("weapons")
+        if allowlist is not None:
+            if not isinstance(allowlist, list):
+                errors.append(f"{label}: 'weapons' must be a list")
+            else:
+                for weapon_id in allowlist:
+                    if weapon_id not in weapons:
+                        errors.append(f"{label}: unknown weapon '{weapon_id}'")
+
+        cost = spec.get("cost")
+        if not isinstance(cost, int) or isinstance(cost, bool) or cost < 1:
+            errors.append(f"{label}: 'cost' must be a positive int")
+
+        effects = spec.get("effects")
+        if not isinstance(effects, dict) or not effects:
+            errors.append(f"{label}: 'effects' must be a non-empty object")
+            continue
+        for key, value in effects.items():
+            if key not in ATTACHMENT_EFFECTS:
+                errors.append(f"{label}: unknown effect '{key}'")
+                continue
+            allowed, expected, bounds = ATTACHMENT_EFFECTS[key]
+            if not allowed:
+                errors.append(f"{label}: effect '{key}' is not implemented")
+                continue
+            if expected is bool:
+                if not isinstance(value, bool):
+                    errors.append(f"{label}: effect '{key}' must be bool")
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                errors.append(f"{label}: effect '{key}' must be a number")
+                continue
+            if bounds is not None:
+                low, high = bounds
+                if not low < value <= high:
+                    errors.append(f"{label}: effect '{key}' must be in ({low}, {high}]")
+    return errors
+
+
 SKILL_TOP_LEVEL_FIELDS = {"points_per_xp", "skills"}
 SKILL_FIELDS = {
     "display_name",
@@ -809,6 +929,10 @@ class ContentRegistry:
         self.skills: SkillsConfig | None = None
         """Skill tree (Phase 4.4), or None when content/skills.json is
         absent -- the tree, its menu and its effects are simply off."""
+        self.attachments: dict[str, AttachmentDef] = {}
+        """Weapon-attachment catalog (Phase 4.5), or empty when
+        content/attachments.json is absent -- no attachment exists to
+        buy, and the attachment menu says so."""
         self.errors: list[str] = []
         self._map_cache: dict[str, MapData] = {}
 
@@ -838,8 +962,14 @@ class ContentRegistry:
         loadouts, loot, loadout_errors = self._load_loadouts_and_loot(weapons)
         # Skills load after ranks: unlock_rank names a rung on the ladder.
         skills, skills_errors = self._load_skills(ranks)
+        attachments, attachment_errors = self._load_attachments(set(weapons))
         errors = (
-            weapon_errors + vehicle_errors + ranks_errors + loadout_errors + skills_errors
+            weapon_errors
+            + vehicle_errors
+            + ranks_errors
+            + loadout_errors
+            + skills_errors
+            + attachment_errors
         )
 
         if errors and strict:
@@ -853,6 +983,7 @@ class ContentRegistry:
         self.loadouts = loadouts
         self.loot = loot
         self.skills = skills
+        self.attachments = attachments
         self.errors = errors
         self._map_cache.clear()
         return errors
@@ -870,6 +1001,35 @@ class ContentRegistry:
         loadouts = _load_loadouts(self.content_dir / "loadouts.json", weapons, errors)
         loot = _load_loot(self.content_dir / "loot.json", weapons, errors)
         return loadouts, loot, errors
+
+    def _load_attachments(
+        self, weapons: dict[str, WeaponConfig]
+    ) -> tuple[dict[str, AttachmentDef], list[str]]:
+        """content/attachments.json (Phase 4.5). Weapon allowlists
+        cross-check the roster; categories cross-check nothing (a
+        category with no weapons is just an attachment nobody can use
+        yet -- content growth, not a config error)."""
+        path = self.content_dir / "attachments.json"
+        if not path.is_file():
+            return {}, []
+        data, read_errors = _read_json(path)
+        errors = list(read_errors)
+        if data is None:
+            return {}, errors
+        errors.extend(validate_attachments_data(data, weapons))
+        if errors:
+            return {}, errors
+        return {
+            att_id: AttachmentDef(
+                id=att_id,
+                display_name=spec["display_name"],
+                categories=tuple(spec["categories"]),
+                weapons=tuple(spec.get("weapons", ())),
+                cost=spec["cost"],
+                effects=dict(spec["effects"]),
+            )
+            for att_id, spec in data["attachments"].items()
+        }, []
 
     def _load_skills(self, ladder: RankLadder | None) -> tuple[SkillsConfig | None, list[str]]:
         """content/skills.json (Phase 4.4). Cross-checks unlock_rank

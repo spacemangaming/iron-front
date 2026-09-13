@@ -72,7 +72,7 @@ def test_key_name_for_event_modifier_key():
 
 
 def test_key_name_for_event_unbound_key_is_none():
-    assert key_name_for_event(pygame.K_o) is None
+    assert key_name_for_event(pygame.K_p) is None
 
 
 def test_all_default_bindings_have_a_pygame_mapping():

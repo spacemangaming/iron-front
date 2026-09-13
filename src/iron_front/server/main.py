@@ -40,12 +40,14 @@ from iron_front.common.smoke import SmokeCloud
 from iron_front.server.combat.behavior import WeaponBehavior, behavior_for
 from iron_front.server.combat.damage import apply_damage, respawn, vehicles_in_blast
 from iron_front.server.combat.projectile import DeployableSim, ProjectileSim
-from iron_front.server.combat.weapon import WeaponState, resolve_hitscan
+from iron_front.server.combat.weapon import WeaponConfig, WeaponState, resolve_hitscan
 from iron_front.server.content.loader import (
     CONSUMABLE_CATEGORIES,
     DEFAULT_CONTENT_DIR,
+    AttachmentDef,
     ContentRegistry,
 )
+from iron_front.server.db.repo.inventory import InventoryRepo
 from iron_front.server.db.repo.players import PlayerRepo, UsernameTakenError
 from iron_front.server.db.repo.sessions import SessionRepo
 from iron_front.server.db.repo.skills import PlayerSkillRepo
@@ -74,6 +76,11 @@ TICK_HZ = 20
 HOST = "0.0.0.0"
 PORT = 8765
 RESPAWN_DELAY_SECONDS = 3.0
+ATTACHMENT_KEY_SEPARATOR = "@"
+SILENCED_HEARING_RANGE = 15.0
+"""World units. A suppressed gunshot is only broadcast to clients within
+this radius -- the attachment trades reach of the *sound*, which for an
+audio-first game is reach, period."""
 VEHICLE_ENTER_RANGE = 4.0
 """World units. Close enough that "walk up to it" is unambiguous -- no
 separate interact key, entering reuses whatever's already at hand."""
@@ -129,6 +136,11 @@ class Server:
         """Per-connection skill cache (Phase 4.4), seeded from Postgres at
         login like the 4.1 stat caches -- purchases are durable, cooldowns
         are not (they die with the session, honestly)."""
+        self.attachments_of: dict[int, dict[str, set[str]]] = {}
+        """entity_id -> weapon_id -> owned attachment ids (Phase 4.5),
+        seeded from the inventory table's "<attachment>@<weapon>" rows at
+        login. Attachments are account property: they survive reconnects
+        and apply every time that weapon is equipped."""
         self.lootsim: LootSim | None = None
         if self.content.loot is not None:
             self.lootsim = LootSim(self.content.loot, self._loot_spawn_position)
@@ -153,12 +165,11 @@ class Server:
             loadout = self.content.default_loadout()
             if loadout is not None:
                 self.loadout_of[entity_id] = "default"
-        if loadout is not None:
-            weapon = self.content.weapons.get(loadout.weapons[0])
-        else:
-            weapon = self.default_weapon
-        if weapon is not None:
-            self.weapon_states[entity_id] = WeaponState(config=weapon)
+        weapon_id = loadout.weapons[0] if loadout is not None else self.default_weapon.weapon_id
+        state = self._weapon_state_for(entity_id, weapon_id)
+        if state is None:  # loadout names a weapon that left the roster
+            state = WeaponState(config=self.default_weapon)
+        self.weapon_states[entity_id] = state
         inventory = self.inventories.setdefault(entity_id, Inventory())
         if loadout is not None:
             starting = {
@@ -272,6 +283,7 @@ class Server:
         self.chat_channels[entity.entity_id] = DEFAULT_CHANNEL
         await self._seed_session_stats(entity.entity_id, player_id)
         await self._seed_session_skills(entity.entity_id, player_id)
+        await self._seed_session_attachments(entity.entity_id, player_id)
         log.info("player %s connected from %s as entity %d", player_id, peer, entity.entity_id)
         current_xp = self.player_xp.get(entity.entity_id, 0)
         await send_secure_message(
@@ -341,6 +353,7 @@ class Server:
         self.inventories.pop(entity_id, None)
         self.loadout_of.pop(entity_id, None)
         self.skill_sets.pop(entity_id, None)
+        self.attachments_of.pop(entity_id, None)
 
     async def _seed_session_stats(self, entity_id: int, player_id: uuid.UUID) -> None:
         """Load persisted totals into the per-connection caches. A DB
@@ -453,6 +466,8 @@ class Server:
             await self._handle_inventory_readout(entity_id)
         elif intent.kind == "skill":
             await self._handle_skill(entity_id, intent)
+        elif intent.kind == "attachment":
+            await self._handle_attachment(entity_id, intent)
         elif intent.kind == "online_players":
             await self._handle_online_players(entity_id)
         elif intent.kind == "server_uptime":
@@ -520,6 +535,7 @@ class Server:
                 "entity_id": entity_id,
                 "weapon_id": config.weapon_id,
                 "thrown": thrown,
+                "silenced": config.silenced,
             }
         )
 
@@ -1027,6 +1043,236 @@ class Server:
             return 0.0
         return additive_bonus(self.skill_sets[entity_id], config, effect)
 
+    # -- weapon attachments (Phase 4.5) ---------------------------------
+
+    async def _seed_session_attachments(self, entity_id: int, player_id: uuid.UUID) -> None:
+        """Rebuild the per-connection attachment cache from the inventory
+        table. A DB hiccup must not block spawning -- the player just
+        logs their attachments in plain until reconnect."""
+        owned: dict[str, set[str]] = {}
+        try:
+            async with async_session() as session:
+                keys = await InventoryRepo(session).keys_for(player_id)
+            for key in keys:
+                attachment_id, sep, weapon_id = key.partition(ATTACHMENT_KEY_SEPARATOR)
+                if sep and attachment_id and weapon_id:
+                    owned.setdefault(weapon_id, set()).add(attachment_id)
+        except Exception:
+            log.exception("could not load attachments for entity %d", entity_id)
+        self.attachments_of[entity_id] = owned
+
+    def _attachment_spend(self, entity_id: int) -> int:
+        """Points tied up in owned attachments -- same budget as skills,
+        so the two systems can't double-spend the same surplus."""
+        config_attachments = self.content.attachments
+        if not config_attachments:
+            return 0
+        total = 0
+        for weapon_ids in self.attachments_of.get(entity_id, {}).values():
+            for attachment_id in weapon_ids:
+                attachment = config_attachments.get(attachment_id)
+                if attachment is not None:
+                    total += attachment.cost
+        return total
+
+    def _skill_points(self, entity_id: int) -> int:
+        config = self._skills_config()
+        if config is None:
+            return 0
+        return points_available(
+            self.player_xp.get(entity_id, 0),
+            config,
+            self._skill_set(entity_id),
+            extra_spent=self._attachment_spend(entity_id),
+        )
+
+    def _owned_attachments(self, entity_id: int, weapon_id: str) -> list[AttachmentDef]:
+        ids = self.attachments_of.get(entity_id, {}).get(weapon_id, ())
+        return [
+            self.content.attachments[a]
+            for a in ids
+            if a in self.content.attachments
+        ]
+
+    def _effective_config(self, entity_id: int, base: WeaponConfig) -> WeaponConfig:
+        """The weapon's config with this player's attachments applied.
+        The only place attachment effects touch the sim -- every equip
+        path builds its WeaponState through here, so state and cache
+        can't disagree."""
+        import math as _math
+
+        config = base
+        for attachment in self._owned_attachments(entity_id, base.weapon_id):
+            effects = attachment.effects
+            if effects.get("silenced"):
+                config = dataclasses.replace(config, silenced=True)
+            mag_mult = effects.get("mag_multiplier")
+            if isinstance(mag_mult, (int, float)) and config.mag_size is not None:
+                config = dataclasses.replace(
+                    config, mag_size=_math.ceil(config.mag_size * mag_mult)
+                )
+            range_bonus = effects.get("range_bonus")
+            if isinstance(range_bonus, (int, float)):
+                config = dataclasses.replace(config, range=config.range + range_bonus)
+            spread_mult = effects.get("spread_multiplier")
+            if isinstance(spread_mult, (int, float)):
+                config = dataclasses.replace(
+                    config, spread=config.spread * spread_mult
+                )
+            reload_mult = effects.get("reload_multiplier")
+            if isinstance(reload_mult, (int, float)) and config.reload_time is not None:
+                config = dataclasses.replace(
+                    config, reload_time=config.reload_time * reload_mult
+                )
+        return config
+
+    def _weapon_state_for(self, entity_id: int, weapon_id: str) -> WeaponState | None:
+        base = self.content.weapons.get(weapon_id)
+        if base is None:
+            return None
+        return WeaponState(config=self._effective_config(entity_id, base))
+
+    async def _handle_attachment(self, entity_id: int, intent: Intent) -> None:
+        if not self.content.attachments:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="attachment_error", text="This server has no attachments."),
+            )
+            return
+        action = str(intent.data.get("action", "list"))
+        if action == "list":
+            await self._announce_attachment_state(entity_id)
+            return
+        attachment_id = str(intent.data.get("name", ""))
+        attachment = self.content.attachments.get(attachment_id)
+        if attachment is None:
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="attachment_error", text=f"Unknown attachment '{attachment_id}'."
+                ),
+            )
+            return
+        entity = self.world.entities.get(entity_id)
+        weapon_state = self.weapon_states.get(entity_id)
+        if entity is None or weapon_state is None:
+            return
+        weapon_id = weapon_state.config.weapon_id
+        if not attachment.fits(weapon_state.config):
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="attachment_error",
+                    text=(
+                        f"{attachment.display_name} doesn't fit the "
+                        f"{self._weapon_display_name(weapon_id)}."
+                    ),
+                ),
+            )
+            return
+        owned = self.attachments_of.setdefault(entity_id, {}).setdefault(weapon_id, set())
+        if attachment_id in owned:
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="attachment_error",
+                    text=(
+                        f"The {self._weapon_display_name(weapon_id)} already has a "
+                        f"{attachment.display_name}."
+                    ),
+                ),
+            )
+            return
+        points = self._skill_points(entity_id)
+        if points < attachment.cost:
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="attachment_error",
+                    text=(
+                        f"Not enough skill points for {attachment.display_name}: "
+                        f"need {attachment.cost}, have {points}."
+                    ),
+                ),
+            )
+            return
+        if entity.player_id is None:
+            return
+        if not await self._persist_attachment(entity.player_id, attachment_id, weapon_id):
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="attachment_error", text="Attachments are unavailable right now."
+                ),
+            )
+            return
+        owned.add(attachment_id)
+        # Re-equip so the effect is live immediately -- a fresh
+        # WeaponState, same rule as switch_weapon.
+        new_state = self._weapon_state_for(entity_id, weapon_id)
+        if new_state is not None:
+            self.weapon_states[entity_id] = new_state
+        await self._send_announce(
+            entity_id,
+            Announce(
+                kind="attachment",
+                text=(
+                    f"{attachment.display_name} attached to the "
+                    f"{self._weapon_display_name(weapon_id)}. "
+                    f"{self._skill_points(entity_id)} skill points left."
+                ),
+            ),
+        )
+
+    async def _persist_attachment(
+        self, player_id: str, attachment_id: str, weapon_id: str
+    ) -> bool:
+        try:
+            async with async_session() as session:
+                await InventoryRepo(session).add(
+                    uuid.UUID(player_id),
+                    f"{attachment_id}{ATTACHMENT_KEY_SEPARATOR}{weapon_id}",
+                )
+            return True
+        except Exception:
+            log.exception("could not persist attachment for %s", player_id)
+            return False
+
+    async def _announce_attachment_state(self, entity_id: int) -> None:
+        weapon_state = self.weapon_states.get(entity_id)
+        if weapon_state is None:
+            return
+        weapon_id = weapon_state.config.weapon_id
+        owned = self.attachments_of.get(entity_id, {}).get(weapon_id, set())
+        entries = []
+        for att_id, attachment in sorted(
+            self.content.attachments.items(), key=lambda kv: kv[1].display_name.lower()
+        ):
+            entries.append(
+                {
+                    "id": att_id,
+                    "name": attachment.display_name,
+                    "cost": attachment.cost,
+                    "fits": attachment.fits(weapon_state.config),
+                    "owned": att_id in owned,
+                }
+            )
+        await self._send_announce(
+            entity_id,
+            Announce(
+                kind="attachments",
+                text=(
+                    f"Attachments for the {self._weapon_display_name(weapon_id)}. "
+                    f"{self._skill_points(entity_id)} skill points available."
+                ),
+                data={
+                    "points": self._skill_points(entity_id),
+                    "weapon_id": weapon_id,
+                    "attachments": entries,
+                },
+            ),
+        )
+
     def _handle_switch_weapon(self, entity_id: int, intent: Intent) -> None:
         """Equip a different weapon from the content roster (Phase 2.3 --
         without this, adding weapons to content/weapons/ is content
@@ -1039,10 +1285,14 @@ class Server:
         read off disk (server/content/loader.py), so a miss here means a
         stale client build, not a user mistake worth narrating."""
         weapon_id = intent.data.get("weapon_id")
-        config = self.content.weapons.get(weapon_id)
-        if config is None:
+        if not isinstance(weapon_id, str):
             return
-        self.weapon_states[entity_id] = WeaponState(config=config)
+        state = self._weapon_state_for(entity_id, weapon_id)
+        if state is None:
+            return
+        # Built through _effective_config (Phase 4.5): re-equipping a
+        # weapon re-applies this player's attachments to it.
+        self.weapon_states[entity_id] = state
 
     def _handle_enter_vehicle(self, entity_id: int, intent: Intent) -> None:
         """Take the first empty seat of a nearby vehicle (Phase 2.4).

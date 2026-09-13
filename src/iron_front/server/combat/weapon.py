@@ -107,6 +107,11 @@ class WeaponConfig:
     display_name: str | None = None
     """Human-facing name (spoken in menus/kill feed). Defaults to the
     weapon_id when a config doesn't set one."""
+    silenced: bool = False
+    """Set at runtime by the Suppressor attachment (Phase 4.5) -- never
+    authored in JSON (the loader's unknown-key rejection would rightly
+    catch that). The effective config the client's shot_fired event
+    carries; the client culls the gunshot beyond whisper range."""
     thrown: dict | None = None
     """Stats used when the weapon is thrown instead of fired/swung
     (range, min/max_damage, spread, speedtime); a throw is simulated as a

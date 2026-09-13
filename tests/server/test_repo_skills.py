@@ -35,3 +35,18 @@ async def test_setting_zero_deletes_the_row(player, db_session):
     await repo.set_level(player.id, "quick_reload", 2)
     await repo.set_level(player.id, "quick_reload", 0)
     assert await repo.levels_for(player.id) == {}
+
+
+async def test_inventory_repo_stores_attachment_keys(player, db_session):
+    from iron_front.server.db.repo.inventory import InventoryRepo
+
+    repo = InventoryRepo(db_session)
+    await repo.add(player.id, "suppressor@grenner_p9")
+    await repo.add(player.id, "suppressor@grenner_p9")  # idempotent
+    await repo.add(player.id, "extended_mag@berkel_ar15")
+    assert await repo.keys_for(player.id) == {
+        "suppressor@grenner_p9",
+        "extended_mag@berkel_ar15",
+    }
+    await repo.remove(player.id, "suppressor@grenner_p9")
+    assert await repo.keys_for(player.id) == {"extended_mag@berkel_ar15"}

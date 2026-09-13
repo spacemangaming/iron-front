@@ -122,6 +122,7 @@ class ChatMode(StrEnum):
     WEAPON_SELECT = "weapon_select"
     LOADOUT_SELECT = "loadout_select"
     SKILL_SELECT = "skill_select"
+    ATTACHMENT_SELECT = "attachment_select"
 
 
 _CHAT_SCOPE_SOUNDS: dict[str, str] = {
@@ -213,6 +214,10 @@ class GameSession:
         self.vehicle_registry: dict[str, VehicleConfig] = vehicle_registry or {}
         self.loadouts: dict[str, Loadout] = loadouts or {}
         self.language = language_table or IDENTITY
+        self.attachment_state: dict | None = None
+        """Snapshot from the server's "attachments" announce (Phase 4.5):
+        the current weapon's menu rows."""
+        self._attachment_select_index = 0
         self.skill_state: dict | None = None
         """Snapshot from the server's "skills" announce (Phase 4.4):
         points + per-skill entries the Z menu browses locally."""
@@ -404,10 +409,23 @@ class GameSession:
             "footstep",
         )
 
+    SILENCED_GUNSHOT_RANGE = 15.0
+    """World units -- mirrors the server's SILENCED_HEARING_RANGE: a
+    suppressed shot simply isn't heard beyond whisper distance. For an
+    audio-first game, culling the sound IS culling the knowledge."""
+
     def _play_gunshot(self, event: dict) -> None:
         shooter = self.entities.get(event.get("entity_id"))
         if shooter is None:
             return
+        if event.get("silenced"):
+            import math as _math
+
+            distance = _math.hypot(
+                shooter["x"] - self.own.x, shooter["y"] - self.own.y
+            )
+            if distance > self.SILENCED_GUNSHOT_RANGE:
+                return
         weapon_id = event.get("weapon_id") or "default"
         filename = self.sound_registry.resolve_weapon_fire(weapon_id)
         if filename is None:
@@ -751,6 +769,11 @@ class GameSession:
         elif announce.kind == "chat_error":
             self._play_ui_one_shot(CHAT_ERROR_SOUND, "chat_error")
             self._speak(announce.text, Priority.NORMAL)
+        elif announce.kind == "attachment_error" and self.chat_mode is ChatMode.ATTACHMENT_SELECT:
+            # Same rule as the skill menu: a refusal while the menu is
+            # open closes it -- a menu with nothing to select is a trap.
+            self.chat_mode = ChatMode.NONE
+            self._speak(announce.text, Priority.NORMAL)
         elif announce.kind == "skill_error" and self.chat_mode is ChatMode.SKILL_SELECT:
             # A refusal while the menu is open (tree off, unknown skill)
             # closes it -- a menu with nothing to select is a trap.
@@ -770,8 +793,17 @@ class GameSession:
             "inventory",
             "skill",
             "skill_error",
+            "attachment",
+            "attachment_error",
         ):
             self._speak(announce.text, Priority.NORMAL)
+        elif announce.kind == "attachments":
+            self.attachment_state = announce.data or {}
+            if self.chat_mode is ChatMode.ATTACHMENT_SELECT:
+                self._speak(f"{announce.text} Arrows to browse, Enter to attach, Escape to close.")
+                self._speak_attachment_row()
+            else:
+                self._speak(announce.text, Priority.NORMAL)
         elif announce.kind == "skills":
             self.skill_state = announce.data or {}
             if self.chat_mode is ChatMode.SKILL_SELECT:
@@ -803,6 +835,9 @@ class GameSession:
             return
         if self.chat_mode is ChatMode.SKILL_SELECT:
             self._handle_skill_select_key(pg_key)
+            return
+        if self.chat_mode is ChatMode.ATTACHMENT_SELECT:
+            self._handle_attachment_select_key(pg_key)
             return
         if self.chat_mode is not ChatMode.NONE:
             self._handle_compose_key(pg_key)
@@ -876,6 +911,9 @@ class GameSession:
             return
         if action is Action.SKILLS:
             self._open_skill_menu()
+            return
+        if action is Action.ATTACHMENTS:
+            self._open_attachment_menu()
             return
         if action is Action.THROW:
             self._handle_throw_key()
@@ -1226,6 +1264,60 @@ class GameSession:
                 self.send_intent(Intent(kind="skill", data={"action": "use", "name": entry["id"]}))
             else:
                 self.send_intent(Intent(kind="skill", data={"action": "buy", "name": entry["id"]}))
+
+    # -- attachment menu (Phase 4.5) --------------------------------------
+
+    def _open_attachment_menu(self) -> None:
+        # Like the skill menu: open now, the snapshot announce fills it
+        # (or attachment_error closes it with the reason).
+        self.chat_mode = ChatMode.ATTACHMENT_SELECT
+        self.send_intent(Intent(kind="attachment", data={"action": "list"}))
+
+    def _attachment_entries(self) -> list[dict]:
+        if not self.attachment_state:
+            return []
+        return self.attachment_state.get("attachments", [])
+
+    def _speak_attachment_row(self) -> None:
+        entries = self._attachment_entries()
+        if not entries:
+            self._speak("No attachments available.")
+            return
+        entry = entries[self._attachment_select_index % len(entries)]
+        if entry["owned"]:
+            self._speak(f"{entry['name']}, already attached.")
+        elif not entry["fits"]:
+            self._speak(f"{entry['name']}, doesn't fit this weapon.")
+        else:
+            points = self.attachment_state.get("points", 0)
+            self._speak(
+                f"{entry['name']}, costs {entry['cost']} points, you have {points}."
+            )
+
+    def _handle_attachment_select_key(self, pg_key: int) -> None:
+        entries = self._attachment_entries()
+        if pg_key == pygame.K_ESCAPE:
+            self.chat_mode = ChatMode.NONE
+            self._speak("Cancelled.")
+        elif not entries:
+            self.chat_mode = ChatMode.NONE
+            self._speak("No attachments available.")
+        elif pg_key == pygame.K_UP:
+            self._attachment_select_index = (self._attachment_select_index - 1) % len(entries)
+            self._speak_attachment_row()
+        elif pg_key == pygame.K_DOWN:
+            self._attachment_select_index = (self._attachment_select_index + 1) % len(entries)
+            self._speak_attachment_row()
+        elif pg_key == pygame.K_RETURN:
+            entry = entries[self._attachment_select_index % len(entries)]
+            if entry["owned"] or not entry["fits"]:
+                self._speak(
+                    "Already attached." if entry["owned"] else "Doesn't fit this weapon."
+                )
+                return
+            self.send_intent(
+                Intent(kind="attachment", data={"action": "buy", "name": entry["id"]})
+            )
 
     # -- main loop ------------------------------------------------------
 

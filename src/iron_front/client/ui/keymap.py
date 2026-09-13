@@ -42,6 +42,7 @@ class Action(StrEnum):
     LOADOUT_SELECT = "loadout_select"  # browse/apply a loadout preset (Phase 4.2)
     INVENTORY = "inventory"  # speak carried throwables/deployables (Phase 4.2)
     SKILLS = "skills"  # browse/buy/activate skill-tree entries (Phase 4.4)
+    ATTACHMENTS = "attachments"  # browse/buy attachments for the current weapon (Phase 4.5)
     PING = "ping"
     WEAPON_SELECT = "weapon_select"  # browse/equip from the content roster (Phase 2.3)
     THROW = "throw"  # alt-fire for weapons with `thrown` stats (e.g. a thrown knife)
@@ -79,6 +80,7 @@ DEFAULT_BINDINGS: dict[Action, str] = {
     Action.LOADOUT_SELECT: "l",
     Action.INVENTORY: "i",
     Action.SKILLS: "z",
+    Action.ATTACHMENTS: "o",
     Action.PING: "f3",
     Action.WEAPON_SELECT: "v",
     Action.THROW: "g",
