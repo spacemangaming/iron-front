@@ -79,6 +79,7 @@ from iron_front.server.skills import (
 )
 from iron_front.server.squads import LeaveOutcome, SquadError, SquadManager
 from iron_front.server.staff import PERMISSIONS, StaffProfile, effective_permissions
+from iron_front.server.transport import Connection, SecureTcpConnection
 from iron_front.server.updater import ServerUpdateConfig, run_server_update_flow
 from iron_front.server.vehicle import VehicleSim
 
@@ -185,7 +186,7 @@ class Server:
         self.lootsim: LootSim | None = None
         if self.content.loot is not None:
             self.lootsim = LootSim(self.content.loot, self._loot_spawn_position)
-        self.clients: dict[int, tuple[asyncio.StreamWriter, SecureChannel]] = {}
+        self.clients: dict[int, Connection] = {}
         self.chat_channels: dict[int, str] = {}
         self.chat_last_at: dict[int, float] = {}
         self.staff: dict[int, StaffProfile] = {}
@@ -411,7 +412,7 @@ class Server:
 
         entity = self.world.spawn(player_id=str(player_id), username=username)
         self._equip_spawn_kit(entity.entity_id)
-        self.clients[entity.entity_id] = (writer, channel)
+        self.clients[entity.entity_id] = SecureTcpConnection(writer, channel)
         self.chat_channels[entity.entity_id] = DEFAULT_CHANNEL
         await self._seed_session_stats(entity.entity_id, player_id)
         await self._seed_session_skills(entity.entity_id, player_id)
@@ -1837,9 +1838,9 @@ class Server:
             Announce(kind="staff", text=f"You have been kicked. Reason: {reason}"),
         )
         # a kicked client's disconnect handles its own cleanup
-        writer, _channel = self.clients.get(target.entity_id, (None, None))
-        if writer is not None:
-            writer.close()
+        connection = self.clients.get(target.entity_id)
+        if connection is not None:
+            connection.close()
 
     async def _staff_warn(self, entity_id: int, intent: Intent) -> None:
         target = await self._staff_require_target(entity_id, intent, "warn")
@@ -2015,9 +2016,9 @@ class Server:
                 ),
             ),
         )
-        writer, _channel = self.clients.get(target.entity_id, (None, None))
-        if writer is not None:
-            writer.close()
+        connection = self.clients.get(target.entity_id)
+        if connection is not None:
+            connection.close()
         await self._send_announce(entity_id, Announce(kind="staff", text="Banned."))
 
     async def _staff_teleport(self, entity_id: int, intent: Intent) -> None:
@@ -2786,12 +2787,11 @@ class Server:
     # -- chat/social (Phase 1.13) ------------------------------------
 
     async def _send_announce(self, entity_id: int, announce: Announce) -> None:
-        client = self.clients.get(entity_id)
-        if client is None:
+        connection = self.clients.get(entity_id)
+        if connection is None:
             return
-        writer, channel = client
         try:
-            await send_secure_message(writer, announce, channel)
+            await connection.send(announce)
         except (ConnectionResetError, OSError):
             pass
 
@@ -3315,11 +3315,14 @@ class Server:
                 continue
 
             self.interest.rebuild(self.world.entities.values())
-            for viewer_id, (writer, channel) in list(self.clients.items()):
+            for viewer_id, connection in list(self.clients.items()):
                 state = self._build_delta(viewer_id, events)
                 if state is None:
                     continue  # idle suppression: nothing changed for this viewer
-                await send_secure_message(writer, state, channel)
+                try:
+                    await connection.send(state)
+                except (ConnectionResetError, OSError):
+                    pass
 
     def _build_delta(self, viewer_id: int, events: list[dict]) -> StateDelta | None:
         """One viewer's delta under the Phase 3.5 shaping rules: entities

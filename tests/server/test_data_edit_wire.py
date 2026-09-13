@@ -11,7 +11,7 @@ import pytest
 from iron_front.common.protocol import Announce, Intent
 from iron_front.server.content.loader import ContentRegistry
 from iron_front.server.main import Server
-from tests.server.test_staff_server import FakeWriter, make_staff
+from tests.server.test_staff_server import FakeConnection, make_staff
 
 P9_DOC = {
     "bullet": True,
@@ -64,7 +64,7 @@ def result_for(server: Server, entity_id: int) -> dict:
 
 async def test_get_weapon_returns_the_server_doc(server: Server):
     editor = server.world.spawn(username="editor")
-    server.clients[editor.entity_id] = (FakeWriter(), None)
+    server.clients[editor.entity_id] = FakeConnection()
     make_staff(server, editor.entity_id, 30, frozenset({"content_publish"}))
 
     await server._handle_data_edit(

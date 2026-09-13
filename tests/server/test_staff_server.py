@@ -69,7 +69,7 @@ async def test_kick_audits_and_closes_the_target(server: Server):
     cop = server.world.spawn(username="cop")
     crook = server.world.spawn(username="crook")
     make_staff(server, cop.entity_id, 10, KICK)
-    server.clients[crook.entity_id] = (FakeWriter(), None)
+    server.clients[crook.entity_id] = FakeConnection()
 
     await server._handle_staff(
         cop.entity_id,
@@ -78,7 +78,7 @@ async def test_kick_audits_and_closes_the_target(server: Server):
 
     assert ("You have been kicked. Reason: griefing" in texts_to(crook.entity_id, server))
     assert server.audit_log[0][1] == "kick"  # type: ignore[attr-defined]
-    assert server.clients[crook.entity_id][0].closed  # type: ignore[index]
+    assert server.clients[crook.entity_id].closed  # type: ignore[union-attr]
 
 
 async def test_equal_levels_cannot_moderate_each_other(server: Server):
@@ -121,9 +121,15 @@ async def test_audit_failure_refuses_the_action(server: Server, monkeypatch):
     assert not server.audit_log  # type: ignore[attr-defined]
 
 
-class FakeWriter:
+class FakeConnection:
+    """Stands in for a Connection in tests: closed-ness is what kick and
+    ban are asserted on."""
+
     def __init__(self) -> None:
         self.closed = False
+
+    async def send(self, message) -> None:
+        pass
 
     def close(self) -> None:
         self.closed = True
@@ -229,7 +235,7 @@ async def test_permaban_with_confirmation_audits(server: Server):
     crook = server.world.spawn(username="crook")
     crook.player_id = "33333333-3333-3333-3333-333333333333"
     make_staff(server, admin.entity_id, 20, frozenset({"ban"}))
-    server.clients[crook.entity_id] = (FakeWriter(), None)
+    server.clients[crook.entity_id] = FakeConnection()
 
     import iron_front.server.main as main_mod
 
@@ -472,7 +478,7 @@ async def test_serverupdate_announces_and_runs_the_flow(server: Server, monkeypa
 
     owner = server.world.spawn(username="owner")
     bystander = server.world.spawn(username="bystander")
-    server.clients[bystander.entity_id] = (FakeWriter(), None)  # announce_all goes through clients
+    server.clients[bystander.entity_id] = FakeConnection()  # announce_all goes through clients
     make_staff(server, owner.entity_id, 30, frozenset({"server_update"}))
 
     calls: list[dict] = []
@@ -566,7 +572,7 @@ async def test_ops_announce_broadcasts_and_audits(server: Server, monkeypatch):
 
     admin = server.world.spawn(username="admin")
     listener = server.world.spawn(username="listener")
-    server.clients[listener.entity_id] = (FakeWriter(), None)
+    server.clients[listener.entity_id] = FakeConnection()
     make_staff(server, admin.entity_id, 20, frozenset({"broadcast"}))
 
     await server._handle_ops(
