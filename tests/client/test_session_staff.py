@@ -99,3 +99,30 @@ def test_escape_stops_spectate_instead_of_quitting(session):
 def test_escape_without_spectate_still_quits(session):
     session.handle_keydown(pygame.K_ESCAPE)
     assert session._running is False
+
+
+# -- delta merging (Phase 3.5: change-tracked deltas) -----------------------
+
+
+def test_partial_delta_merges_and_drops_removed(session):
+    from iron_front.common.protocol import StateDelta
+
+    session.process_message(
+        StateDelta(
+            entities=[
+                {"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"},
+                {"id": 2, "x": 9.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"},
+            ]
+        )
+    )
+    session.process_message(
+        StateDelta(
+            entities=[
+                {"id": 1, "x": 6.0, "y": 5.0, "z": 0.0, "facing": 90.0, "hp": 100.0, "state": "alive"},
+            ],
+            removed=[2],
+        )
+    )
+    assert set(session.entities) == {1}
+    assert session.entities[1]["x"] == 6.0
+    assert session.entities[1]["facing"] == 90.0

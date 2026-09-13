@@ -86,6 +86,17 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("iron_front.server")
 
 TICK_HZ = 20
+DELTA_MAX_ENTITIES = 48
+"""Per-viewer cap on entities in one delta (Phase 3.5): past this many
+visible entities, the nearest DELTA_MAX_ENTITIES go out now and the
+overflow is deferred a tick (their cache slot is poisoned so the next
+tick re-sends them) -- the audio feed can't use more than a few dozen
+anyway, and the byte budget per viewer is what bounds the worker."""
+DELTA_HEARTBEAT_S = 1.0
+"""Idle suppression means a quiet viewer gets NO deltas at all; this
+forces a full refresh at least once a second, so a dropped packet
+self-heals and the client's entity map can't drift from the truth for
+long."""
 HOST = "0.0.0.0"
 PORT = 8765
 RESPAWN_DELAY_SECONDS = 3.0
@@ -195,6 +206,12 @@ class Server:
         self._pending_events: list[dict] = []
         self._tick_task: asyncio.Task | None = None
         self._role_seed_task: asyncio.Task | None = None
+        self._delta_cache: dict[int, dict[int, tuple | None]] = {}
+        """viewer_id -> {entity_id: last-sent state signature} (3.5).
+        A None value poisons the slot: "sent long ago or deferred, send
+        on the next tick whatever happens"."""
+        self._delta_heartbeat: dict[int, float] = {}
+        self._section_sigs: dict[tuple[int, str], tuple] = {}
         self.started_at = time.monotonic()
 
     def _equip_spawn_kit(self, entity_id: int) -> None:
@@ -3299,37 +3316,127 @@ class Server:
 
             self.interest.rebuild(self.world.entities.values())
             for viewer_id, (writer, channel) in list(self.clients.items()):
-                viewer = self.world.entities.get(viewer_id)
-                if viewer is None:
-                    continue
-                visible = self._visible_entities(viewer)
-                visible_ids = {e.entity_id for e in visible}
-                anchor = self.world.entities.get(
-                    self.spectating.get(viewer.entity_id, viewer.entity_id), viewer
-                )
-                loot_piles = self.lootsim.piles.values() if self.lootsim is not None else ()
-                state = StateDelta(
-                    entities=[e.to_state() for e in visible],
-                    events=[ev for ev in events if self._event_visible_to(ev, viewer, visible_ids)],
-                    smoke=[
-                        c.state()
-                        for c in self.smoke
-                        if get_2d_distance(anchor.x, anchor.y, c.x, c.y)
-                        <= self.interest.radius + c.radius
-                    ],
-                    vehicles=[
-                        v.state()
-                        for v in self.vehicles.vehicles.values()
-                        if get_2d_distance(anchor.x, anchor.y, v.x, v.y) <= self.interest.radius
-                    ],
-                    loot=[
-                        p.state()
-                        for p in loot_piles
-                        if get_2d_distance(anchor.x, anchor.y, p.x, p.y)
-                        <= self.interest.radius
-                    ],
-                )
+                state = self._build_delta(viewer_id, events)
+                if state is None:
+                    continue  # idle suppression: nothing changed for this viewer
                 await send_secure_message(writer, state, channel)
+
+    def _build_delta(self, viewer_id: int, events: list[dict]) -> StateDelta | None:
+        """One viewer's delta under the Phase 3.5 shaping rules: entities
+        are change-tracked per viewer (only movers go out; anyone who
+        left interest range is named in `removed`), capped nearest-first
+        with the overflow deferred a tick, and the whole send is skipped
+        when nothing at all changed since the last one -- a quiet world
+        sends zero bytes. A heartbeat re-sends everything at least once
+        per DELTA_HEARTBEAT_S so a lost packet self-heals."""
+        viewer = self.world.entities.get(viewer_id)
+        if viewer is None:
+            return None
+        visible = self._visible_entities(viewer)
+        visible_ids = {e.entity_id for e in visible}
+        anchor = self.world.entities.get(
+            self.spectating.get(viewer.entity_id, viewer.entity_id), viewer
+        )
+        loot_piles = self.lootsim.piles.values() if self.lootsim is not None else ()
+        smoke_states = [
+            c.state()
+            for c in self.smoke
+            if get_2d_distance(anchor.x, anchor.y, c.x, c.y) <= self.interest.radius + c.radius
+        ]
+        vehicle_states = [
+            v.state()
+            for v in self.vehicles.vehicles.values()
+            if get_2d_distance(anchor.x, anchor.y, v.x, v.y) <= self.interest.radius
+        ]
+        loot_states = [
+            p.state()
+            for p in loot_piles
+            if get_2d_distance(anchor.x, anchor.y, p.x, p.y) <= self.interest.radius
+        ]
+        visible_events = [ev for ev in events if self._event_visible_to(ev, viewer, visible_ids)]
+
+        now = time.monotonic()
+        last_full = self._delta_heartbeat.get(viewer_id, 0.0)
+        full_refresh = now - last_full >= DELTA_HEARTBEAT_S
+        cache = self._delta_cache.setdefault(viewer_id, {})
+
+        tracked = self._tracked_entity_ids(viewer.entity_id)
+        by_distance = sorted(visible, key=lambda e: get_2d_distance(anchor.x, anchor.y, e.x, e.y))
+        entities_out: list[dict] = []
+        new_cache: dict[int, tuple | None] = {}
+        for entity in by_distance:
+            signature = (
+                entity.x,
+                entity.y,
+                entity.z,
+                entity.facing,
+                entity.hp,
+                entity.state.value,
+            )
+            unseen = entity.entity_id not in cache
+            if unseen:
+                cache[entity.entity_id] = None  # first sighting: treat as changed
+            if not unseen and not full_refresh and cache[entity.entity_id] == signature:
+                new_cache[entity.entity_id] = signature
+                continue
+            if (
+                not full_refresh
+                and len(entities_out) >= DELTA_MAX_ENTITIES
+                and entity.entity_id not in tracked
+            ):
+                # Budget spent: poison the slot so the next tick treats
+                # this entity as changed and it goes out then -- a rank
+                # cap here would starve the same furthest entities
+                # forever (they'd stay "deferred" every tick).
+                new_cache[entity.entity_id] = None
+                continue
+            entities_out.append(entity.to_state())
+            new_cache[entity.entity_id] = signature
+        removed = [entity_id for entity_id in cache if entity_id not in new_cache]
+        self._delta_cache[viewer_id] = new_cache
+
+        vehicle_sig = self._list_signature(vehicle_states)
+        smoke_sig = self._list_signature(smoke_states)
+        loot_sig = self._list_signature(loot_states)
+        unchanged = (
+            not entities_out
+            and not removed
+            and not visible_events
+            and vehicle_sig == self._section_sigs.get((viewer_id, "vehicles"))
+            and smoke_sig == self._section_sigs.get((viewer_id, "smoke"))
+            and loot_sig == self._section_sigs.get((viewer_id, "loot"))
+        )
+        if unchanged and not full_refresh:
+            return None
+        self._delta_heartbeat[viewer_id] = now
+        self._section_sigs[(viewer_id, "vehicles")] = vehicle_sig
+        self._section_sigs[(viewer_id, "smoke")] = smoke_sig
+        self._section_sigs[(viewer_id, "loot")] = loot_sig
+        return StateDelta(
+            entities=entities_out if not full_refresh else [e.to_state() for e in by_distance],
+            events=visible_events,
+            smoke=smoke_states,
+            vehicles=vehicle_states,
+            loot=loot_states,
+            removed=removed,
+        )
+
+    def _tracked_entity_ids(self, viewer_id: int) -> set[int]:
+        """Ids that must never be starved by the per-delta cap: your own
+        entity (your client's dead-reckoning input) and squad mates
+        (always interest-tracked, 4.3)."""
+        tracked = {viewer_id}
+        squad_members = self._squad_members_of(viewer_id)
+        tracked.update(squad_members)
+        return tracked
+
+    def _squad_members_of(self, viewer_id: int) -> set[int]:
+        squad = self.squads.squad_of(viewer_id)
+        return set(squad.members) - {viewer_id} if squad else set()
+
+    @staticmethod
+    def _list_signature(states: list[dict]) -> tuple:
+        return tuple(sorted((state.get("id"), repr(sorted(state.items()))) for state in states))
 
     async def start(self, host: str = HOST, port: int = PORT) -> asyncio.Server:
         """Bind and start listening/ticking without blocking (used by tests)."""

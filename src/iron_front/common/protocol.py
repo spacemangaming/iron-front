@@ -52,6 +52,12 @@ class StateDelta:
     """Loot piles within interest range (Phase 4.2). State, not events,
     for the same reason as vehicles: a client that connects after a drop
     still needs to know the pile is there."""
+    removed: list[int] = field(default_factory=list)
+    """Entity ids the viewer should DROP (Phase 3.5): the per-viewer
+    delta is change-tracked, so an entity that left interest range is
+    named here instead of being silently absent -- absence used to mean
+    "unchanged", and a full-replace client would drop far more than
+    walked away."""
     category: Category = field(default=Category.STATE_DELTA, init=False)
 
 

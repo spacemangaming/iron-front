@@ -310,7 +310,11 @@ class GameSession:
 
     def process_message(self, message: StateDelta | Announce | Intent) -> None:
         if isinstance(message, StateDelta):
-            self.entities = {e["id"]: e for e in message.entities}
+            # 3.5: deltas are change-tracked -- merge rather than
+            # replace, and drop what the server names as out of range.
+            self.entities.update({e["id"]: e for e in message.entities})
+            for removed_id in message.removed:
+                self.entities.pop(removed_id, None)
             self.smoke = message.smoke
             self.vehicles = {v["id"]: v for v in message.vehicles}
             self._update_vehicle_engine_pitch()
