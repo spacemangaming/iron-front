@@ -74,6 +74,7 @@ from iron_front.server.skills import (
 )
 from iron_front.server.squads import LeaveOutcome, SquadError, SquadManager
 from iron_front.server.staff import PERMISSIONS, StaffProfile, effective_permissions
+from iron_front.server.updater import ServerUpdateConfig, run_server_update_flow
 from iron_front.server.vehicle import VehicleSim
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -2041,6 +2042,57 @@ class Server:
         await self._refresh_staff_profile(target.entity_id, uuid.UUID(target.player_id))
         await self._send_announce(entity_id, Announce(kind="staff", text="Override updated."))
 
+    async def _announce_all(self, text: str) -> None:
+        """A system message to every connected player -- restart notices,
+        the one case where telling everyone at once IS the feature."""
+        for connected in list(self.clients):
+            await self._send_announce(connected, Announce(kind="staff", text=text))
+
+    async def _staff_serverupdate(self, entity_id: int, intent: Intent) -> None:
+        """Owner-triggered server update (6.3). The flow itself is
+        fail-closed (a bad manifest keeps the current build serving);
+        the only destructive part is the restart, so it wants an
+        explicit confirm like a permaban."""
+        if not self._has_permission(entity_id, "server_update"):
+            await self._send_announce(
+                entity_id, Announce(kind="staff_error", text="You don't have that power.")
+            )
+            return
+        config = ServerUpdateConfig.from_env()
+        if not config.base_url:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="No update host is configured for this server."),
+            )
+            return
+        if not intent.data.get("confirm"):
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="staff_error",
+                    text="Repeat the command with confirm to update and restart the server.",
+                ),
+            )
+            return
+        actor = self.world.entities.get(entity_id)
+        if not await self._audit(actor, "serverupdate", self._reason_of(intent) or "-", None):
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Staff system unavailable; action refused."),
+            )
+            return
+        await self._announce_all("The server is updating and will restart. Back in a moment.")
+        # Blocking HTTP in a worker thread; the tick loop keeps ticking
+        # right up until relaunch re-execs the process.
+        applied = await asyncio.to_thread(
+            run_server_update_flow,
+            config,
+            lambda text: log.info("server update: %s", text),
+        )
+        if not applied:
+            await self._announce_all("The server update failed; the current build stays up.")
+        # applied=True: run_server_update_flow already re-exec'd us.
+
     _STAFF_ACTIONS: ClassVar[dict[str, Callable]] = {
         "kick": _staff_kick,
         "warn": _staff_warn,
@@ -2056,6 +2108,7 @@ class Server:
         "decide_appeal": _staff_appeal_decide,
         "setrole": _staff_set_role,
         "setoverride": _staff_set_override,
+        "serverupdate": _staff_serverupdate,
     }
 
     def _handle_switch_weapon(self, entity_id: int, intent: Intent) -> None:
@@ -3030,6 +3083,15 @@ class Server:
 
 
 def main() -> None:
+    config = ServerUpdateConfig.from_env()
+    if config.base_url:
+        # 6.3: apply a pending server update before binding, so players
+        # never connect to a build that's about to restart underneath
+        # them. Bounded by the updater's own timeouts; a dead host just
+        # logs and boots the current build.
+        applied = run_server_update_flow(config, narrate=lambda text: log.info("%s", text))
+        if applied:
+            return  # relaunch_process re-exec'd us with the new build
     asyncio.run(Server().run())
 
 

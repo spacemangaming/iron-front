@@ -32,6 +32,7 @@ PERMISSIONS: frozenset[str] = frozenset(
         "staff_chat",
         "appeals_review",
         "roles_manage",
+        "server_update",
     }
 )
 

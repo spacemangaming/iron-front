@@ -442,3 +442,87 @@ async def test_role_seed_is_best_effort(server: Server, monkeypatch):
 
     monkeypatch.setattr("iron_front.server.main.async_session", lambda: BrokenCtx())
     await server._seed_staff_roles()  # must not raise
+
+
+# -- serverupdate (6.3: owner-triggered restart with update) ---------------
+
+
+async def test_serverupdate_needs_the_permission_and_confirm(server: Server, monkeypatch):
+    import iron_front.server.main as main_mod
+
+    monkeypatch.setattr(main_mod, "ServerUpdateConfig", ServerUpdateConfigStub)
+
+    mod = server.world.spawn(username="mod")
+    server.world.spawn(username="player1")
+    make_staff(server, mod.entity_id, 10, frozenset({"kick"}))
+
+    await server._handle_staff(mod.entity_id, Intent(kind="staff", data={"action": "serverupdate"}))
+    assert "You don't have that power." in " ".join(texts_to(mod.entity_id, server))
+
+    owner = server.world.spawn(username="owner")
+    make_staff(server, owner.entity_id, 30, frozenset({"server_update"}))
+    await server._handle_staff(
+        owner.entity_id, Intent(kind="staff", data={"action": "serverupdate"})
+    )
+    assert "confirm" in " ".join(texts_to(owner.entity_id, server))
+
+
+async def test_serverupdate_announces_and_runs_the_flow(server: Server, monkeypatch):
+    import iron_front.server.main as main_mod
+
+    owner = server.world.spawn(username="owner")
+    bystander = server.world.spawn(username="bystander")
+    server.clients[bystander.entity_id] = (FakeWriter(), None)  # announce_all goes through clients
+    make_staff(server, owner.entity_id, 30, frozenset({"server_update"}))
+
+    calls: list[dict] = []
+
+    def fake_flow(config, narrate, target_dir=None, before_restart=None):
+        calls.append({"config": config, "narrate": narrate})
+        return False  # simulated: nothing newer on the host
+
+    monkeypatch.setattr(main_mod, "run_server_update_flow", fake_flow)
+    monkeypatch.setattr(main_mod, "ServerUpdateConfig", ServerUpdateConfigStub)
+
+    await server._handle_staff(
+        owner.entity_id,
+        Intent(kind="staff", data={"action": "serverupdate", "confirm": True}),
+    )
+
+    assert len(calls) == 1
+    # everyone was told the server is restarting before the flow ran
+    assert "updating and will restart" in " ".join(texts_to(bystander.entity_id, server))
+    # and the failure path told everyone it stayed up
+    assert "failed" in " ".join(texts_to(bystander.entity_id, server))
+
+
+class ServerUpdateConfigStub:
+    """Just enough config for the staff action: from_env() because the
+    action reads the environment like the real config does."""
+
+    base_url = "https://updates.example.com"
+
+    @classmethod
+    def from_env(cls, environ=None):
+        return cls()
+
+
+async def test_serverupdate_without_a_configured_host_refuses(server: Server, monkeypatch):
+    import iron_front.server.main as main_mod
+
+    owner = server.world.spawn(username="owner")
+    make_staff(server, owner.entity_id, 30, frozenset({"server_update"}))
+
+    class NoHostConfig:
+        base_url = ""
+
+        @classmethod
+        def from_env(cls, environ=None):
+            return cls()
+
+    monkeypatch.setattr(main_mod, "ServerUpdateConfig", NoHostConfig)
+    await server._handle_staff(
+        owner.entity_id,
+        Intent(kind="staff", data={"action": "serverupdate", "confirm": True}),
+    )
+    assert "No update host is configured" in " ".join(texts_to(owner.entity_id, server))

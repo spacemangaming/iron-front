@@ -3,10 +3,8 @@ package download/verify/apply, and the narrated end-to-end flow -- run
 against a local HTTP server; nothing here touches a real update host."""
 
 import hashlib
-import http.server
 import itertools
 import json
-import threading
 import zipfile
 from pathlib import Path
 
@@ -28,43 +26,6 @@ from iron_front.client.update import (
     sign_manifest,
     verify_package,
 )
-
-
-@pytest.fixture
-def signing_key() -> SigningKey:
-    return SigningKey(bytes.fromhex("11" * 32))
-
-
-@pytest.fixture
-def host(tmp_path, signing_key):
-    """A stdlib HTTP server rooted at tmp_path, serving whatever the
-    test wrote there; yields the base URL."""
-
-    class Quiet(http.server.SimpleHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
-
-    handler = lambda *args, **kwargs: Quiet(*args, directory=str(tmp_path), **kwargs)
-    from http.server import ThreadingHTTPServer
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield f"http://127.0.0.1:{server.server_address[1]}"
-    server.shutdown()
-    thread.join(timeout=5)
-
-
-def publish(host, tmp_path, signing_key, manifest: ReleaseManifest) -> str:
-    """Write manifest + sig + package into the served root, return URL."""
-    data = manifest_to_json(manifest)
-    (tmp_path / "manifest.json").write_bytes(data)
-    (tmp_path / "manifest.json.sig").write_text(sign_manifest(data, "11" * 32))
-    package = tmp_path / "update_package.zip"
-    if not package.exists():
-        with zipfile.ZipFile(package, "w") as archive:
-            archive.writestr("placeholder.bin", b"placeholder")
-    return f"{host}/update_package.zip"
 
 
 def make_manifest(url: str, size: int, version: str = "9.9.9", sha: str | None = None):
@@ -226,7 +187,7 @@ def test_zip_slip_entries_are_refused(tmp_path, name):
 # -- the flow (6.1: every step narrated) -----------------------------------
 
 
-def test_full_flow_narrates_each_step_and_applies(tmp_path, host, signing_key):
+def test_full_flow_narrates_each_step_and_applies(tmp_path, host, signing_key, publish):
     install = tmp_path / "install"
     install.mkdir()
     (install / "app.exe").write_bytes(b"v1")
@@ -236,7 +197,7 @@ def test_full_flow_narrates_each_step_and_applies(tmp_path, host, signing_key):
         archive.writestr("sounds/new.ogg", b"ogg")
     data = package.read_bytes()
     url = f"{host}/update_package.zip"
-    publish(host, tmp_path, signing_key, make_manifest(url, len(data), sha=hashlib.sha256(data).hexdigest()))
+    publish(make_manifest(url, len(data), sha=hashlib.sha256(data).hexdigest()))
 
     spoken: list[str] = []
     relaunched: list[bool] = []
@@ -255,8 +216,8 @@ def test_full_flow_narrates_each_step_and_applies(tmp_path, host, signing_key):
         assert step in text
 
 
-def test_up_to_date_flow_does_not_download(tmp_path, host, signing_key):
-    publish(host, tmp_path, signing_key, make_manifest(f"{host}/x.zip", 1, version="0.0.1"))
+def test_up_to_date_flow_does_not_download(tmp_path, host, signing_key, publish):
+    publish(make_manifest(f"{host}/x.zip", 1, version="0.0.1"))
     spoken: list[str] = []
     config = UpdateConfig(
         base_url=host,

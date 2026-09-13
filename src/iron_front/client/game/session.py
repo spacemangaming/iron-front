@@ -1160,6 +1160,11 @@ class GameSession:
                     },
                 )
             )
+        elif command == "serverupdate":
+            data = {"action": "serverupdate"}
+            if rest.lower().endswith(" confirm"):
+                data["confirm"] = True
+            self.send_intent(Intent(kind="staff", data=data))
         elif command == "reports":
             self.send_intent(Intent(kind="staff", data={"action": "reports"}))
         elif command == "appeals":
@@ -1186,7 +1191,8 @@ class GameSession:
                 "/st goto or bring player, /st invisible, /st spectate player, "
                 "/st staffchat text, /st report player reason, /st reports, "
                 "/st appeals, /st approve or deny appeal-id, "
-                "/st setrole player role, /st setoverride player permission grant, revoke or clear."
+                "/st setrole player role, /st setoverride player permission grant, revoke or clear, "
+                "/st serverupdate confirm."
             )
 
     def _submit_squad_command(self, rest: str) -> None:
