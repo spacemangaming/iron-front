@@ -12,12 +12,16 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import datetime
 import logging
 import os
 import random
 import time
 import uuid
+from collections import deque
+from collections.abc import Callable
 from pathlib import Path
+from typing import ClassVar
 
 from iron_front.common.chat import (
     DEFAULT_CHANNEL,
@@ -47,10 +51,12 @@ from iron_front.server.content.loader import (
     AttachmentDef,
     ContentRegistry,
 )
+from iron_front.server.db.models import Player
 from iron_front.server.db.repo.inventory import InventoryRepo
 from iron_front.server.db.repo.players import PlayerRepo, UsernameTakenError
 from iron_front.server.db.repo.sessions import SessionRepo
 from iron_front.server.db.repo.skills import PlayerSkillRepo
+from iron_front.server.db.repo.staff import StaffRepo
 from iron_front.server.db.repo.stats import StatsRepo
 from iron_front.server.db.session import async_session
 from iron_front.server.entity import Entity, EntityState, World
@@ -67,6 +73,7 @@ from iron_front.server.skills import (
     points_available,
 )
 from iron_front.server.squads import LeaveOutcome, SquadError, SquadManager
+from iron_front.server.staff import PERMISSIONS, StaffProfile, effective_permissions
 from iron_front.server.vehicle import VehicleSim
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -85,6 +92,16 @@ conversation."""
 CHAT_MAX_LENGTH = 300
 """Characters. ZHA allowed 2000; this is a spoken game -- a 2000-character
 chat message read aloud is a denial-of-service attack on the listener."""
+OWNER_USERNAMES: frozenset[str] = frozenset(
+    u.strip() for u in os.environ.get("IRON_FRONT_OWNER_USERNAMES", "").split(",") if u.strip()
+)
+"""Bootstrap for the first staff account (§5.1): these usernames log in
+as Owner regardless of their DB role. Env-set once at first boot, the
+role is then assigned persistently with /setrole -- the env var is the
+match, not the wood."""
+REPORT_CONTEXT_CHAT_LINES = 5
+REPORT_CONTEXT_BUFFER_SIZE = 200
+SILENCED_HEARING_RANGE = 15.0
 """World units. A suppressed gunshot is only broadcast to clients within
 this radius -- the attachment trades reach of the *sound*, which for an
 audio-first game is reach, period."""
@@ -154,9 +171,24 @@ class Server:
         self.clients: dict[int, tuple[asyncio.StreamWriter, SecureChannel]] = {}
         self.chat_channels: dict[int, str] = {}
         self.chat_last_at: dict[int, float] = {}
+        self.staff: dict[int, StaffProfile] = {}
+        """Per-connection staff standing (Phase 5.1), resolved once at
+        login -- mid-fight permission checks never touch the DB."""
+        self.frozen: set[int] = set()
+        self.invisible: set[int] = set()
+        self.muted_until: dict[int, float] = {}
+        """Timed mutes (cache of the bans_mutes row): movement and chat
+        are the only things a mute gates, same philosophy as stun."""
+        self.spectating: dict[int, int] = {}
+        """viewer entity_id -> spectated entity_id (§5.4): the viewer's
+        interest set becomes the target's, an audio first-person view."""
+        self._chat_log: deque = deque(maxlen=REPORT_CONTEXT_BUFFER_SIZE)
+        """Recent chat for report context (§5.6) -- (sender, scope, text,
+        monotonic). Memory-only, newest last."""
         self.interest = InterestGrid()
         self._pending_events: list[dict] = []
         self._tick_task: asyncio.Task | None = None
+        self._role_seed_task: asyncio.Task | None = None
         self.started_at = time.monotonic()
 
     def _equip_spawn_kit(self, entity_id: int) -> None:
@@ -238,11 +270,15 @@ class Server:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, channel: SecureChannel
     ) -> tuple[uuid.UUID, str] | None:
         """Wait for a register/login intent; returns (player id, username)
-        on success."""
+        on success. An "appeal" intent is also accepted here -- a banned
+        player can't log in, so appeals are filed at this prompt (§5.7)."""
         while True:
             message = await read_secure_message(reader, channel)
             if message is None or not isinstance(message, Intent):
                 return None
+            if message.kind == "appeal":
+                await self._handle_preauth_appeal(message, writer, channel)
+                continue
             if message.kind not in ("register", "login"):
                 continue
 
@@ -268,8 +304,73 @@ class Server:
                             channel,
                         )
                         continue
+                ban = await self._active_ban(player.id)
+                if ban is not None:
+                    # §5.2: a ban refuses login *with its reason* -- an
+                    # unexplained refusal is indistinguishable from a
+                    # broken server. The appeal path is named, not just
+                    # implied (§5.7).
+                    remaining = (
+                        "permanently"
+                        if ban.expires_at is None
+                        else f"until {ban.expires_at:%Y-%m-%d %H:%M} UTC"
+                    )
+                    await send_secure_message(
+                        writer,
+                        Announce(
+                            kind="banned",
+                            text=(
+                                f"You are banned {remaining}. Reason: {ban.reason}. "
+                                "To appeal, send: appeal, then your message."
+                            ),
+                        ),
+                        channel,
+                    )
+                    continue
                 await SessionRepo(session).start(player.id)
             return player.id, player.username
+
+    async def _active_ban(self, player_id: uuid.UUID):
+        now = datetime.datetime.now(tz=datetime.UTC)
+        try:
+            async with async_session() as session:
+                return await StaffRepo(session).active_ban_mute(player_id, "ban", now)
+        except Exception:
+            log.exception("ban check failed; allowing login open")
+            return None
+
+    async def _handle_preauth_appeal(
+        self, message: Intent, writer: asyncio.StreamWriter, channel: SecureChannel
+    ) -> None:
+        text = str(message.data.get("text", "")).strip()
+        username = str(message.data.get("username", "")).strip()
+        if not username or len(text) < 10:
+            await send_secure_message(
+                writer,
+                Announce(
+                    kind="staff_error",
+                    text="An appeal needs your username and at least 10 characters of text.",
+                ),
+                channel,
+            )
+            return
+        try:
+            async with async_session() as session:
+                accepted = await StaffRepo(session).add_appeal(username, text)
+        except Exception:
+            log.exception("appeal persist failed")
+            await send_secure_message(
+                writer,
+                Announce(kind="staff_error", text="Appeals are unavailable right now."),
+                channel,
+            )
+            return
+        reply = (
+            "Appeal filed. An Admin+ will review it."
+            if accepted
+            else "You already have 3 pending appeals. Wait for a review."
+        )
+        await send_secure_message(writer, Announce(kind="staff", text=reply), channel)
 
     async def handle_client(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -292,6 +393,7 @@ class Server:
         await self._seed_session_stats(entity.entity_id, player_id)
         await self._seed_session_skills(entity.entity_id, player_id)
         await self._seed_session_attachments(entity.entity_id, player_id)
+        await self._seed_staff_profile(entity.entity_id, player_id, username)
         log.info("player %s connected from %s as entity %d", player_id, peer, entity.entity_id)
         current_xp = self.player_xp.get(entity.entity_id, 0)
         await send_secure_message(
@@ -405,6 +507,10 @@ class Server:
 
         if intent.kind == "move":
             entity = self.world.entities.get(entity_id)
+            if entity is not None and entity_id in self.frozen:
+                # §5.2 freeze: movement refused, everything else stays
+                # -- a frozen player can still hear and talk.
+                return
             if entity is not None and entity.vehicle_id is not None:
                 if entity.seat == "driver":
                     self.vehicles.drive(
@@ -477,6 +583,8 @@ class Server:
             await self._handle_skill(entity_id, intent)
         elif intent.kind == "attachment":
             await self._handle_attachment(entity_id, intent)
+        elif intent.kind == "staff":
+            await self._handle_staff(entity_id, intent)
         elif intent.kind == "online_players":
             await self._handle_online_players(entity_id)
         elif intent.kind == "server_uptime":
@@ -1282,6 +1390,674 @@ class Server:
             ),
         )
 
+    # -- staff system (Phase 5) -------------------------------------------
+
+    async def _seed_staff_profile(
+        self, entity_id: int, player_id: uuid.UUID, username: str
+    ) -> None:
+        """Resolve the effective permission set once, at login. The env
+        bootstrap (OWNER_USERNAMES) wins over the DB role -- it exists
+        exactly to repair a DB whose roles are wrong. A DB hiccup yields
+        a plain player profile: no powers rather than all powers."""
+        profile = StaffProfile(player_id=str(player_id))
+        roles = self.content.roles
+        role = roles.roles.get("player")
+        if username in OWNER_USERNAMES and "owner" in roles.roles:
+            role = roles.roles["owner"]
+            profile.role_id, profile.role_name, profile.level = (
+                role.id,
+                role.name,
+                role.level,
+            )
+            profile.permissions = effective_permissions(role, set(), set())
+            self.staff[entity_id] = profile
+            return
+        try:
+            async with async_session() as session:
+                repo = StaffRepo(session)
+                role_id, level, role_permissions, grants, revocations = await repo.profile(
+                    player_id
+                )
+            role = roles.roles.get(role_id)
+            if role is not None:
+                profile.role_id = role.id
+                profile.role_name = role.name
+                profile.level = role.level if not (grants or revocations) else level
+                profile.permissions = effective_permissions(
+                    role, grants, revocations
+                ) if role.id == role_id else frozenset(role_permissions)
+                # The role catalog is the level truth; a stale DB level
+                # (file edited since seeding) is ignored.
+                profile.level = role.level
+                profile.permissions = effective_permissions(role, grants, revocations)
+        except Exception:
+            log.exception("could not load staff profile for entity %d", entity_id)
+        self.staff[entity_id] = profile
+
+    def _profile(self, entity_id: int) -> StaffProfile:
+        return self.staff.get(entity_id) or StaffProfile(player_id="")
+
+    def _has_permission(self, entity_id: int, permission: str) -> bool:
+        return self._profile(entity_id).has(permission)
+
+    async def _audit(
+        self,
+        actor: Entity,
+        action: str,
+        reason: str,
+        target_entity_id: int | None = None,
+    ) -> bool:
+        """The mandatory-reason audit trail (§5.3). False = couldn't
+        write, and every caller refuses the action -- an unauditable mod
+        action doesn't happen."""
+        target = (
+            self.world.entities.get(target_entity_id) if target_entity_id is not None else None
+        )
+        target_player_id = uuid.UUID(target.player_id) if target and target.player_id else None
+        try:
+            async with async_session() as session:
+                await StaffRepo(session).audit(
+                    uuid.UUID(actor.player_id), action, reason, target_player_id
+                )
+            return True
+        except Exception:
+            log.exception("audit write failed for %s", action)
+            return False
+
+    def _resolve_target(self, entity_id: int, name: str) -> Entity | None:
+        """Find a target by exact username (staff commands name players,
+        never entity ids)."""
+        for entity in self.world.entities.values():
+            if entity.entity_id != entity_id and entity.username == name:
+                return entity
+        return None
+
+    async def _handle_staff(self, entity_id: int, intent: Intent) -> None:
+        action = str(intent.data.get("action", ""))
+        handler = self._STAFF_ACTIONS.get(action)
+        if handler is None:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text=f"Unknown staff action '{action}'."),
+            )
+            return
+        await handler(self, entity_id, intent)
+
+    async def _staff_require_target(
+        self, entity_id: int, intent: Intent, permission: str
+    ) -> Entity | None:
+        """Shared gate: permission + named target + escalation rule.
+        Returns the target or None (reason already spoken)."""
+        if not self._has_permission(entity_id, permission):
+            await self._send_announce(
+                entity_id, Announce(kind="staff_error", text="You don't have that power.")
+            )
+            return None
+        actor = self.world.entities.get(entity_id)
+        if actor is None or not actor.player_id:
+            return None
+        target = self._resolve_target(entity_id, str(intent.data.get("target", "")))
+        if target is None:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="No such player online."),
+            )
+            return None
+        if not self._profile(entity_id).outranks(self._profile(target.entity_id)):
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="staff_error",
+                    text="You can only act on players below your staff level.",
+                ),
+            )
+            return None
+        return target
+
+    @staticmethod
+    def _reason_of(intent: Intent) -> str:
+        return str(intent.data.get("reason", "")).strip()
+
+    async def _staff_kick(self, entity_id: int, intent: Intent) -> None:
+        target = await self._staff_require_target(entity_id, intent, "kick")
+        if target is None:
+            return
+        actor = self.world.entities.get(entity_id)
+        reason = self._reason_of(intent) or "No reason given"
+        if not await self._audit(actor, "kick", reason, target.entity_id):
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Staff system unavailable; action refused."),
+            )
+            return
+        await self._send_announce(
+            target.entity_id,
+            Announce(kind="staff", text=f"You have been kicked. Reason: {reason}"),
+        )
+        # a kicked client's disconnect handles its own cleanup
+        writer, _channel = self.clients.get(target.entity_id, (None, None))
+        if writer is not None:
+            writer.close()
+
+    async def _staff_warn(self, entity_id: int, intent: Intent) -> None:
+        target = await self._staff_require_target(entity_id, intent, "warn")
+        if target is None:
+            return
+        actor = self.world.entities.get(entity_id)
+        reason = self._reason_of(intent)
+        if not reason:
+            await self._send_announce(
+                entity_id, Announce(kind="staff_error", text="A warning needs a reason.")
+            )
+            return
+        if not await self._audit(actor, "warn", reason, target.entity_id):
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Staff system unavailable; action refused."),
+            )
+            return
+        await self._send_announce(
+            target.entity_id,
+            Announce(kind="staff", text=f"Warning from staff: {reason}"),
+        )
+        await self._send_announce(entity_id, Announce(kind="staff", text="Warning sent."))
+
+    async def _staff_mute(self, entity_id: int, intent: Intent) -> None:
+        target = await self._staff_require_target(entity_id, intent, "mute")
+        if target is None:
+            return
+        actor = self.world.entities.get(entity_id)
+        minutes = intent.data.get("minutes", 10)
+        reason = self._reason_of(intent) or "No reason given"
+        if not isinstance(minutes, int) or isinstance(minutes, bool) or not 1 <= minutes <= 1440:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Mute length must be 1-1440 minutes."),
+            )
+            return
+        if not await self._audit(actor, f"mute {minutes}m", reason, target.entity_id):
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Staff system unavailable; action refused."),
+            )
+            return
+        if target.player_id:
+            try:
+                async with async_session() as session:
+                    await StaffRepo(session).add_ban_mute(
+                        uuid.UUID(target.player_id),
+                        "mute",
+                        reason,
+                        uuid.UUID(actor.player_id),
+                        datetime.datetime.now(tz=datetime.UTC)
+                        + datetime.timedelta(minutes=minutes),
+                    )
+            except Exception:
+                log.exception("mute persist failed")
+                await self._send_announce(
+                    entity_id,
+                    Announce(
+                        kind="staff_error", text="Staff system unavailable; action refused."
+                    ),
+                )
+                return
+        self.muted_until[target.entity_id] = time.monotonic() + minutes * 60
+        await self._send_announce(
+            target.entity_id,
+            Announce(kind="staff", text=f"You are muted for {minutes} minutes. {reason}"),
+        )
+        await self._send_announce(entity_id, Announce(kind="staff", text="Muted."))
+
+    async def _staff_freeze(self, entity_id: int, intent: Intent) -> None:
+        target = await self._staff_require_target(entity_id, intent, "freeze")
+        if target is None:
+            return
+        actor = self.world.entities.get(entity_id)
+        reason = self._reason_of(intent) or "No reason given"
+        freeze = bool(intent.data.get("freeze", True))
+        if not await self._audit(
+            actor, "freeze" if freeze else "unfreeze", reason, target.entity_id
+        ):
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Staff system unavailable; action refused."),
+            )
+            return
+        if freeze:
+            self.frozen.add(target.entity_id)
+            await self._send_announce(
+                target.entity_id,
+                Announce(kind="staff", text=f"You have been frozen in place. {reason}"),
+            )
+            await self._send_announce(entity_id, Announce(kind="staff", text="Frozen."))
+        else:
+            self.frozen.discard(target.entity_id)
+            await self._send_announce(
+                target.entity_id, Announce(kind="staff", text="You have been unfrozen.")
+            )
+            await self._send_announce(entity_id, Announce(kind="staff", text="Unfrozen."))
+
+    async def _staff_ban(self, entity_id: int, intent: Intent) -> None:
+        target = await self._staff_require_target(entity_id, intent, "ban")
+        if target is None:
+            return
+        actor = self.world.entities.get(entity_id)
+        reason = self._reason_of(intent)
+        if not reason:
+            await self._send_announce(
+                entity_id, Announce(kind="staff_error", text="A ban needs a reason.")
+            )
+            return
+        hours = intent.data.get("hours")
+        if hours is None:
+            if not intent.data.get("confirm"):
+                # §5.7: destructive + irreversible gets an explicit
+                # second step, spoken.
+                await self._send_announce(
+                    entity_id,
+                    Announce(
+                        kind="staff_error",
+                        text=(
+                            f"Permanent ban of {target.username}: repeat the command "
+                            "with confirm to proceed."
+                        ),
+                    ),
+                )
+                return
+            days: float | None = None
+        else:
+            if not isinstance(hours, int) or isinstance(hours, bool) or not 1 <= hours <= 720:
+                await self._send_announce(
+                    entity_id,
+                    Announce(kind="staff_error", text="Temp ban length must be 1-720 hours."),
+                )
+                return
+            days = hours / 24.0
+        if not await self._audit(
+            actor, "permaban" if days is None else f"tempban {hours}h", reason, target.entity_id
+        ):
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Staff system unavailable; action refused."),
+            )
+            return
+        expires = (
+            datetime.datetime.now(tz=datetime.UTC) + datetime.timedelta(days=days)
+            if days is not None
+            else None
+        )
+        try:
+            async with async_session() as session:
+                await StaffRepo(session).add_ban_mute(
+                    uuid.UUID(target.player_id),
+                    "ban",
+                    reason,
+                    uuid.UUID(actor.player_id),
+                    expires,
+                )
+        except Exception:
+            log.exception("ban persist failed")
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Staff system unavailable; action refused."),
+            )
+            return
+        label = "permanently banned" if days is None else f"banned for {hours} hours"
+        await self._send_announce(
+            target.entity_id,
+            Announce(
+                kind="staff",
+                text=(
+                    f"You have been {label}. Reason: {reason}. "
+                    "You can appeal from the login screen with /appeal."
+                ),
+            ),
+        )
+        writer, _channel = self.clients.get(target.entity_id, (None, None))
+        if writer is not None:
+            writer.close()
+        await self._send_announce(entity_id, Announce(kind="staff", text="Banned."))
+
+    async def _staff_teleport(self, entity_id: int, intent: Intent) -> None:
+        target = await self._staff_require_target(entity_id, intent, "teleport")
+        if target is None:
+            return
+        actor = self.world.entities.get(entity_id)
+        bring = bool(intent.data.get("bring", False))
+        mover, destination = (
+            (target, actor) if bring else (actor, target)
+        )
+        z = self.world.ground_height(destination.x, destination.y)
+        mover.x, mover.y = destination.x, destination.y
+        mover.z = mover.z if z is None else z
+        label = "brought to you" if bring else f"teleported to {target.username}"
+        if not await self._audit(actor, "bring" if bring else "goto", f"staff {label}", mover.entity_id):
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Staff system unavailable; action refused."),
+            )
+            return
+        await self._send_announce(entity_id, Announce(kind="staff", text=f"{label.capitalize()}."))
+
+    async def _staff_invisible(self, entity_id: int, intent: Intent) -> None:
+        if not self._has_permission(entity_id, "invisible"):
+            await self._send_announce(
+                entity_id, Announce(kind="staff_error", text="You don't have that power.")
+            )
+            return
+        on = not entity_id in self.invisible
+        if on:
+            self.invisible.add(entity_id)
+            await self._send_announce(
+                entity_id, Announce(kind="staff", text="Invisible mode on.")
+            )
+        else:
+            self.invisible.discard(entity_id)
+            await self._send_announce(
+                entity_id, Announce(kind="staff", text="Invisible mode off.")
+            )
+
+    async def _staff_spectate(self, entity_id: int, intent: Intent) -> None:
+        if intent.data.get("stop"):
+            self.spectating.pop(entity_id, None)
+            await self._send_announce(
+                entity_id, Announce(kind="staff", text="Spectating stopped.")
+            )
+            return
+        target = await self._staff_require_target(entity_id, intent, "spectate")
+        if target is None:
+            return
+        self.spectating[entity_id] = target.entity_id
+        await self._send_announce(
+            entity_id,
+            Announce(kind="staff", text=f"Spectating {target.username}. Escape to stop."),
+        )
+
+    async def _staff_report(self, entity_id: int, intent: Intent) -> None:
+        """Any player may file a report (§5.6) -- no permission needed,
+        but it needs a target and a reason, and rate-limits itself."""
+        actor = self.world.entities.get(entity_id)
+        target = self._resolve_target(entity_id, str(intent.data.get("target", "")))
+        reason = self._reason_of(intent)
+        if actor is None or target is None or not actor.player_id or not target.player_id:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Report needs an online target."),
+            )
+            return
+        if not reason:
+            await self._send_announce(
+                entity_id, Announce(kind="staff_error", text="A report needs a reason.")
+            )
+            return
+        last_report = self.chat_last_at.get(-entity_id, 0.0)
+        now = time.monotonic()
+        if now - last_report < 30.0:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Wait 30 seconds between reports."),
+            )
+            return
+        self.chat_last_at[-entity_id] = now
+        context = {
+            "chat": [
+                entry
+                for entry in list(self._chat_log)[-20:]
+                if entry[0] in (target.username, actor.username)
+            ][-REPORT_CONTEXT_CHAT_LINES:],
+            "target_kills": self.player_kills.get(target.entity_id, 0),
+            "target_deaths": self.player_deaths.get(target.entity_id, 0),
+        }
+        try:
+            async with async_session() as session:
+                await StaffRepo(session).add_report(
+                    uuid.UUID(actor.player_id),
+                    uuid.UUID(target.player_id),
+                    reason,
+                    context,
+                )
+        except Exception:
+            log.exception("report persist failed")
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Reports are unavailable right now."),
+            )
+            return
+        await self._send_announce(entity_id, Announce(kind="staff", text="Report filed."))
+
+    async def _staff_reports(self, entity_id: int, intent: Intent) -> None:
+        if not self._has_permission(entity_id, "reports_view"):
+            await self._send_announce(
+                entity_id, Announce(kind="staff_error", text="You don't have that power.")
+            )
+            return
+        try:
+            async with async_session() as session:
+                reports = await StaffRepo(session).open_reports()
+                names = {}
+                for report in reports:
+                    for pid in (report.reporter_player_id, report.target_player_id):
+                        player = await session.get(Player, pid)
+                        if player is not None:
+                            names[pid] = player.username
+        except Exception:
+            log.exception("reports read failed")
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Reports are unavailable right now."),
+            )
+            return
+        if not reports:
+            await self._send_announce(entity_id, Announce(kind="staff", text="No open reports."))
+            return
+        lines = [
+            f"{names.get(r.reporter_player_id, '?')} reported "
+            f"{names.get(r.target_player_id, '?')}: {r.reason}"
+            for r in reports[:5]
+        ]
+        await self._send_announce(
+            entity_id, Announce(kind="staff", text=f"{len(reports)} open. " + "; ".join(lines))
+        )
+
+    async def _staff_appeals(self, entity_id: int, intent: Intent) -> None:
+        if not self._has_permission(entity_id, "appeals_review"):
+            await self._send_announce(
+                entity_id, Announce(kind="staff_error", text="You don't have that power.")
+            )
+            return
+        try:
+            async with async_session() as session:
+                appeals = await StaffRepo(session).pending_appeals()
+        except Exception:
+            log.exception("appeals read failed")
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Appeals are unavailable right now."),
+            )
+            return
+        if not appeals:
+            await self._send_announce(entity_id, Announce(kind="staff", text="No pending appeals."))
+            return
+        lines = [f"{a.username}: {a.text[:60]}" for a in appeals[:5]]
+        await self._send_announce(
+            entity_id, Announce(kind="staff", text=f"{len(appeals)} pending. " + "; ".join(lines))
+        )
+
+    async def _staff_appeal_decide(self, entity_id: int, intent: Intent) -> None:
+        if not self._has_permission(entity_id, "appeals_review"):
+            await self._send_announce(
+                entity_id, Announce(kind="staff_error", text="You don't have that power.")
+            )
+            return
+        actor = self.world.entities.get(entity_id)
+        appeal_id = intent.data.get("id")
+        approve = bool(intent.data.get("approve"))
+        reason = self._reason_of(intent) or ("Appeal approved." if approve else "Appeal denied.")
+        if not isinstance(appeal_id, str):
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Appeal id required (see /appeals)."),
+            )
+            return
+        try:
+            async with async_session() as session:
+                repo = StaffRepo(session)
+                appeal = await repo.decide_appeal(
+                    uuid.UUID(appeal_id), approve, uuid.UUID(actor.player_id), reason
+                )
+                if appeal is not None and approve:
+                    pid = await repo.player_id_for_username(appeal.username)
+                    if pid is not None:
+                        await repo.lift_bans(pid)
+        except Exception:
+            log.exception("appeal decide failed")
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Appeals are unavailable right now."),
+            )
+            return
+        if appeal is None:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="No such pending appeal."),
+            )
+            return
+        verdict = "approved" if approve else "denied"
+        await self._send_announce(
+            entity_id, Announce(kind="staff", text=f"Appeal {verdict}.")
+        )
+
+    async def _refresh_staff_profile(self, entity_id: int, player_id: uuid.UUID) -> None:
+        """Re-resolve a connected player's StaffProfile from Postgres after
+        a roles_manage change so it applies without a reconnect."""
+        try:
+            async with async_session() as session:
+                role_id, level, _role_perms, grants, revocations = await StaffRepo(
+                    session
+                ).profile(player_id)
+        except Exception:
+            log.exception("staff profile refresh failed")
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff", text="Your staff standing updates on next login."),
+            )
+            return
+        role = self.content.roles.roles.get(role_id)
+        if role is None:
+            return
+        self.staff[entity_id] = StaffProfile(
+            player_id=str(player_id),
+            role_id=role.id,
+            role_name=role.name,
+            level=level,
+            permissions=effective_permissions(role, grants, revocations),
+        )
+
+    async def _staff_set_role(self, entity_id: int, intent: Intent) -> None:
+        target = await self._staff_require_target(entity_id, intent, "roles_manage")
+        if target is None:
+            return
+        actor = self.world.entities.get(entity_id)
+        role_id = intent.data.get("role")
+        role = self.content.roles.roles.get(role_id) if isinstance(role_id, str) else None
+        if role is None:
+            known = ", ".join(sorted(self.content.roles.roles))
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text=f"Unknown role. Roles: {known}."),
+            )
+            return
+        if role.level >= self._profile(entity_id).level:
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="staff_error",
+                    text="You can only grant roles below your own staff level.",
+                ),
+            )
+            return
+        if not await self._audit(actor, f"setrole {role.id}", self._reason_of(intent) or "-", target.entity_id):
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Staff system unavailable; action refused."),
+            )
+            return
+        try:
+            async with async_session() as session:
+                await StaffRepo(session).set_role(uuid.UUID(target.player_id), role.id)
+        except Exception:
+            log.exception("set_role failed")
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Staff system unavailable; action refused."),
+            )
+            return
+        await self._refresh_staff_profile(target.entity_id, uuid.UUID(target.player_id))
+        await self._send_announce(
+            target.entity_id,
+            Announce(kind="staff", text=f"Your staff role is now {role.name}."),
+        )
+        await self._send_announce(entity_id, Announce(kind="staff", text="Role set."))
+
+    async def _staff_set_override(self, entity_id: int, intent: Intent) -> None:
+        target = await self._staff_require_target(entity_id, intent, "roles_manage")
+        if target is None:
+            return
+        actor = self.world.entities.get(entity_id)
+        permission = intent.data.get("permission")
+        if not isinstance(permission, str) or permission not in PERMISSIONS:
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="staff_error",
+                    text=f"Unknown permission. Flags: {', '.join(sorted(PERMISSIONS))}.",
+                ),
+            )
+            return
+        granted: bool | None = intent.data.get("granted")
+        if granted is not None:
+            granted = bool(granted)
+        verb = "clears" if granted is None else ("grants" if granted else "revokes")
+        if not await self._audit(
+            actor, f"override {verb} {permission}", self._reason_of(intent) or "-", target.entity_id
+        ):
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Staff system unavailable; action refused."),
+            )
+            return
+        try:
+            async with async_session() as session:
+                await StaffRepo(session).set_override(
+                    uuid.UUID(target.player_id), permission, granted
+                )
+        except Exception:
+            log.exception("set_override failed")
+            await self._send_announce(
+                entity_id,
+                Announce(kind="staff_error", text="Staff system unavailable; action refused."),
+            )
+            return
+        await self._refresh_staff_profile(target.entity_id, uuid.UUID(target.player_id))
+        await self._send_announce(entity_id, Announce(kind="staff", text="Override updated."))
+
+    _STAFF_ACTIONS: ClassVar[dict[str, Callable]] = {
+        "kick": _staff_kick,
+        "warn": _staff_warn,
+        "mute": _staff_mute,
+        "freeze": _staff_freeze,
+        "ban": _staff_ban,
+        "teleport": _staff_teleport,
+        "invisible": _staff_invisible,
+        "spectate": _staff_spectate,
+        "report": _staff_report,
+        "reports": _staff_reports,
+        "appeals": _staff_appeals,
+        "decide_appeal": _staff_appeal_decide,
+        "setrole": _staff_set_role,
+        "setoverride": _staff_set_override,
+    }
+
     def _handle_switch_weapon(self, entity_id: int, intent: Intent) -> None:
         """Equip a different weapon from the content roster (Phase 2.3 --
         without this, adding weapons to content/weapons/ is content
@@ -1699,8 +2475,19 @@ class Server:
             )
             return
         self.chat_last_at[entity_id] = now
+        muted_until = self.muted_until.get(entity_id, 0.0)
+        if now < muted_until:
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="chat_error",
+                    text=f"You are muted for another {muted_until - now:.0f} seconds.",
+                ),
+            )
+            return
         sender_name = sender.username or f"player{entity_id}"
         scope = intent.data.get("scope")
+        self._chat_log.append((sender_name, scope, text, now))
 
         if scope == "global":
             requested = intent.data.get("channel")
@@ -1739,6 +2526,22 @@ class Server:
             )
             for recipient_id in recipients_for_map_chat(self.world.entities, entity_id):
                 await self._send_announce(recipient_id, announce)
+
+        elif scope == "staff":
+            if not self._has_permission(entity_id, "staff_chat"):
+                await self._send_announce(
+                    entity_id,
+                    Announce(kind="chat_error", text="Staff chat is staff-only."),
+                )
+                return
+            announce = Announce(
+                kind="chat",
+                text=f"Staff {sender_name}: {text}",
+                data={"scope": "staff", "sender": sender_name, "sender_id": entity_id},
+            )
+            for recipient_id in list(self.clients):
+                if self._has_permission(recipient_id, "staff_chat"):
+                    await self._send_announce(recipient_id, announce)
 
         elif scope == "squad":
             squad = self.squads.squad_of(entity_id)
@@ -2096,8 +2899,21 @@ class Server:
         status hotkey needs their position wherever they are. Distant
         footsteps still attenuate to silence on the audio side; this
         widens what a client *knows*, not what it hears up close."""
-        visible = self.interest.visible_to(viewer)
-        squad = self.squads.squad_of(viewer.entity_id)
+        effective = viewer
+        spectated = self.spectating.get(viewer.entity_id)
+        if spectated is not None:
+            spectated_entity = self.world.entities.get(spectated)
+            if spectated_entity is not None:
+                # §5.4: spectating borrows the target's whole viewpoint
+                # -- interest radius, squad tracking, everything. An
+                # audio first-person view of someone else's fight.
+                effective = spectated_entity
+        visible = [
+            e
+            for e in self.interest.visible_to(effective)
+            if e.entity_id == viewer.entity_id or e.entity_id not in self.invisible
+        ]
+        squad = self.squads.squad_of(effective.entity_id)
         if squad is not None:
             known = {e.entity_id for e in visible}
             for member_id in squad.member_list():
@@ -2151,6 +2967,9 @@ class Server:
                     continue
                 visible = self._visible_entities(viewer)
                 visible_ids = {e.entity_id for e in visible}
+                anchor = self.world.entities.get(
+                    self.spectating.get(viewer.entity_id, viewer.entity_id), viewer
+                )
                 loot_piles = self.lootsim.piles.values() if self.lootsim is not None else ()
                 state = StateDelta(
                     entities=[e.to_state() for e in visible],
@@ -2158,18 +2977,18 @@ class Server:
                     smoke=[
                         c.state()
                         for c in self.smoke
-                        if get_2d_distance(viewer.x, viewer.y, c.x, c.y)
+                        if get_2d_distance(anchor.x, anchor.y, c.x, c.y)
                         <= self.interest.radius + c.radius
                     ],
                     vehicles=[
                         v.state()
                         for v in self.vehicles.vehicles.values()
-                        if get_2d_distance(viewer.x, viewer.y, v.x, v.y) <= self.interest.radius
+                        if get_2d_distance(anchor.x, anchor.y, v.x, v.y) <= self.interest.radius
                     ],
                     loot=[
                         p.state()
                         for p in loot_piles
-                        if get_2d_distance(viewer.x, viewer.y, p.x, p.y)
+                        if get_2d_distance(anchor.x, anchor.y, p.x, p.y)
                         <= self.interest.radius
                     ],
                 )
@@ -2181,13 +3000,28 @@ class Server:
         bound_port = server.sockets[0].getsockname()[1]
         log.info("listening on %s:%d, map %s", host, bound_port, self.world.map_data.name)
         self._tick_task = asyncio.create_task(self.tick_loop())
+        self._role_seed_task = asyncio.create_task(self._seed_staff_roles())
         return server
 
     async def stop(self, server: asyncio.Server) -> None:
         if self._tick_task is not None:
             self._tick_task.cancel()
+        if self._role_seed_task is not None:
+            self._role_seed_task.cancel()
         server.close()
         await server.wait_closed()
+
+    async def _seed_staff_roles(self) -> None:
+        """Upsert the shipped role catalog into Postgres (5.1). The file
+        is the source of truth; the DB only stores per-player role ids.
+        Best effort -- a database-less server still boots, everyone just
+        resolves to the default player role (fail-closed at login)."""
+        try:
+            async with async_session() as session:
+                await StaffRepo(session).seed_roles(self.content.roles.as_tuples())
+            log.info("staff roles seeded (%d roles)", len(self.content.roles.roles))
+        except Exception:  # noqa: BLE001 -- best effort; any failure means default roles
+            log.warning("staff role seed skipped (database unavailable)")
 
     async def run(self, host: str = HOST, port: int = PORT) -> None:
         server = await self.start(host, port)

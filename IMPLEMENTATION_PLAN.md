@@ -244,13 +244,13 @@ Pulled forward from CoD, since these are what make a persistent world worth retu
 
 | # | Task | Donor |
 |---|---|---|
-| 5.1 | **Granular role/permission model** in Postgres: roles table, permission flags, per-user overrides. This is a genuine *upgrade* over both references — ZHA uses flat `developer`/`hidden` booleans in a player row | new; ZHA `modules/core/zh_auth.py` for the ban/compban flows |
-| 5.2 | Moderation actions: kick, timed mute, warn, temp/perm ban, freeze, hardware-ID ban escalation | ZHA `modules/core/compban.py`, `zh_auth.py` |
-| 5.3 | Mandatory-reason audit log into `staff_actions` (already modelled) | README §8a |
-| 5.4 | Audio-accessible spectate: follow a player's audio perspective, or an omniscient staff mix | ZHA spectate paths in `zh_net_gameplay_*` |
-| 5.5 | Invisible staff mode, teleport-to/bring, staff-only chat channel | ZHA `hidden` flag + chat channels |
-| 5.6 | Player report queue with auto-attached recent context (last N kills/deaths/chat lines) | ZHA `ui/ticket_dialogs.py`, `net/telegram_ticket.py`, `server/tickets.dat` |
-| 5.7 | Ban appeals table + Admin+ review flow; rate-limits and confirmations on destructive actions | README §8a |
+| 5.1 | **Done.** roles table + 13 permission flags + per-user overrides, live-applied. **Granular role/permission model** in Postgres: roles table, permission flags, per-user overrides. This is a genuine *upgrade* over both references — ZHA uses flat `developer`/`hidden` booleans in a player row | new; ZHA `modules/core/zh_auth.py` for the ban/compban flows |
+| 5.2 | **Done.** kick/warn/timed mute/freeze/temp+perm ban with confirm. Moderation actions: kick, timed mute, warn, temp/perm ban, freeze, hardware-ID ban escalation | ZHA `modules/core/compban.py`, `zh_auth.py` |
+| 5.3 | **Done.** staff_actions audit, mandatory reasons, refusal on write failure. Mandatory-reason audit log into `staff_actions` (already modelled) | README §8a |
+| 5.4 | **Done.** spectate borrows the target's interest view. Audio-accessible spectate: follow a player's audio perspective, or an omniscient staff mix | ZHA spectate paths in `zh_net_gameplay_*` |
+| 5.5 | **Done.** invisible, goto/bring, staff chat channel. Invisible staff mode, teleport-to/bring, staff-only chat channel | ZHA `hidden` flag + chat channels |
+| 5.6 | **Done.** player reports with chat/kill context, 30s rate limit. Player report queue with auto-attached recent context (last N kills/deaths/chat lines) | ZHA `ui/ticket_dialogs.py`, `net/telegram_ticket.py`, `server/tickets.dat` |
+| 5.7 | **Done.** pre-auth appeals + Admin+ review, ban gate at login. Ban appeals table + Admin+ review flow; rate-limits and confirmations on destructive actions | README §8a |
 
 ### Phase 6 — Live-ops (README §8b)
 

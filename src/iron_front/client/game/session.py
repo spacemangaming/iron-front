@@ -224,6 +224,10 @@ class GameSession:
         """Snapshot from the server's "attachments" announce (Phase 4.5):
         the current weapon's menu rows."""
         self._attachment_select_index = 0
+        self.spectating = False
+        """True while the server has us borrowing another player's
+        viewpoint (§5.4); Escape then stops the spectate instead of
+        quitting, exactly as the server's announcement promises."""
         self.skill_state: dict | None = None
         """Snapshot from the server's "skills" announce (Phase 4.4):
         points + per-skill entries the Z menu browses locally."""
@@ -817,7 +821,20 @@ class GameSession:
             "skill_error",
             "attachment",
             "attachment_error",
+            "staff",
+            "staff_error",
+            "banned",
         ):
+            if announce.kind == "staff":
+                # Escape-to-stop-spectate needs client-side state: the
+                # server's "Spectating <name>. Escape to stop." / "Spectating
+                # stopped." announcements carry it.
+                if announce.text.startswith("Spectating ") and not announce.text.startswith(
+                    "Spectating stopped"
+                ):
+                    self.spectating = True
+                elif announce.text == "Spectating stopped.":
+                    self.spectating = False
             self._speak(announce.text, Priority.NORMAL)
         elif announce.kind == "attachments":
             self.attachment_state = announce.data or {}
@@ -874,6 +891,12 @@ class GameSession:
         action = self.keymap.action_for_key(key_name)
 
         if action is Action.MENU:
+            if self.spectating:
+                # The server told us "Escape to stop": while spectating,
+                # Escape ends the spectate instead of quitting the game.
+                self.spectating = False
+                self.send_intent(Intent(kind="staff", data={"action": "spectate", "stop": True}))
+                return
             self._running = False
             return
         if action is Action.WHERE_AM_I:
@@ -1043,9 +1066,128 @@ class GameSession:
         if lowered == "/sq" or lowered.startswith("/sq "):
             self._submit_squad_command(text[len("/sq") :].strip())
             return
+        if lowered.startswith("/st ") or lowered == "/st":
+            self._submit_staff_command(text[len("/st") :].strip())
+            return
         self.send_intent(
             Intent(kind="chat", data={"scope": "global", "channel": self.chat_channel, "text": text})
         )
+
+    def _submit_staff_command(self, rest: str) -> None:
+        """Staff tooling typed in the global box, /st <action> [args] --
+        one dispatcher instead of a command per key. The server holds
+        every permission; a non-staff player just hears "You don't have
+        that power.", so the client doesn't need to know who's staff."""
+        parts = rest.split()
+        command = parts[0].lower() if parts else ""
+        if command in ("kick", "warn", "mute", "freeze", "unfreeze", "goto", "bring", "report"):
+            if len(parts) < 2:
+                self._speak(f"Format: /st {command} player" + (" reason" if command in ("kick", "warn", "report") else ""))
+                return
+            data = {"action": {"goto": "teleport", "unfreeze": "freeze"}.get(command, command),
+                    "target": parts[1]}
+            if command in ("kick", "warn", "report"):
+                data["reason"] = rest.split(None, 2)[2] if len(parts) > 2 else ""
+            if command == "mute" and len(parts) > 2 and parts[2].isdigit():
+                data["minutes"] = int(parts[2])
+            if command == "freeze":
+                data["freeze"] = command != "unfreeze"
+            if command == "report":
+                data["reason"] = rest.split(None, 2)[2] if len(parts) > 2 else ""
+            self.send_intent(Intent(kind="staff", data=data))
+        elif command == "tempban":
+            if len(parts) < 3:
+                self._speak("Format: /st tempban player hours reason")
+                return
+            self.send_intent(
+                Intent(
+                    kind="staff",
+                    data={
+                        "action": "ban",
+                        "target": parts[1],
+                        "hours": int(parts[2]) if parts[2].isdigit() else parts[2],
+                        "reason": rest.split(None, 3)[3] if len(parts) > 3 else "",
+                    },
+                )
+            )
+        elif command == "ban":
+            if len(parts) < 2:
+                self._speak("Format: /st ban player reason")
+                return
+            self.send_intent(
+                Intent(
+                    kind="staff",
+                    data={
+                        "action": "ban",
+                        "target": parts[1],
+                        "reason": rest.split(None, 2)[2] if len(parts) > 2 else "",
+                        "confirm": rest.lower().endswith(" confirm"),
+                    },
+                )
+            )
+        elif command == "invisible":
+            self.send_intent(Intent(kind="staff", data={"action": "invisible"}))
+        elif command == "spectate" and parts[1:]:
+            self.send_intent(Intent(kind="staff", data={"action": "spectate", "target": parts[1]}))
+        elif command == "spectate":
+            self.send_intent(Intent(kind="staff", data={"action": "spectate", "stop": True}))
+        elif command == "staffchat" and rest[len(command) :].strip():
+            self.send_intent(
+                Intent(
+                    kind="chat",
+                    data={"scope": "staff", "text": rest[len("staffchat") :].strip()},
+                )
+            )
+        elif command == "setrole" and len(parts) > 2:
+            self.send_intent(
+                Intent(
+                    kind="staff",
+                    data={"action": "setrole", "target": parts[1], "role": parts[2]},
+                )
+            )
+        elif command == "setoverride" and len(parts) > 2:
+            # /st setoverride player permission [grant|revoke|clear]
+            mode = parts[3].lower() if len(parts) > 3 else "grant"
+            granted = {"grant": True, "revoke": False}.get(mode)
+            self.send_intent(
+                Intent(
+                    kind="staff",
+                    data={
+                        "action": "setoverride",
+                        "target": parts[1],
+                        "permission": parts[2],
+                        "granted": granted,
+                    },
+                )
+            )
+        elif command == "reports":
+            self.send_intent(Intent(kind="staff", data={"action": "reports"}))
+        elif command == "appeals":
+            self.send_intent(Intent(kind="staff", data={"action": "appeals"}))
+        elif command == "approve" and len(parts) > 1:
+            self.send_intent(
+                Intent(
+                    kind="staff",
+                    data={"action": "decide_appeal", "id": parts[1], "approve": True},
+                )
+            )
+        elif command == "deny" and len(parts) > 1:
+            self.send_intent(
+                Intent(
+                    kind="staff",
+                    data={"action": "decide_appeal", "id": parts[1], "approve": False},
+                )
+            )
+        else:
+            self._speak(
+                "Staff commands: /st kick player reason, /st warn player reason, "
+                "/st mute player minutes, /st freeze or unfreeze player, "
+                "/st ban player reason confirm, /st tempban player hours reason, "
+                "/st goto or bring player, /st invisible, /st spectate player, "
+                "/st staffchat text, /st report player reason, /st reports, "
+                "/st appeals, /st approve or deny appeal-id, "
+                "/st setrole player role, /st setoverride player permission grant, revoke or clear."
+            )
 
     def _submit_squad_command(self, rest: str) -> None:
         """The /sq commands typed in the global box drive squad

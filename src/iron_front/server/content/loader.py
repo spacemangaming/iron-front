@@ -23,6 +23,7 @@ from iron_front.common.mapformat import MapData, parse_map_file
 from iron_front.common.ranks import Rank, RankLadder
 from iron_front.server.combat.weapon import WeaponConfig, weapon_config_from_dict
 from iron_front.server.skills import EFFECTS, SkillDef, SkillsConfig
+from iron_front.server.staff import RolesConfig, role_from_json
 from iron_front.server.vehicle import VehicleConfig, vehicle_config_from_dict
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -933,6 +934,10 @@ class ContentRegistry:
         """Weapon-attachment catalog (Phase 4.5), or empty when
         content/attachments.json is absent -- no attachment exists to
         buy, and the attachment menu says so."""
+        self.roles: RolesConfig = RolesConfig(roles={})
+        """Staff role catalog (Phase 5.1). Never None: an absent file is
+        the "player only" default (empty role set plus the required
+        player role is rejected at load, so a real catalog ships)."""
         self.errors: list[str] = []
         self._map_cache: dict[str, MapData] = {}
 
@@ -963,6 +968,7 @@ class ContentRegistry:
         # Skills load after ranks: unlock_rank names a rung on the ladder.
         skills, skills_errors = self._load_skills(ranks)
         attachments, attachment_errors = self._load_attachments(set(weapons))
+        roles, roles_errors = self._load_roles()
         errors = (
             weapon_errors
             + vehicle_errors
@@ -970,6 +976,7 @@ class ContentRegistry:
             + loadout_errors
             + skills_errors
             + attachment_errors
+            + roles_errors
         )
 
         if errors and strict:
@@ -984,6 +991,7 @@ class ContentRegistry:
         self.loot = loot
         self.skills = skills
         self.attachments = attachments
+        self.roles = roles
         self.errors = errors
         self._map_cache.clear()
         return errors
@@ -1001,6 +1009,32 @@ class ContentRegistry:
         loadouts = _load_loadouts(self.content_dir / "loadouts.json", weapons, errors)
         loot = _load_loot(self.content_dir / "loot.json", weapons, errors)
         return loadouts, loot, errors
+
+    def _load_roles(self) -> tuple[RolesConfig, list[str]]:
+        """content/staff_roles.json (Phase 5.1). A missing file is the
+        safest possible default -- everyone a plain player, nobody staff
+        -- so it's optional like the rest of content/; a *present* file
+        must still define the 'player' role and only known flags."""
+        path = self.content_dir / "staff_roles.json"
+        if not path.is_file():
+            from iron_front.server.staff import RoleDef
+
+            return RolesConfig(
+                roles={
+                    "player": RoleDef(
+                        id="player", name="Player", level=0, permissions=frozenset()
+                    )
+                }
+            ), []
+        data, read_errors = _read_json(path)
+        errors = list(read_errors)
+        if data is None:
+            return RolesConfig(roles={}), errors
+        roles, validation = role_from_json(data)
+        errors.extend(validation)
+        if errors:
+            return RolesConfig(roles={}), errors
+        return roles, []
 
     def _load_attachments(
         self, weapons: dict[str, WeaponConfig]

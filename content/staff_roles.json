@@ -1,0 +1,62 @@
+{
+  "roles": [
+    {
+      "id": "player",
+      "name": "Player",
+      "level": 0,
+      "permissions": []
+    },
+    {
+      "id": "moderator",
+      "name": "Moderator",
+      "level": 10,
+      "permissions": [
+        "kick",
+        "mute",
+        "warn",
+        "freeze",
+        "spectate",
+        "reports_view"
+      ]
+    },
+    {
+      "id": "admin",
+      "name": "Admin",
+      "level": 20,
+      "permissions": [
+        "kick",
+        "mute",
+        "warn",
+        "freeze",
+        "spectate",
+        "reports_view",
+        "ban",
+        "temp_ban",
+        "teleport",
+        "invisible",
+        "staff_chat",
+        "appeals_review"
+      ]
+    },
+    {
+      "id": "owner",
+      "name": "Owner",
+      "level": 30,
+      "permissions": [
+        "kick",
+        "mute",
+        "warn",
+        "freeze",
+        "spectate",
+        "reports_view",
+        "ban",
+        "temp_ban",
+        "teleport",
+        "invisible",
+        "staff_chat",
+        "appeals_review",
+        "roles_manage"
+      ]
+    }
+  ]
+}

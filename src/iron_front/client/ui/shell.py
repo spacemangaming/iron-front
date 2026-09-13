@@ -71,6 +71,20 @@ async def authenticate(
     return reader, writer, channel, response
 
 
+async def send_appeal(
+    reader: Any, writer: Any, channel: SecureChannel, username: str, text: str
+) -> Announce:
+    """File a ban appeal on an already-open (post-"banned") connection --
+    the server's pre-auth loop answers with a staff/staff_error announce
+    and keeps reading (§5.7: banned players can't log in to appeal)."""
+    await send_secure_message(
+        writer, Intent(kind="appeal", data={"username": username, "text": text}), channel
+    )
+    response = await read_secure_message(reader, channel)
+    assert isinstance(response, Announce)
+    return response
+
+
 LoginSuccessCallback = Callable[[Any, Any, SecureChannel, int, float, float, float], None]
 """Called with (reader, writer, channel, entity_id, x, y, z) once a
 login/register succeeds and the caller (main()) should take over -- e.g.
@@ -185,6 +199,7 @@ if WX_AVAILABLE:
             2026-08-21: RuntimeError, wrapped C/C++ object ... deleted)."""
 
             panel = wx.Panel(self)
+            self.panel = panel
             sizer = wx.BoxSizer(wx.VERTICAL)
 
             username_label = wx.StaticText(panel, label="&Username")
@@ -210,9 +225,23 @@ if WX_AVAILABLE:
             panel.SetSizer(sizer)
             self.Fit()
 
+            # §5.7 appeal controls -- hidden until a "banned" response
+            # reveals them (a visible dead-end box would be a trap for
+            # everyone who *isn't* banned).
+            self.appeal_label = wx.StaticText(panel, label="&Appeal text")
+            self.appeal_ctrl = wx.TextCtrl(panel, style=wx.TE_MULTILINE)
+            self.appeal_button = wx.Button(panel, label="&Send Appeal")
+            self.appeal_label.Hide()
+            self.appeal_ctrl.Hide()
+            self.appeal_button.Hide()
+            self.appeal_button.Bind(wx.EVT_BUTTON, lambda evt: self._send_appeal())
+
             self.login_button.Bind(wx.EVT_BUTTON, lambda evt: self._submit("login"))
             self.register_button.Bind(wx.EVT_BUTTON, lambda evt: self._submit("register"))
             self.back_button.Bind(wx.EVT_BUTTON, lambda evt: self._back_to_main_menu())
+
+            for widget in (self.appeal_label, self.appeal_ctrl, self.appeal_button):
+                sizer.Add(widget, 0, wx.ALL | wx.EXPAND, 5)
 
             self.username_ctrl.SetFocus()
 
@@ -254,6 +283,12 @@ if WX_AVAILABLE:
                     f"Login failed: {response.text}", f"Login failed: {response.text}"
                 )
                 return
+            if isinstance(response, Announce) and response.kind == "banned":
+                # §5.7: the ban is spoken with its reason and the appeal
+                # controls appear right here -- the server keeps this
+                # connection open so the appeal goes out on it.
+                self._show_banned(response)
+                return
             if isinstance(response, Announce) and response.kind == "welcome":
                 self.reader, self.writer, self.channel = reader, writer, channel
                 self._set_status("Connected.")
@@ -270,6 +305,53 @@ if WX_AVAILABLE:
                     )
                 return
             self._request_failed("Unexpected server response.", None)
+
+        def _show_banned(self, response: Announce) -> None:
+            self._pending = False
+            self.login_button.Disable()
+            self.register_button.Disable()
+            self.back_button.Enable()
+            self._set_status(response.text)
+            self._speak(response.text)
+            self.appeal_label.Show()
+            self.appeal_ctrl.Show()
+            self.appeal_button.Show()
+            self.panel.Layout()
+            self.Fit()
+            self.appeal_ctrl.SetFocus()
+
+        def _send_appeal(self) -> None:
+            if self._pending or self.channel is None:
+                return
+            text = self.appeal_ctrl.GetValue().strip()
+            if len(text) < 10:
+                self._speak("An appeal needs at least 10 characters of text.")
+                return
+            self._pending = True
+            self.appeal_button.Disable()
+            self._speak("Sending appeal...")
+            future = self.network.submit(
+                send_appeal(
+                    self.reader,
+                    self.writer,
+                    self.channel,
+                    self.username_ctrl.GetValue().strip(),
+                    text,
+                )
+            )
+            future.add_done_callback(lambda f: wx.CallAfter(self._on_appeal_done, f))
+
+        def _on_appeal_done(self, future: asyncio.Future) -> None:
+            self._pending = False
+            self.appeal_button.Enable()
+            try:
+                response = future.result()
+            except OSError as exc:
+                self._speak(f"Appeal failed: {exc}")
+                self._set_status(f"Appeal failed: {exc}")
+                return
+            self._set_status(response.text)
+            self._speak(response.text)
 
         def _request_failed(self, status_text: str, speech_text: str | None) -> None:
             self._pending = False
