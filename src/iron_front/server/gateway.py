@@ -156,12 +156,11 @@ async def serve_cluster(host: str = "127.0.0.1", port: int = 8765, regions: int 
     not rewriting them."""
     hub = IpcHub()
     hub_port = await hub.start("127.0.0.1", 0)
-    grid = RegionGrid(
-        240.0, 240.0, cols=regions
-    )  # TODO: real map extents from the loaded map
     auth_server = Server()
+    map_data = auth_server.world.map_data
+    grid = RegionGrid(max(map_data.maxx, 1.0), max(map_data.maxy, 1.0), cols=regions)
     workers = [
-        ZoneWorker(worker_name_for_region(region_id), region_id, grid)
+        ZoneWorker(worker_name_for_region(region_id), region_id, grid, Server())
         for region_id in range(regions)
     ]
     gateway = Gateway(auth_server, grid, hub, workers)

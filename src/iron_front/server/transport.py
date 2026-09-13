@@ -42,7 +42,7 @@ class SecureTcpConnection(Connection):
         self._closed = False
 
     async def send(self, message) -> None:
-        from iron_front.common.protocol import send_secure_message
+        from iron_front.common.crypto import send_secure_message
 
         if self._closed:
             return

@@ -318,6 +318,19 @@ class Server:
 
             username = message.data.get("username", "")
             password = message.data.get("password", "")
+            if (
+                message.kind == "login"
+                and os.environ.get("IRON_FRONT_LOADTEST_AUTH") == "1"
+                and username.startswith("lt-")
+            ):
+                # Synthetic sessions for tools/loadtest.py: no password
+                # check, no rows, deterministic id so a reconnecting
+                # bot keeps its identity. Off unless the operator says
+                # so -- never a silent fallback.
+                return (
+                    uuid.uuid5(uuid.NAMESPACE_URL, f"loadtest:{username}"),
+                    str(username),
+                )
             async with async_session() as session:
                 repo = PlayerRepo(session)
                 if message.kind == "register":
