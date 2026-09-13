@@ -584,7 +584,7 @@ class TestKeydownHandling:
         assert session.network.submitted == []
 
     def test_unbound_key_does_nothing(self, session):
-        session.handle_keydown(pygame.K_z)
+        session.handle_keydown(pygame.K_o)
         assert session.network.submitted == []
         session.speech.output.assert_not_called()
 
@@ -1497,3 +1497,93 @@ def test_picked_up_pile_stops_announcing(session):
     # the pile never re-entered view between deltas... it did: absent then
     # present again means re-cue. Assert it re-announced (player came back).
     assert any("Supplies nearby" in c[0][0] for c in session.speech.output.call_args_list)
+
+
+# --- skill menu (Phase 4.4) -----------------------------------------------------
+
+
+SKILL_SNAPSHOT = {
+    "points": 4,
+    "skills": [
+        {
+            "id": "quick_reload",
+            "name": "Quick Reload",
+            "level": 1,
+            "max_level": 3,
+            "next_cost": 3,
+            "unlock_rank": "Private",
+            "unlocked": True,
+            "active": False,
+            "owned": True,
+            "cooldown_left_ms": 0.0,
+            "description": "Reloads 15 percent faster per level.",
+        },
+        {
+            "id": "sprint_burst",
+            "name": "Sprint Burst",
+            "level": 1,
+            "max_level": 1,
+            "next_cost": None,
+            "unlock_rank": "Sergeant",
+            "unlocked": True,
+            "active": True,
+            "owned": True,
+            "cooldown_left_ms": 42000.0,
+            "description": "Activated: +50 percent sprint speed for 10 seconds.",
+        },
+    ],
+}
+
+
+def test_z_opens_the_menu_from_the_server_snapshot(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_z)
+    assert session.chat_mode is ChatMode.SKILL_SELECT
+    sent = session.send_intent.call_args[0][0]
+    assert sent.kind == "skill" and sent.data == {"action": "list"}
+
+
+def test_snapshot_announce_opens_and_speaks_the_prompt(session):
+    session.handle_keydown(pygame.K_z)
+    session.speech.output.reset_mock()
+    session.process_message(Announce(kind="skills", text="4 skill points available.", data=SKILL_SNAPSHOT))
+    spoken = session.speech.output.call_args[0][0]
+    assert "Skill tree" in spoken
+    assert "Quick Reload, level 1 of 3" in spoken
+    assert "Next level costs 3" in spoken
+
+
+def test_skill_menu_browse_and_buy(session):
+    session.skill_state = SKILL_SNAPSHOT
+    session.chat_mode = ChatMode.SKILL_SELECT
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_DOWN)  # to Sprint Burst
+    assert "Sprint Burst" in session.speech.output.call_args[0][0]
+    assert "Ready in 42 seconds" in session.speech.output.call_args[0][0]
+    session.handle_keydown(pygame.K_RETURN)  # owned active -> use
+    sent = session.send_intent.call_args[0][0]
+    assert sent.data == {"action": "use", "name": "sprint_burst"}
+    session.handle_keydown(pygame.K_UP)  # back to Quick Reload
+    session.handle_keydown(pygame.K_RETURN)  # not active -> buy
+    sent = session.send_intent.call_args[0][0]
+    assert sent.data == {"action": "buy", "name": "quick_reload"}
+
+
+def test_skill_menu_escape_closes(session):
+    session.skill_state = SKILL_SNAPSHOT
+    session.chat_mode = ChatMode.SKILL_SELECT
+    session.handle_keydown(pygame.K_ESCAPE)
+    assert session.chat_mode is ChatMode.NONE
+
+
+def test_skill_error_closes_an_open_menu(session):
+    session.skill_state = SKILL_SNAPSHOT
+    session.chat_mode = ChatMode.SKILL_SELECT
+    session.process_message(Announce(kind="skill_error", text="This server has no skill tree."))
+    assert session.chat_mode is ChatMode.NONE
+    assert "no skill tree" in session.speech.output.call_args[0][0]
+
+
+def test_skill_announce_when_menu_closed_speaks_summary(session):
+    session.process_message(Announce(kind="skill", text="Quick Reload is now level 2 of 3."))
+    assert "level 2 of 3" in session.speech.output.call_args[0][0]

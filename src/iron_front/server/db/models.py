@@ -32,6 +32,9 @@ class Player(Base):
     stats: Mapped[PlayerStats | None] = relationship(
         back_populates="player", uselist=False, cascade="all, delete-orphan"
     )
+    skills: Mapped[list[PlayerSkill]] = relationship(
+        back_populates="player", cascade="all, delete-orphan"
+    )
     inventory_items: Mapped[list[InventoryItem]] = relationship(
         back_populates="player", cascade="all, delete-orphan"
     )
@@ -56,6 +59,21 @@ class PlayerStats(Base):
     anyone; per-game standing is what kills/deaths are for."""
 
     player: Mapped[Player] = relationship(back_populates="stats")
+
+
+class PlayerSkill(Base):
+    __tablename__ = "player_skills"
+
+    player_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("players.id"), primary_key=True
+    )
+    skill_id: Mapped[str] = mapped_column(primary_key=True)
+    """Content key from content/skills.json -- data, not a normalized FK
+    (the same rule as inventory.item_key)."""
+    level: Mapped[int] = mapped_column(default=0)
+    acquired_at: Mapped[datetime.datetime] = mapped_column(server_default=func.now())
+
+    player: Mapped[Player] = relationship(back_populates="skills")
 
 
 class InventoryItem(Base):

@@ -121,6 +121,7 @@ class ChatMode(StrEnum):
     CHANNEL_SELECT = "channel_select"
     WEAPON_SELECT = "weapon_select"
     LOADOUT_SELECT = "loadout_select"
+    SKILL_SELECT = "skill_select"
 
 
 _CHAT_SCOPE_SOUNDS: dict[str, str] = {
@@ -212,6 +213,10 @@ class GameSession:
         self.vehicle_registry: dict[str, VehicleConfig] = vehicle_registry or {}
         self.loadouts: dict[str, Loadout] = loadouts or {}
         self.language = language_table or IDENTITY
+        self.skill_state: dict | None = None
+        """Snapshot from the server's "skills" announce (Phase 4.4):
+        points + per-skill entries the Z menu browses locally."""
+        self._skill_select_index = 0
         self._loadout_select_index = 0
         self._seen_loot: set[int] = set()
         """Loot pile ids already spoken for on this contiguous sighting
@@ -746,6 +751,11 @@ class GameSession:
         elif announce.kind == "chat_error":
             self._play_ui_one_shot(CHAT_ERROR_SOUND, "chat_error")
             self._speak(announce.text, Priority.NORMAL)
+        elif announce.kind == "skill_error" and self.chat_mode is ChatMode.SKILL_SELECT:
+            # A refusal while the menu is open (tree off, unknown skill)
+            # closes it -- a menu with nothing to select is a trap.
+            self.chat_mode = ChatMode.NONE
+            self._speak(announce.text, Priority.NORMAL)
         elif announce.kind in (
             "auth_error",
             "online_players",
@@ -758,8 +768,16 @@ class GameSession:
             "squad_status",
             "loadout",
             "inventory",
+            "skill",
+            "skill_error",
         ):
             self._speak(announce.text, Priority.NORMAL)
+        elif announce.kind == "skills":
+            self.skill_state = announce.data or {}
+            if self.chat_mode is ChatMode.SKILL_SELECT:
+                self._speak_skill_row(prompt=True)
+            else:
+                self._speak(announce.text, Priority.NORMAL)
         elif announce.kind == "pong":
             sent_at = announce.data.get("sent_at")
             if sent_at is None:
@@ -782,6 +800,9 @@ class GameSession:
             return
         if self.chat_mode is ChatMode.LOADOUT_SELECT:
             self._handle_loadout_select_key(pg_key)
+            return
+        if self.chat_mode is ChatMode.SKILL_SELECT:
+            self._handle_skill_select_key(pg_key)
             return
         if self.chat_mode is not ChatMode.NONE:
             self._handle_compose_key(pg_key)
@@ -852,6 +873,9 @@ class GameSession:
             return
         if action is Action.INVENTORY:
             self.send_intent(Intent(kind="inventory"))
+            return
+        if action is Action.SKILLS:
+            self._open_skill_menu()
             return
         if action is Action.THROW:
             self._handle_throw_key()
@@ -1137,6 +1161,71 @@ class GameSession:
         elif pg_key == pygame.K_DOWN:
             self._loadout_select_index = (self._loadout_select_index + 1) % len(preset_ids)
             self._speak(self._loadout_label(preset_ids[self._loadout_select_index]))
+
+    # -- skill menu (Phase 4.4) -----------------------------------------
+
+    def _open_skill_menu(self) -> None:
+        # Open immediately (input captured during the round trip); the
+        # server's snapshot announce speaks the prompt, or a skill_error
+        # closes the menu with the reason.
+        self.chat_mode = ChatMode.SKILL_SELECT
+        self.send_intent(Intent(kind="skill", data={"action": "list"}))
+
+    def _skill_entries(self) -> list[dict]:
+        if not self.skill_state:
+            return []
+        return self.skill_state.get("skills", [])
+
+    def _speak_skill_row(self, prompt: bool = False) -> None:
+        entries = self._skill_entries()
+        if not entries:
+            self._speak("No skills available.")
+            return
+        entry = entries[self._skill_select_index % len(entries)]
+        parts = []
+        if prompt:
+            points = self.skill_state.get("points", 0)
+            parts.append(
+                "Skill tree. Arrows to browse, Enter to buy or activate, Escape to close."
+            )
+        parts.append(f"{entry['name']}, level {entry['level']} of {entry['max_level']}.")
+        parts.append(entry["description"])
+        if entry["next_cost"] is not None:
+            points = self.skill_state.get("points", 0)
+            parts.append(
+                f"Next level costs {entry['next_cost']}. You have {points} skill points."
+            )
+        else:
+            parts.append("Fully mastered.")
+        if not entry["unlocked"]:
+            parts.append(f"Unlocks at rank {entry['unlock_rank']}.")
+        if entry["active"] and entry["cooldown_left_ms"] > 0:
+            parts.append(f"Ready in {entry['cooldown_left_ms'] / 1000:.0f} seconds.")
+        self._speak(" ".join(str(p) for p in parts))
+
+    def _handle_skill_select_key(self, pg_key: int) -> None:
+        entries = self._skill_entries()
+        if pg_key == pygame.K_ESCAPE:
+            self.chat_mode = ChatMode.NONE
+            self._speak("Cancelled.")
+        elif not entries:
+            self.chat_mode = ChatMode.NONE
+            self._speak("No skills available.")
+        elif pg_key == pygame.K_UP:
+            self._skill_select_index = (self._skill_select_index - 1) % len(entries)
+            self._speak_skill_row()
+        elif pg_key == pygame.K_DOWN:
+            self._skill_select_index = (self._skill_select_index + 1) % len(entries)
+            self._speak_skill_row()
+        elif pg_key == pygame.K_RETURN:
+            entry = entries[self._skill_select_index % len(entries)]
+            # Context-dependent Enter: an owned active skill activates,
+            # everything else buys the next level. The server's answer
+            # (skill / skill_error announce) says what happened.
+            if entry["active"] and entry["owned"]:
+                self.send_intent(Intent(kind="skill", data={"action": "use", "name": entry["id"]}))
+            else:
+                self.send_intent(Intent(kind="skill", data={"action": "buy", "name": entry["id"]}))
 
     # -- main loop ------------------------------------------------------
 

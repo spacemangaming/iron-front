@@ -72,7 +72,7 @@ def test_key_name_for_event_modifier_key():
 
 
 def test_key_name_for_event_unbound_key_is_none():
-    assert key_name_for_event(pygame.K_z) is None
+    assert key_name_for_event(pygame.K_o) is None
 
 
 def test_all_default_bindings_have_a_pygame_mapping():
@@ -108,3 +108,7 @@ def test_squad_keys_map():
 def test_loadout_and_inventory_keys_map():
     assert key_name_for_event(pygame.K_l) == "l"
     assert key_name_for_event(pygame.K_i) == "i"
+
+
+def test_skill_menu_key_maps():
+    assert key_name_for_event(pygame.K_z) == "z"

@@ -1,0 +1,48 @@
+{
+  "points_per_xp": 500,
+  "skills": {
+    "quick_reload": {
+      "display_name": "Quick Reload",
+      "max_level": 3,
+      "unlock_rank": "Private",
+      "cost": [2, 3, 4],
+      "effect": "reload",
+      "magnitude": 0.15
+    },
+    "steady_aim": {
+      "display_name": "Steady Aim",
+      "max_level": 3,
+      "unlock_rank": "Recruit",
+      "cost": [2, 3, 4],
+      "effect": "spread",
+      "magnitude": 0.1
+    },
+    "sprint_endurance": {
+      "display_name": "Sprint Endurance",
+      "max_level": 3,
+      "unlock_rank": "Corporal",
+      "cost": [2, 3, 4],
+      "effect": "sprint",
+      "magnitude": 0.1
+    },
+    "grenade_knowledge": {
+      "display_name": "Grenade Knowledge",
+      "max_level": 2,
+      "unlock_rank": "Private",
+      "cost": [3, 5],
+      "effect": "throw_count",
+      "magnitude": 1
+    },
+    "sprint_burst": {
+      "display_name": "Sprint Burst",
+      "max_level": 1,
+      "unlock_rank": "Sergeant",
+      "cost": [4],
+      "effect": "sprint",
+      "magnitude": 0.5,
+      "active": true,
+      "cooldown_ms": 60000,
+      "duration_ms": 10000
+    }
+  }
+}

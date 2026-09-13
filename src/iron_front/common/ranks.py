@@ -46,6 +46,20 @@ class RankLadder:
         index = max(0, bisect_right(self._thresholds, xp) - 1)
         return self._ranks[index]
 
+    def rank_index_for(self, xp: int) -> int:
+        """The rank's zero-based rung (Phase 4.4) -- skills gate on "how
+        far up the ladder" rather than re-deriving it from names."""
+        return max(0, bisect_right(self._thresholds, xp) - 1)
+
+    def index_of_rank(self, name: str) -> int | None:
+        """A rank name's rung, or None for an unknown name (content
+        validation's job to catch, not a runtime crash)."""
+        for index, rank in enumerate(self._ranks):
+            if rank.name == name:
+                return index
+        return None
+
+
     def next_rank(self, xp: int) -> Rank | None:
         """The next rank above `xp`'s, or None once the ladder is topped
         out -- callers decide what "no next rank" sounds like."""

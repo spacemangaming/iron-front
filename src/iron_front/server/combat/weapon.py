@@ -197,11 +197,17 @@ class WeaponState:
             self.ammo = self.config.mag_size or 0
             self.reload_ends_at = None
 
-    def start_reload(self, now: float | None = None) -> bool:
+    def start_reload(
+        self, now: float | None = None, speed_multiplier: float = 1.0
+    ) -> bool:
+        """`speed_multiplier` (Phase 4.4) shortens the reload -- a Quick
+        Reload skill level. Clamped inside the skill math; here it's just
+        applied, and the completion tick needs no change because it reads
+        the same reload_ends_at."""
         if self.infinite_ammo or self.reloading:
             return False
         now = now if now is not None else time.monotonic()
-        reload_time = self.config.reload_time or 0
+        reload_time = (self.config.reload_time or 0) * max(speed_multiplier, 1e-6)
         self.reload_ends_at = now + reload_time / 1000.0
         return True
 

@@ -11,6 +11,7 @@ anti-cheat sanity check) and a full world snapshot plus discrete events
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import os
 import random
@@ -47,12 +48,22 @@ from iron_front.server.content.loader import (
 )
 from iron_front.server.db.repo.players import PlayerRepo, UsernameTakenError
 from iron_front.server.db.repo.sessions import SessionRepo
+from iron_front.server.db.repo.skills import PlayerSkillRepo
 from iron_front.server.db.repo.stats import StatsRepo
 from iron_front.server.db.session import async_session
 from iron_front.server.entity import Entity, EntityState, World
 from iron_front.server.interest import InterestGrid
 from iron_front.server.inventory import Inventory
 from iron_front.server.loot import LootPile, LootSim
+from iron_front.server.skills import (
+    SkillsConfig,
+    SkillSet,
+    activate,
+    additive_bonus,
+    effect_description,
+    passive_multiplier,
+    points_available,
+)
 from iron_front.server.squads import LeaveOutcome, SquadError, SquadManager
 from iron_front.server.vehicle import VehicleSim
 
@@ -114,6 +125,10 @@ class Server:
         # roster open, so there's nothing here to own or unlock.
         self.inventories: dict[int, Inventory] = {}
         self.loadout_of: dict[int, str] = {}
+        self.skill_sets: dict[int, SkillSet] = {}
+        """Per-connection skill cache (Phase 4.4), seeded from Postgres at
+        login like the 4.1 stat caches -- purchases are durable, cooldowns
+        are not (they die with the session, honestly)."""
         self.lootsim: LootSim | None = None
         if self.content.loot is not None:
             self.lootsim = LootSim(self.content.loot, self._loot_spawn_position)
@@ -153,6 +168,16 @@ class Server:
             }
         else:
             starting = {}
+        # Grenade Knowledge (Phase 4.4): each level adds to every seeded
+        # throwable -- a bonus you can hear in your own inventory readout.
+        throw_bonus = int(self._skill_bonus(entity_id, "throw_count"))
+        if throw_bonus and starting:
+            starting = {
+                item: count + throw_bonus
+                for item, count in starting.items()
+                if self.content.weapons.get(item) is not None
+                and self.content.weapons[item].category == "throwable"
+            }
         inventory.reseed(starting)
 
     def _loot_spawn_position(self) -> tuple[float, float, float] | None:
@@ -246,6 +271,7 @@ class Server:
         self.clients[entity.entity_id] = (writer, channel)
         self.chat_channels[entity.entity_id] = DEFAULT_CHANNEL
         await self._seed_session_stats(entity.entity_id, player_id)
+        await self._seed_session_skills(entity.entity_id, player_id)
         log.info("player %s connected from %s as entity %d", player_id, peer, entity.entity_id)
         current_xp = self.player_xp.get(entity.entity_id, 0)
         await send_secure_message(
@@ -314,6 +340,7 @@ class Server:
         self.player_xp.pop(entity_id, None)
         self.inventories.pop(entity_id, None)
         self.loadout_of.pop(entity_id, None)
+        self.skill_sets.pop(entity_id, None)
 
     async def _seed_session_stats(self, entity_id: int, player_id: uuid.UUID) -> None:
         """Load persisted totals into the per-connection caches. A DB
@@ -366,11 +393,13 @@ class Server:
                         dz=intent.data.get("dz", 0.0),
                     )
                 return
+            sprint_mult = self._skill_multiplier(entity_id, "sprint")
             result = self.world.apply_move(
                 entity_id,
                 intent.data.get("dx", 0.0),
                 intent.data.get("dy", 0.0),
                 sprint=bool(intent.data.get("sprint", False)),
+                sprint_budget_multiplier=sprint_mult,
             )
             if result.footstep and result.tiletype is not None:
                 self._pending_events.append(
@@ -422,6 +451,8 @@ class Server:
             await self._handle_loadout(entity_id, intent)
         elif intent.kind == "inventory":
             await self._handle_inventory_readout(entity_id)
+        elif intent.kind == "skill":
+            await self._handle_skill(entity_id, intent)
         elif intent.kind == "online_players":
             await self._handle_online_players(entity_id)
         elif intent.kind == "server_uptime":
@@ -531,7 +562,12 @@ class Server:
             return
 
         # HITSCAN and MELEE both resolve instantly; only their range,
-        # spread and sound differ, and those are config.
+        # spread and sound differ, and those are config -- plus any aim
+        # skill (Phase 4.4), which tightens the cone by replacing the
+        # config for this one resolve.
+        spread_mult = self._skill_multiplier(entity_id, "spread")
+        if spread_mult != 1.0:
+            config = dataclasses.replace(config, spread=config.spread * spread_mult)
         target, damage = resolve_hitscan(
             shooter,
             list(self.world.entities.values()),
@@ -599,14 +635,15 @@ class Server:
         weapon_state = self.weapon_states.get(entity_id)
         if shooter is None or weapon_state is None or shooter.state is not EntityState.ALIVE:
             return
-        if not weapon_state.start_reload():
+        reload_mult = self._skill_multiplier(entity_id, "reload")
+        if not weapon_state.start_reload(speed_multiplier=reload_mult):
             return
         self._pending_events.append(
             {
                 "type": "reload_started",
                 "entity_id": entity_id,
                 "weapon_id": weapon_state.config.weapon_id,
-                "duration_ms": weapon_state.config.reload_time or 0,
+                "duration_ms": (weapon_state.config.reload_time or 0) * reload_mult,
                 # Positioned so other players hear *where* someone is
                 # reloading -- it says both where they are and that
                 # they're briefly harmless.
@@ -776,6 +813,219 @@ class Server:
         if config is not None and config.display_name:
             return config.display_name
         return weapon_id
+
+    # -- skills (Phase 4.4) --------------------------------------------
+
+    def _skills_config(self) -> SkillsConfig | None:
+        return self.content.skills
+
+    async def _seed_session_skills(self, entity_id: int, player_id: uuid.UUID) -> None:
+        """Load purchased levels into the per-connection cache. A DB
+        hiccup must not block spawning -- the tree just reads unspent
+        until the next login (purchases are refused without the DB, so
+        nothing can drift in between)."""
+        levels: dict[str, int] = {}
+        try:
+            async with async_session() as session:
+                levels = await PlayerSkillRepo(session).levels_for(player_id)
+        except Exception:
+            log.exception("could not load skills for entity %d", entity_id)
+        self.skill_sets[entity_id] = SkillSet(levels=levels)
+
+    def _skill_set(self, entity_id: int) -> SkillSet:
+        return self.skill_sets.setdefault(entity_id, SkillSet())
+
+    def _skill_points(self, entity_id: int) -> int:
+        config = self._skills_config()
+        if config is None:
+            return 0
+        return points_available(
+            self.player_xp.get(entity_id, 0), config, self._skill_set(entity_id)
+        )
+
+    def _skill_rank_index(self, entity_id: int) -> int:
+        if self.rank_ladder is None:
+            return 0
+        return self.rank_ladder.rank_index_for(self.player_xp.get(entity_id, 0))
+
+    async def _handle_skill(self, entity_id: int, intent: Intent) -> None:
+        config = self._skills_config()
+        if config is None:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="skill_error", text="This server has no skill tree."),
+            )
+            return
+        action = str(intent.data.get("action", "list"))
+        if action == "list":
+            await self._announce_skill_state(entity_id)
+            return
+        skill_id = str(intent.data.get("name", ""))
+        skill = config.skills.get(skill_id)
+        if skill is None:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="skill_error", text=f"Unknown skill '{skill_id}'."),
+            )
+            return
+        if action == "buy":
+            await self._handle_skill_buy(entity_id, config, skill)
+        elif action == "use":
+            await self._handle_skill_use(entity_id, config, skill)
+
+    async def _handle_skill_buy(self, entity_id: int, config: SkillsConfig, skill) -> None:
+        assert self.rank_ladder is not None  # validated: unlock ranks exist
+        set_ = self._skill_set(entity_id)
+        current = set_.level(skill.id)
+        if current >= skill.max_level:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="skill_error", text=f"{skill.display_name} is fully mastered."),
+            )
+            return
+        unlock_index = self.rank_ladder.index_of_rank(skill.unlock_rank)
+        if self._skill_rank_index(entity_id) < (unlock_index or 0):
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="skill_error",
+                    text=f"{skill.display_name} unlocks at rank {skill.unlock_rank}.",
+                ),
+            )
+            return
+        next_cost = skill.costs[current]
+        points = self._skill_points(entity_id)
+        if points < next_cost:
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="skill_error",
+                    text=(
+                        f"Not enough skill points for {skill.display_name}: "
+                        f"need {next_cost}, have {points}."
+                    ),
+                ),
+            )
+            return
+        entity = self.world.entities.get(entity_id)
+        if entity is None or entity.player_id is None:
+            return
+        if not await self._persist_skill_level(entity.player_id, skill.id, current + 1):
+            await self._send_announce(
+                entity_id,
+                Announce(kind="skill_error", text="Skills are unavailable right now."),
+            )
+            return
+        set_.levels[skill.id] = current + 1
+        await self._send_announce(
+            entity_id,
+            Announce(
+                kind="skill",
+                text=(
+                    f"{skill.display_name} is now level {current + 1} of {skill.max_level}. "
+                    f"{self._skill_points(entity_id)} skill points left."
+                ),
+            ),
+        )
+
+    async def _persist_skill_level(self, player_id: str, skill_id: str, level: int) -> bool:
+        """The one durable write in the skill system. False = the DB is
+        unreachable, and the purchase is refused rather than cached-only
+        -- a restart would silently eat the points otherwise."""
+        try:
+            async with async_session() as session:
+                await PlayerSkillRepo(session).set_level(uuid.UUID(player_id), skill_id, level)
+            return True
+        except Exception:
+            log.exception("could not persist skill purchase for %s", player_id)
+            return False
+
+    async def _handle_skill_use(self, entity_id: int, config: SkillsConfig, skill) -> None:
+        set_ = self._skill_set(entity_id)
+        if not skill.active:
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="skill_error",
+                    text=f"{skill.display_name} is passive -- it's always on.",
+                ),
+            )
+            return
+        if set_.level(skill.id) < 1:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="skill_error", text=f"You don't own {skill.display_name}."),
+            )
+            return
+        activated, cooldown_left = activate(set_, skill)
+        if not activated:
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="skill_error",
+                    text=(
+                        f"{skill.display_name} is cooling down: "
+                        f"{cooldown_left:.0f} seconds left."
+                    ),
+                ),
+            )
+            return
+        await self._send_announce(
+            entity_id, Announce(kind="skill", text=f"{skill.display_name} active.")
+        )
+
+    async def _announce_skill_state(self, entity_id: int) -> None:
+        """The menu snapshot: everything the client needs to browse, buy
+        and activate without another round trip per arrow key."""
+        config = self._skills_config()
+        if config is None:
+            return
+        set_ = self._skill_set(entity_id)
+        now = time.monotonic()
+        entries = []
+        for skill_id, skill in sorted(
+            config.skills.items(), key=lambda kv: kv[1].display_name.lower()
+        ):
+            unlocked = self._skill_rank_index(entity_id) >= (
+                self.rank_ladder.index_of_rank(skill.unlock_rank) or 0
+            )
+            entries.append(
+                {
+                    "id": skill_id,
+                    "name": skill.display_name,
+                    "level": set_.level(skill_id),
+                    "max_level": skill.max_level,
+                    "next_cost": set_.cost_of_next(skill),
+                    "unlock_rank": skill.unlock_rank,
+                    "unlocked": unlocked,
+                    "active": skill.active,
+                    "owned": set_.level(skill_id) >= 1,
+                    "cooldown_left_ms": max(
+                        0.0, (set_.cooldown_until.get(skill_id, 0.0) - now) * 1000
+                    ),
+                    "description": effect_description(skill),
+                }
+            )
+        await self._send_announce(
+            entity_id,
+            Announce(
+                kind="skills",
+                text=f"{self._skill_points(entity_id)} skill points available.",
+                data={"points": self._skill_points(entity_id), "skills": entries},
+            ),
+        )
+
+    def _skill_multiplier(self, entity_id: int, effect: str) -> float:
+        config = self._skills_config()
+        if config is None or entity_id not in self.skill_sets:
+            return 1.0
+        return passive_multiplier(self.skill_sets[entity_id], config, effect)
+
+    def _skill_bonus(self, entity_id: int, effect: str) -> float:
+        config = self._skills_config()
+        if config is None or entity_id not in self.skill_sets:
+            return 0.0
+        return additive_bonus(self.skill_sets[entity_id], config, effect)
 
     def _handle_switch_weapon(self, entity_id: int, intent: Intent) -> None:
         """Equip a different weapon from the content roster (Phase 2.3 --

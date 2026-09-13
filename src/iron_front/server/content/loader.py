@@ -22,6 +22,7 @@ from pathlib import Path
 from iron_front.common.mapformat import MapData, parse_map_file
 from iron_front.common.ranks import Rank, RankLadder
 from iron_front.server.combat.weapon import WeaponConfig, weapon_config_from_dict
+from iron_front.server.skills import EFFECTS, SkillDef, SkillsConfig
 from iron_front.server.vehicle import VehicleConfig, vehicle_config_from_dict
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -612,6 +613,124 @@ def validate_loot_data(
     return errors
 
 
+SKILL_TOP_LEVEL_FIELDS = {"points_per_xp", "skills"}
+SKILL_FIELDS = {
+    "display_name",
+    "max_level",
+    "unlock_rank",
+    "cost",
+    "effect",
+    "magnitude",
+    "active",
+    "cooldown_ms",
+    "duration_ms",
+}
+POSITIVE_INT_FIELDS = ("max_level",)
+
+
+def validate_skills_data(
+    data: object, ladder: RankLadder | None, where: str = "skills.json"
+) -> list[str]:
+    from iron_front.server.skills import ACTIVE_EFFECTS
+
+    if not isinstance(data, dict):
+        return [f"{where}: expected an object"]
+    errors: list[str] = []
+    unknown = set(data) - SKILL_TOP_LEVEL_FIELDS
+    if unknown:
+        errors.append(f"{where}: unknown key(s): {', '.join(sorted(unknown))}")
+
+    points_per_xp = data.get("points_per_xp")
+    if (
+        not isinstance(points_per_xp, int)
+        or isinstance(points_per_xp, bool)
+        or points_per_xp < 1
+    ):
+        errors.append(f"{where}: field 'points_per_xp' must be a positive int")
+
+    skills = data.get("skills")
+    if not isinstance(skills, dict) or not skills:
+        errors.append(f"{where}: field 'skills' must be a non-empty object")
+        return errors
+
+    display_names: set[str] = set()
+    for skill_id, spec in skills.items():
+        label = f"{where}: skill '{skill_id}'"
+        if not isinstance(spec, dict):
+            errors.append(f"{label} must be an object")
+            continue
+        unknown_keys = set(spec) - SKILL_FIELDS
+        if unknown_keys:
+            errors.append(f"{label}: unknown key(s): {', '.join(sorted(unknown_keys))}")
+
+        display_name = spec.get("display_name")
+        if not isinstance(display_name, str) or not display_name.strip():
+            errors.append(f"{label} needs a non-empty 'display_name'")
+        elif display_name in display_names:
+            errors.append(f"{label}: duplicate display name '{display_name}'")
+        else:
+            display_names.add(display_name)
+
+        max_level = spec.get("max_level")
+        if not isinstance(max_level, int) or isinstance(max_level, bool) or max_level < 1:
+            errors.append(f"{label}: 'max_level' must be a positive int")
+
+        unlock_rank = spec.get("unlock_rank")
+        if not isinstance(unlock_rank, str) or not unlock_rank:
+            errors.append(f"{label}: 'unlock_rank' must be a rank name")
+        elif ladder is not None and ladder.index_of_rank(unlock_rank) is None:
+            errors.append(
+                f"{label}: unlock_rank '{unlock_rank}' is not on the rank ladder"
+            )
+
+        costs = spec.get("cost")
+        if not isinstance(costs, list) or not costs:
+            errors.append(f"{label}: 'cost' must be a non-empty list")
+        elif isinstance(max_level, int) and len(costs) != max_level:
+            errors.append(
+                f"{label}: 'cost' needs one entry per level ({max_level}, "
+                f"got {len(costs)})"
+            )
+        else:
+            for cost in costs:
+                if not isinstance(cost, int) or isinstance(cost, bool) or cost < 1:
+                    errors.append(f"{label}: every cost must be a positive int")
+                    break
+
+        effect = spec.get("effect")
+        if effect not in EFFECTS:
+            errors.append(
+                f"{label}: unknown effect '{effect}' (known: {', '.join(sorted(EFFECTS))})"
+            )
+        magnitude = spec.get("magnitude")
+        active = spec.get("active", False)
+        if effect in ("spread", "reload"):
+            if not _type_ok(magnitude, (int, float)) or not 0 < magnitude < 1:
+                errors.append(f"{label}: '{effect}' magnitude must be between 0 and 1")
+        elif effect == "sprint":
+            if not _type_ok(magnitude, (int, float)) or not 0 < magnitude <= 1:
+                errors.append(f"{label}: 'sprint' magnitude must be in (0, 1]")
+        elif effect == "throw_count" and (
+            not isinstance(magnitude, int) or isinstance(magnitude, bool) or magnitude < 1
+        ):
+            errors.append(f"{label}: 'throw_count' magnitude must be a positive int")
+        if active:
+            if not isinstance(active, bool):
+                errors.append(f"{label}: 'active' must be bool")
+            else:
+                if effect not in ACTIVE_EFFECTS:
+                    errors.append(
+                        f"{label}: effect '{effect}' can't be an active skill"
+                    )
+                cooldown = spec.get("cooldown_ms")
+                duration = spec.get("duration_ms")
+                if not _type_ok(cooldown, (int, float)) or cooldown <= 0:
+                    errors.append(f"{label}: an active skill needs cooldown_ms > 0")
+                if not _type_ok(duration, (int, float)) or duration <= 0:
+                    errors.append(f"{label}: an active skill needs duration_ms > 0")
+    return errors
+
+
 def _read_json(path: Path) -> tuple[object | None, list[str]]:
     try:
         with open(path, encoding="utf-8") as f:
@@ -687,6 +806,9 @@ class ContentRegistry:
         self.loot: LootConfig | None = None
         """Loot-drop schedule (Phase 4.2), or None when content/loot.json
         is absent -- no piles ever spawn."""
+        self.skills: SkillsConfig | None = None
+        """Skill tree (Phase 4.4), or None when content/skills.json is
+        absent -- the tree, its menu and its effects are simply off."""
         self.errors: list[str] = []
         self._map_cache: dict[str, MapData] = {}
 
@@ -714,7 +836,11 @@ class ContentRegistry:
         # Loadouts/loot load after weapons for the same reason: they
         # reference weapon ids and categories.
         loadouts, loot, loadout_errors = self._load_loadouts_and_loot(weapons)
-        errors = weapon_errors + vehicle_errors + ranks_errors + loadout_errors
+        # Skills load after ranks: unlock_rank names a rung on the ladder.
+        skills, skills_errors = self._load_skills(ranks)
+        errors = (
+            weapon_errors + vehicle_errors + ranks_errors + loadout_errors + skills_errors
+        )
 
         if errors and strict:
             raise ContentError(errors)
@@ -726,6 +852,7 @@ class ContentRegistry:
         self.kill_xp = kill_xp
         self.loadouts = loadouts
         self.loot = loot
+        self.skills = skills
         self.errors = errors
         self._map_cache.clear()
         return errors
@@ -743,6 +870,39 @@ class ContentRegistry:
         loadouts = _load_loadouts(self.content_dir / "loadouts.json", weapons, errors)
         loot = _load_loot(self.content_dir / "loot.json", weapons, errors)
         return loadouts, loot, errors
+
+    def _load_skills(self, ladder: RankLadder | None) -> tuple[SkillsConfig | None, list[str]]:
+        """content/skills.json (Phase 4.4). Cross-checks unlock_rank
+        names against the ladder loaded a moment earlier -- a skill gated
+        on a rank that doesn't exist would be unreachable forever."""
+        path = self.content_dir / "skills.json"
+        if not path.is_file():
+            return None, []
+        data, read_errors = _read_json(path)
+        errors = list(read_errors)
+        if data is None:
+            return None, errors
+        errors.extend(validate_skills_data(data, ladder))
+        if errors:
+            return None, errors
+        skills = {
+            skill_id: SkillDef(
+                id=skill_id,
+                display_name=spec["display_name"],
+                max_level=spec["max_level"],
+                unlock_rank=spec["unlock_rank"],
+                costs=tuple(spec["cost"]),
+                effect=spec["effect"],
+                magnitude=float(spec["magnitude"]),
+                active=bool(spec.get("active", False)),
+                cooldown_ms=float(spec.get("cooldown_ms", 0)),
+                duration_ms=float(spec.get("duration_ms", 0)),
+            )
+            for skill_id, spec in data["skills"].items()
+        }
+        return SkillsConfig(
+            points_per_xp=data["points_per_xp"], skills=skills
+        ), []
 
     def _load_ranks(self) -> tuple[RankLadder | None, int, list[str]]:
         """content/ranks.json (Phase 4.1). A single optional file, unlike

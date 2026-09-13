@@ -164,3 +164,12 @@ def test_l_and_i_were_free_before_4_2_claimed_them():
     assert owners["l"] == Action.LOADOUT_SELECT
     assert owners["i"] == Action.INVENTORY
     assert len(owners) == len(DEFAULT_BINDINGS)  # no two actions share a key
+
+
+# --- skill tree key (Phase 4.4) ------------------------------------------------
+
+
+def test_skills_defaults_to_z():
+    assert DEFAULT_BINDINGS[Action.SKILLS] == "z"
+    owners = {key: action for action, key in DEFAULT_BINDINGS.items()}
+    assert owners["z"] == Action.SKILLS
