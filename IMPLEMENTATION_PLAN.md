@@ -238,7 +238,7 @@ Pulled forward from CoD, since these are what make a persistent world worth retu
 | 4.4 | Skill tree (unlock levels, cooldowns) | CoD `server/skills.py` |
 | 4.5 | Weapon attachments + crafting costs | CoD `server/weapon_attachment.py` |
 | 4.6 | Chat channels (proximity / squad / global) with accessible routing and per-channel verbosity | ZHA `modules/net/zh_net_chat.py` |
-| 4.7 | i18n scaffolding — string table + translation lookup, wired before the string count explodes | ZHA `utils/translation.py`, `server/lang/*.lng` |
+| 4.7 | **Done.** i18n scaffolding, wired before the string count explodes: `common/i18n.py` ports ZHA's `.lng` format — one file per language of `source=translation` lines, exact match case-insensitive on the source, plus the third-field `substr` rule so templated server strings ("bob, 12 o'clock, 20 meters") get their fragments translated without the server learning about languages. The architecture decision is the port's important part: translation happens **client-side at the `_speak` choke point**, so the client's own UI strings and every server Announce go through one table and the server stays language-blind (README's prism-and-screen-reader stack speaks whatever the table says). English is the identity — a missing entry speaks English, so partial translations degrade gracefully instead of going silent; `IRON_FRONT_LANG=<name>` picks `content/lang/<name>.lng` and a missing/broken file is a warning, never a broken HUD. Two donor pieces deliberately not ported: the Google Translate fallback (an online dependency in an offline game) and the .lng encryption (a language file has no threat model worth hiding; where ZHA aborted the whole table on the first malformed line — one typo silencing an entire language — this loader reports the line and keeps the rest). Actual translations are content work for native speakers; what ships today is the format, the lookup, the selection env var, and `content/lang/English.lng` documenting all three | ZHA `utils/translation.py`, `lang/*.lng` |
 
 ### Phase 5 — Staff system (README §8a) — before any real playerbase
 
@@ -339,10 +339,7 @@ at the time): the FMOD doppler path (2.5) and the `set_file_system` callback
 signatures against the vendored 2.3.14 DLL (2.7) — both need a real Windows
 box with the sound library; everything underneath them is unit-tested.
 
-Next up:
-1. Phase 4.7: i18n scaffolding — the string count is growing (stats/rank
-   lines, squad speech, loadout/inventory speech all add more); scaffold
-   before 4.6's chat-channel verbosity multiplies it again.
-2. Phase 3 scale-out — still blocked on the target-player-count question.
-3. Rotate the leaked ZHA server key if it's ever live anywhere (§7; dead
-   key, not urgent).
+Next up (in plan order): 4.4 skill tree (CoD `server/skills.py`), then
+4.5 attachments, 4.6 chat-channel verbosity. Phase 3 scale-out stays
+blocked on the target-player-count question, and the leaked ZHA server
+key is still only worth rotating if it's ever live anywhere (§7).

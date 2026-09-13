@@ -38,6 +38,7 @@ from iron_front.client.ui.input_loop import intent_for_key_press, move_intent_fo
 from iron_front.client.ui.keymap import Action, KeyMap
 from iron_front.common.chat import DEFAULT_CHANNEL, LANGUAGE_CHANNELS
 from iron_front.common.crypto import SecureChannel, read_secure_message, send_secure_message
+from iron_front.common.i18n import IDENTITY, LanguageTable
 from iron_front.common.mapformat import MapData, parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.common.smoke import occlusion_between
@@ -188,6 +189,7 @@ class GameSession:
         vehicle_registry: dict[str, VehicleConfig] | None = None,
         loadouts: dict[str, Loadout] | None = None,
         sound_pack: SoundPack | None = None,
+        language_table: LanguageTable | None = None,
     ) -> None:
         self.network = network
         self.reader = reader
@@ -209,6 +211,7 @@ class GameSession:
         self._weapon_select_index = 0
         self.vehicle_registry: dict[str, VehicleConfig] = vehicle_registry or {}
         self.loadouts: dict[str, Loadout] = loadouts or {}
+        self.language = language_table or IDENTITY
         self._loadout_select_index = 0
         self._seen_loot: set[int] = set()
         """Loot pile ids already spoken for on this contiguous sighting
@@ -766,7 +769,7 @@ class GameSession:
 
     def _speak(self, text: str, priority: Priority = Priority.NORMAL) -> None:
         if self.speech is not None:
-            self.speech.output(text, priority=priority)
+            self.speech.output(self.language.translate(text), priority=priority)
 
     # -- input --------------------------------------------------------
 
@@ -1257,6 +1260,20 @@ class GameSession:
         self.network.submit(_close())
 
 
+def _load_language_table() -> LanguageTable:
+    """IRON_FRONT_LANG names a content/lang/<name>.lng file; unset or
+    "en" means English, which never loads a table (identity). A missing
+    or broken file degrades to English -- a bad language selection must
+    never cost someone their HUD speech."""
+    lang = os.environ.get("IRON_FRONT_LANG", "en").strip()
+    if not lang or lang.lower() == "en":
+        return IDENTITY
+    table, errors = LanguageTable.load(DEFAULT_CONTENT_DIR / "lang" / f"{lang}.lng", lang)
+    for error in errors:
+        log.warning("%s", error)
+    return table
+
+
 def run_game_session(
     network: Any,
     reader: Any,
@@ -1286,5 +1303,6 @@ def run_game_session(
         weapon_registry=content.weapons,
         vehicle_registry=content.vehicles,
         loadouts=content.loadouts,
+        language_table=_load_language_table(),
     )
     session.run()
