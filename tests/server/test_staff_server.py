@@ -526,3 +526,70 @@ async def test_serverupdate_without_a_configured_host_refuses(server: Server, mo
         Intent(kind="staff", data={"action": "serverupdate", "confirm": True}),
     )
     assert "No update host is configured" in " ".join(texts_to(owner.entity_id, server))
+
+
+# -- ops intents (6.7: metrics, player list, broadcast) ---------------------
+
+
+async def test_ops_metrics_need_reports_view(server: Server):
+    player = server.world.spawn(username="player")
+    player.player_id = str(uuid.uuid4())
+    await server._handle_ops(player.entity_id, Intent(kind="ops", data={"action": "metrics"}))
+    results = [a.data for eid, a in server._captured_announces if eid == player.entity_id]  # type: ignore[attr-defined]
+    assert any(r.get("ok") is False for r in results if isinstance(r, dict))
+
+    mod = server.world.spawn(username="mod")
+    make_staff(server, mod.entity_id, 10, frozenset({"reports_view"}))
+    await server._handle_ops(mod.entity_id, Intent(kind="ops", data={"action": "metrics"}))
+    results = [a.data for eid, a in server._captured_announces if eid == mod.entity_id]  # type: ignore[attr-defined]
+    metrics = [r["metrics"] for r in results if isinstance(r, dict) and r.get("action") == "metrics"]
+    assert metrics and metrics[-1]["players_online"] == 2
+    assert "uptime_s" in metrics[-1]
+
+
+async def test_ops_players_lists_staff_roles_and_freezes(server: Server):
+    watcher = server.world.spawn(username="watcher")
+    crook = server.world.spawn(username="crook")
+    crook.player_id = str(uuid.uuid4())
+    make_staff(server, watcher.entity_id, 10, frozenset({"reports_view"}))
+    server.frozen.add(crook.entity_id)
+
+    await server._handle_ops(watcher.entity_id, Intent(kind="ops", data={"action": "players"}))
+    results = [a.data for eid, a in server._captured_announces if eid == watcher.entity_id]  # type: ignore[attr-defined]
+    rows = [r["players"] for r in results if isinstance(r, dict) and r.get("action") == "players"]
+    by_name = {row["username"]: row for row in rows[-1]}
+    assert by_name["crook"]["frozen"] is True
+    assert by_name["watcher"]["role"] == "Player"  # no profile cache = plain player
+
+
+async def test_ops_announce_broadcasts_and_audits(server: Server, monkeypatch):
+
+    admin = server.world.spawn(username="admin")
+    listener = server.world.spawn(username="listener")
+    server.clients[listener.entity_id] = (FakeWriter(), None)
+    make_staff(server, admin.entity_id, 20, frozenset({"broadcast"}))
+
+    await server._handle_ops(
+        admin.entity_id, Intent(kind="ops", data={"action": "announce", "text": "Restart in five minutes."})
+    )
+    assert "Server announcement: Restart in five minutes." in " ".join(
+        texts_to(listener.entity_id, server)
+    )
+    assert server.audit_log[0][1] == "broadcast"  # type: ignore[attr-defined]
+
+    # without the permission the text never reaches anyone
+    bystander = server.world.spawn(username="bystander")
+    await server._handle_ops(
+        bystander.entity_id, Intent(kind="ops", data={"action": "announce", "text": "spam"})
+    )
+    results = [a.data for eid, a in server._captured_announces if eid == bystander.entity_id]  # type: ignore[attr-defined]
+    assert any("You don't have that power." in str(r.get("errors")) for r in results if isinstance(r, dict))
+    assert server.audit_log[0][1] == "broadcast"  # no second audit row
+
+
+async def test_ops_announce_requires_text(server: Server):
+    admin = server.world.spawn(username="admin")
+    make_staff(server, admin.entity_id, 20, frozenset({"broadcast"}))
+    await server._handle_ops(admin.entity_id, Intent(kind="ops", data={"action": "announce", "text": "  "}))
+    results = [a.data for eid, a in server._captured_announces if eid == admin.entity_id]  # type: ignore[attr-defined]
+    assert any("needs text" in str(r.get("errors")) for r in results if isinstance(r, dict))

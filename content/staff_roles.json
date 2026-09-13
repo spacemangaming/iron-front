@@ -35,7 +35,8 @@
         "teleport",
         "invisible",
         "staff_chat",
-        "appeals_review"
+        "appeals_review",
+        "broadcast"
       ]
     },
     {
@@ -57,7 +58,8 @@
         "appeals_review",
         "roles_manage",
         "server_update",
-        "content_publish"
+        "content_publish",
+        "broadcast"
       ]
     }
   ]

@@ -593,6 +593,8 @@ class Server:
             await self._handle_staff(entity_id, intent)
         elif intent.kind == "data_edit":
             await self._handle_data_edit(entity_id, intent)
+        elif intent.kind == "ops":
+            await self._handle_ops(entity_id, intent)
         elif intent.kind == "online_players":
             await self._handle_online_players(entity_id)
         elif intent.kind == "server_uptime":
@@ -789,6 +791,94 @@ class Server:
                 kind="data_edit_result",
                 data={"ok": True, "vehicle_id": vehicle_id, "saved": str(target), "reloaded": reloaded},
             ),
+        )
+
+    async def _handle_ops(self, entity_id: int, intent: Intent) -> None:
+        """The ops dashboard's data plane (6.7): live metrics, the player
+        list, and broadcast -- polled over each viewer's own staff
+        connection, the way the donor's Flask panel polled its server
+        state, but through the game protocol so no second port or web
+        stack exists to secure."""
+        action = str(intent.data.get("action", ""))
+        if action in ("metrics", "players") and not self._has_permission(
+            entity_id, "reports_view"
+        ):
+            await self._send_announce(
+                entity_id, Announce(kind="ops_result", data={"ok": False, "errors": ["You don't have that power."]})
+            )
+            return
+        if action == "metrics":
+            entities = list(self.world.entities.values())
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="ops_result",
+                    data={
+                        "ok": True,
+                        "action": "metrics",
+                        "metrics": {
+                            "uptime_s": round(time.monotonic() - self.started_at, 1),
+                            "players_online": len(
+                                [e for e in entities if e.player_id]
+                            ),
+                            "entities": len(entities),
+                            "vehicles": len(self.vehicles.vehicles),
+                            "frozen": len(self.frozen),
+                            "muted": len(self.muted_until),
+                            "spectating": len(self.spectating),
+                        },
+                    },
+                ),
+            )
+            return
+        if action == "players":
+            rows = []
+            for other in self.world.entities.values():
+                if not other.player_id:
+                    continue
+                profile = self.staff.get(other.entity_id)
+                rows.append(
+                    {
+                        "username": other.username,
+                        "entity_id": other.entity_id,
+                        "hp": other.hp,
+                        "role": profile.role_name if profile else "Player",
+                        "level": profile.level if profile else 0,
+                        "frozen": other.entity_id in self.frozen,
+                    }
+                )
+            await self._send_announce(
+                entity_id,
+                Announce(kind="ops_result", data={"ok": True, "action": "players", "players": rows}),
+            )
+            return
+        if action == "announce":
+            if not self._has_permission(entity_id, "broadcast"):
+                await self._send_announce(
+                    entity_id,
+                    Announce(kind="ops_result", data={"ok": False, "errors": ["You don't have that power."]}),
+                )
+                return
+            text = str(intent.data.get("text", "")).strip()[:300]
+            if not text:
+                await self._send_announce(
+                    entity_id,
+                    Announce(kind="ops_result", data={"ok": False, "errors": ["A broadcast needs text."]}),
+                )
+                return
+            actor = self.world.entities.get(entity_id)
+            if not await self._audit(actor, "broadcast", text, None):
+                await self._send_announce(
+                    entity_id,
+                    Announce(kind="ops_result", data={"ok": False, "errors": ["Staff system unavailable; not sent."]}),
+                )
+                return
+            await self._announce_all(f"Server announcement: {text}")
+            await self._send_announce(entity_id, Announce(kind="ops_result", data={"ok": True, "action": "announce"}))
+            return
+        await self._send_announce(
+            entity_id,
+            Announce(kind="ops_result", data={"ok": False, "errors": [f"Unknown ops action '{action}'."]}),
         )
 
     async def _handle_fire(self, entity_id: int, thrown: bool = False) -> None:

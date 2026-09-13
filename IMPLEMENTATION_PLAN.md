@@ -262,7 +262,7 @@ Pulled forward from CoD, since these are what make a persistent world worth retu
 | 6.4 | **Done.** Signed soundmanifest; archive validated before the atomic swap. | Sound-archive live update: repack + reship through the same channel, validator run automatically | ZHA `pack_sounds.py` + `sndversion.txt` scheme |
 | 6.5 | **Done.** wx editor over a tested core; publish is validated, audited, hot-reloads with rollback. | wx weapon editor: stats, behaviour class, sound-key picker searching the live `sounds.dat` index, sandbox test-fire, validate, publish (hot-reload or staged), versioned into the audit log | ZHA `modules/net/zh_net_data_editor.py`, `dev_tool.py` |
 | 6.6 | **Done.** Same core/wire/GUI pattern; seat layout + roster-checked mounted weapon. | Vehicle editor on the same pattern, incl. seat layout + mounted-weapon assignment | as above |
-| 6.7 | Ops dashboard: live metrics, player list, remote console | ZHA `server/dashboard/app.py` |
+| 6.7 | **Done.** wx dashboard polling ops intents over the staff protocol — no second port. | Ops dashboard: live metrics, player list, remote console | ZHA `server/dashboard/app.py` |
 
 ### Phase 7 — Packaging
 

@@ -34,6 +34,7 @@ PERMISSIONS: frozenset[str] = frozenset(
         "roles_manage",
         "server_update",
         "content_publish",
+        "broadcast",
     }
 )
 

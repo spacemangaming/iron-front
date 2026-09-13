@@ -92,7 +92,15 @@ to launch the game session."""
 
 if WX_AVAILABLE:
 
-    MAIN_MENU_ITEMS = ["Log In", "Register", "Weapon Editor", "Vehicle Editor", "Settings", "Quit"]
+    MAIN_MENU_ITEMS = [
+        "Log In",
+        "Register",
+        "Ops Dashboard",
+        "Weapon Editor",
+        "Vehicle Editor",
+        "Settings",
+        "Quit",
+    ]
 
     class MainMenuFrame(wx.Frame):
         """First screen shown -- no connection is made until the player
@@ -144,6 +152,16 @@ if WX_AVAILABLE:
         def _on_select(self, label: str) -> None:
             if label in ("Log In", "Register"):
                 self._open_login("login" if label == "Log In" else "register")
+            elif label == "Ops Dashboard":
+                from iron_front.client.ui import ops_dashboard
+
+                if not ops_dashboard.WX_AVAILABLE:
+                    self._speak("The ops dashboard needs wx (Windows).")
+                    return
+                self.dashboard_frame = ops_dashboard.OpsDashboardFrame(
+                    self.network, self.speech, self.host, self.port
+                )
+                self.dashboard_frame.Show()
             elif label in ("Weapon Editor", "Vehicle Editor"):
                 # 6.5/6.6: the data editors log in with their own owner
                 # account on their own connection -- publishable content
