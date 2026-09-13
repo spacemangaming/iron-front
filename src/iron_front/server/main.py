@@ -53,6 +53,7 @@ from iron_front.server.content.loader import (
     AttachmentDef,
     ContentError,
     ContentRegistry,
+    validate_vehicle_data,
     validate_weapon_data,
 )
 from iron_front.server.db.models import Player
@@ -639,6 +640,25 @@ class Server:
                 Announce(kind="data_edit_result", data={"ok": True, "weapon_id": weapon_id, "doc": doc}),
             )
             return
+        if action == "get_vehicle":
+            vehicle_id = str(intent.data.get("vehicle_id", ""))
+            config = self.content.vehicles.get(vehicle_id)
+            if config is None:
+                await self._send_announce(
+                    entity_id,
+                    Announce(kind="data_edit_result", data={"ok": False, "errors": ["No such vehicle."]}),
+                )
+                return
+            doc = dataclasses.asdict(config)
+            doc.pop("vehicle_id", None)  # derived from the filename
+            await self._send_announce(
+                entity_id,
+                Announce(kind="data_edit_result", data={"ok": True, "vehicle_id": vehicle_id, "doc": doc}),
+            )
+            return
+        if action == "publish_vehicle":
+            await self._publish_vehicle(entity_id, intent)
+            return
         if action == "publish_weapon":
             weapon_id = str(intent.data.get("weapon_id", "")).strip()
             doc = intent.data.get("doc")
@@ -707,6 +727,68 @@ class Server:
         await self._send_announce(
             entity_id,
             Announce(kind="data_edit_result", data={"ok": False, "errors": [f"Unknown data edit action '{action}'."]}),
+        )
+
+    async def _publish_vehicle(self, entity_id: int, intent: Intent) -> None:
+        """6.6: same gates as the weapon publish, plus the roster
+        cross-check that keeps mounted-weapon assignment honest."""
+        vehicle_id = str(intent.data.get("vehicle_id", "")).strip()
+        doc = intent.data.get("doc")
+        if not vehicle_id or not re.fullmatch(r"[a-z0-9_]+", vehicle_id):
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="data_edit_result",
+                    data={"ok": False, "errors": ["Vehicle id must be lowercase letters, digits, underscores."]},
+                ),
+            )
+            return
+        if not isinstance(doc, dict):
+            await self._send_announce(
+                entity_id,
+                Announce(kind="data_edit_result", data={"ok": False, "errors": ["Missing vehicle document."]}),
+            )
+            return
+        errors = validate_vehicle_data(doc, vehicle_id, known_weapons=set(self.content.weapons))
+        if errors:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="data_edit_result", data={"ok": False, "errors": errors[:6]}),
+            )
+            return
+        actor = self.world.entities.get(entity_id)
+        if not await self._audit(actor, f"publish vehicle {vehicle_id}", self._reason_of(intent) or "-", None):
+            await self._send_announce(
+                entity_id,
+                Announce(kind="data_edit_result", data={"ok": False, "errors": ["Staff system unavailable; not published."]}),
+            )
+            return
+        target = self.content.content_dir / "vehicles" / f"{vehicle_id}.json"
+        tmp = target.with_suffix(".json.new")
+        tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        tmp.replace(target)
+        reloaded = False
+        if intent.data.get("reload"):
+            try:
+                fresh = ContentRegistry.load(self.content.content_dir)
+            except ContentError as exc:
+                target.unlink(missing_ok=True)
+                await self._send_announce(
+                    entity_id,
+                    Announce(
+                        kind="data_edit_result",
+                        data={"ok": False, "errors": [f"Registry reload failed, publish rolled back: {exc}"]},
+                    ),
+                )
+                return
+            self.content = fresh
+            reloaded = True
+        await self._send_announce(
+            entity_id,
+            Announce(
+                kind="data_edit_result",
+                data={"ok": True, "vehicle_id": vehicle_id, "saved": str(target), "reloaded": reloaded},
+            ),
         )
 
     async def _handle_fire(self, entity_id: int, thrown: bool = False) -> None:

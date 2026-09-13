@@ -84,3 +84,67 @@ def test_full_auto_and_defaults_are_spoken():
     assert "full auto" in report
     assert "Grenner P9" not in report  # no display name -> not spoken
     assert "no reload needed" not in report  # infinite mag -> no mag sentence
+
+
+# -- vehicles (6.6: same pattern, seat layout + mounted weapon) ------------
+
+from iron_front.common.data_editor import (
+    test_drive_report as drive_report,
+)
+from iron_front.common.data_editor import (
+    validate_vehicle_draft as validate_vehicle,
+)
+
+JET = {
+    "display_name": "Ostmark Attack Jet",
+    "speed": 32,
+    "turn_rate": 15,
+    "hp": 120,
+    "seats": ["driver"],
+    "mounted_weapon_id": "roskam_m2hb",
+    "weapon_seat": "driver",
+    "turreted": False,
+    "terrain": "air",
+    "fixed_wing": True,
+    "min_altitude": 8,
+    "max_altitude": 60,
+    "climb_rate": 9,
+}
+
+
+def test_validate_vehicle_cross_checks_the_roster():
+    assert validate_vehicle("jet", JET, {"roskam_m2hb"}) == []
+    problems = validate_vehicle("jet", JET, {"other_gun"})
+    assert any("roskam_m2hb" in p for p in problems)
+    bad_seating = {**JET, "weapon_seat": "gunner"}  # not in seats
+    assert validate_vehicle("jet", bad_seating, {"roskam_m2hb"})
+
+
+def test_drive_report_speaks_layout_and_air_band():
+    report = drive_report(JET, mounted_weapon_doc=P9)  # P9: the mounted gun's own doc
+    assert "Ostmark Attack Jet" in report
+    assert "1 seats: driver (the gun)" in report
+    assert "altitude band 8 to 60" in report
+    assert "climbs at 9" in report
+    # the mounted weapon's own test-fire is appended
+    assert "rounds per minute" in report
+
+
+def test_drive_report_ground_vehicle_without_weapon():
+    buggy = {
+        "display_name": "Voss Scout Buggy",
+        "speed": 18,
+        "turn_rate": 30,
+        "hp": 60,
+        "seats": ["driver", "passenger"],
+        "terrain": "ground",
+    }
+    report = drive_report(buggy)
+    assert "ground vehicle" in report
+    assert "2 seats: driver, passenger" in report
+    assert "rounds per minute" not in report
+    assert "altitude" not in report
+
+
+def test_drive_report_survives_incomplete_stats():
+    assert "Cannot test drive" in drive_report({"display_name": "junk"})

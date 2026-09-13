@@ -46,8 +46,12 @@ if WX_AVAILABLE:
     from iron_front.common.protocol import Announce, Intent
     from iron_front.common.soundmap import DEFAULT_WEAPONS_PATH
 
-    class WeaponEditorFrame(wx.Frame):
-        """Stats form + sound-key picker + sandbox test-fire + publish."""
+    class _EditorFrameBase(wx.Frame):
+        """Connection row, status line, sound picker, and the one-
+        request/one-announce machinery; the weapon/vehicle subclasses
+        supply the form and the publish actions."""
+
+        frame_title = "Iron Front Data Editor"
 
         def __init__(
             self,
@@ -56,7 +60,7 @@ if WX_AVAILABLE:
             host: str = "127.0.0.1",
             port: int = 8765,
         ) -> None:
-            super().__init__(None, title="Iron Front Weapon Editor")
+            super().__init__(None, title=self.frame_title)
             self.network = network
             self.speech = speech
             self.host = host
@@ -89,34 +93,7 @@ if WX_AVAILABLE:
             connect_row.Add(self.connect_button, 0, wx.ALL, 3)
             sizer.Add(connect_row, 0, wx.EXPAND)
 
-            form = wx.FlexGridSizer(cols=2, vgap=3, hgap=6)
-            self.fields: dict[str, wx.Control] = {}
-            text_fields = (
-                ("Weapon &id", "weapon_id", ""),
-                ("Display &name", "display_name", ""),
-                ("&Category", "category", "secondary"),
-                ("&Behavior", "behavior", "hitscan"),
-                ("Fire &interval (ms)", "fire_interval", "250"),
-                ("&Range", "range", "30"),
-                ("&Min damage", "min_damage", "14"),
-                ("M&ax damage", "max_damage", "22"),
-                ("&Spread", "spread", "3"),
-                ("&Mag size (empty = infinite)", "mag_size", "15"),
-                ("R&eload time (ms)", "reload_time", "1800"),
-                ("Amm&o type", "ammo_type", ""),
-            )
-            for label, key, value in text_fields:
-                label_ctrl = wx.StaticText(panel, label=label)
-                entry = wx.TextCtrl(panel, value=value)
-                self.fields[key] = entry
-                form.Add(label_ctrl, 0, wx.ALL)
-                form.Add(entry, 1, wx.ALL | wx.EXPAND)
-            self.auto_check = wx.CheckBox(panel, label="&Full auto")
-            self.bullet_check = wx.CheckBox(panel, label="&Bullet (hitscan projectile)")
-            self.bullet_check.SetValue(True)
-            form.Add(self.auto_check, 0, wx.ALL)
-            form.Add(self.bullet_check, 0, wx.ALL)
-            sizer.Add(form, 0, wx.EXPAND)
+            self._build_form(panel, sizer)
 
             sizer.Add(wx.StaticText(panel, label="Sound picker (searches the live archive)"))
             search_row = wx.BoxSizer(wx.HORIZONTAL)
@@ -152,13 +129,14 @@ if WX_AVAILABLE:
             self.Fit()
 
             self.connect_button.Bind(wx.EVT_BUTTON, lambda evt: self._connect())
-            self.load_button.Bind(wx.EVT_BUTTON, lambda evt: self._load_weapon())
+            self.load_button.Bind(wx.EVT_BUTTON, lambda evt: self._load_current())
+            self.publish_button.Bind(wx.EVT_BUTTON, lambda evt: self._publish_current())
+            self.test_fire_button.Bind(wx.EVT_BUTTON, lambda evt: self._sandbox())
             self.search_button.Bind(wx.EVT_BUTTON, lambda evt: self._search_sounds())
             self.add_sound_button.Bind(wx.EVT_BUTTON, lambda evt: self._add_sound())
             self.remove_sound_button.Bind(wx.EVT_BUTTON, lambda evt: self._remove_sound())
             self.save_sounds_button.Bind(wx.EVT_BUTTON, lambda evt: self._save_sound_map())
             self.test_fire_button.Bind(wx.EVT_BUTTON, lambda evt: self._test_fire())
-            self.publish_button.Bind(wx.EVT_BUTTON, lambda evt: self._publish())
 
         # -- narration -------------------------------------------------
 
@@ -217,6 +195,10 @@ if WX_AVAILABLE:
             future = self.network.submit(exchange())
             future.add_done_callback(lambda f: wx.CallAfter(self._on_result, f))
 
+        def _fill_fields(self, item_id: str, doc: dict) -> None:
+            """Polymorphic: each editor maps a served doc onto its form."""
+            raise NotImplementedError
+
         def _on_result(self, future) -> None:
             self._pending = False
             try:
@@ -232,78 +214,29 @@ if WX_AVAILABLE:
                 self._speak(". ".join(str(e) for e in data.get("errors", ["refused"])))
                 return
             if "doc" in data:
-                self._fill_fields(data["weapon_id"], data["doc"])
-                self._speak(f"Loaded {data['weapon_id']}.")
+                item_id = data.get("weapon_id") or data.get("vehicle_id") or ""
+                self._fill_fields(item_id, data["doc"])
+                self._speak(f"Loaded {item_id}.")
             else:
+                item_id = data.get("weapon_id") or data.get("vehicle_id") or ""
                 self._speak(
-                    f"Published {data.get('weapon_id')}"
+                    f"Published {item_id}"
                     + (", hot reloaded." if data.get("reloaded") else ".")
                 )
 
-        # -- form <-> doc ----------------------------------------------
+        # -- subclass hooks ---------------------------------------------
 
-        def _doc(self) -> dict:
-            def number(key: str) -> object:
-                raw = self.fields[key].GetValue().strip()
-                if not raw:
-                    return None
-                return float(raw) if "." in raw else int(raw)
+        def _build_form(self, panel, sizer) -> None:
+            raise NotImplementedError
 
-            doc: dict = {
-                "bullet": self.bullet_check.GetValue(),
-                "auto": self.auto_check.GetValue(),
-                "fire_interval": number("fire_interval"),
-                "range": number("range"),
-                "min_damage": number("min_damage"),
-                "max_damage": number("max_damage"),
-                "spread": number("spread"),
-            }
-            for key in ("display_name", "category", "behavior", "ammo_type"):
-                value = self.fields[key].GetValue().strip()
-                if value:
-                    doc[key] = value
-            for key in ("mag_size", "reload_time"):
-                value = number(key)
-                if value is not None:
-                    doc[key] = value
-            return doc
+        def _load_current(self) -> None:
+            raise NotImplementedError
 
-        def _fill_fields(self, weapon_id: str, doc: dict) -> None:
-            self.weapon_id = weapon_id
-            self.fields["weapon_id"].SetValue(weapon_id)
-            for key, control in self.fields.items():
-                if key == "weapon_id":
-                    continue
-                value = doc.get(key)
-                control.SetValue("" if value is None else str(value))
-            self.auto_check.SetValue(bool(doc.get("auto")))
-            self.bullet_check.SetValue(bool(doc.get("bullet", True)))
+        def _publish_current(self) -> None:
+            raise NotImplementedError
 
-        # -- buttons ----------------------------------------------------
-
-        def _load_weapon(self) -> None:
-            self._request(
-                {"action": "get_weapon", "weapon_id": self.fields["weapon_id"].GetValue().strip()}
-            )
-
-        def _publish(self) -> None:
-            weapon_id = self.fields["weapon_id"].GetValue().strip()
-            doc = self._doc()
-            problems = validate_draft(weapon_id, doc)
-            if problems:
-                self._speak(f"Not published. {problems[0]}")
-                return
-            self._request(
-                {
-                    "action": "publish_weapon",
-                    "weapon_id": weapon_id,
-                    "doc": doc,
-                    "reload": self.reload_check.GetValue(),
-                }
-            )
-
-        def _test_fire(self) -> None:
-            self._speak(test_fire_report(self._doc()))
+        def _sandbox(self) -> None:
+            raise NotImplementedError
 
         # -- sound picker (local archive index -> local sound map) ------
 
@@ -356,3 +289,220 @@ if WX_AVAILABLE:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(mapping, indent=2, sort_keys=True) + "\n", encoding="utf-8")
             self._speak(f"Saved {len(self.fire_sounds)} fire sounds for {self.weapon_id} locally.")
+
+
+    class WeaponEditorFrame(_EditorFrameBase):
+        """6.5: the weapon stat form, publish (audited, hot-reload
+        optional), and the spoken sandbox test-fire."""
+
+        frame_title = "Iron Front Weapon Editor"
+
+        def _build_form(self, panel, sizer) -> None:
+            form = wx.FlexGridSizer(cols=2, vgap=3, hgap=6)
+            self.fields: dict[str, wx.Control] = {}
+            text_fields = (
+                ("Weapon &id", "weapon_id", ""),
+                ("Display &name", "display_name", ""),
+                ("&Category", "category", "secondary"),
+                ("&Behavior", "behavior", "hitscan"),
+                ("Fire &interval (ms)", "fire_interval", "250"),
+                ("&Range", "range", "30"),
+                ("&Min damage", "min_damage", "14"),
+                ("M&ax damage", "max_damage", "22"),
+                ("&Spread", "spread", "3"),
+                ("&Mag size (empty = infinite)", "mag_size", "15"),
+                ("R&eload time (ms)", "reload_time", "1800"),
+                ("Amm&o type", "ammo_type", ""),
+            )
+            for label, key, value in text_fields:
+                label_ctrl = wx.StaticText(panel, label=label)
+                entry = wx.TextCtrl(panel, value=value)
+                self.fields[key] = entry
+                form.Add(label_ctrl, 0, wx.ALL)
+                form.Add(entry, 1, wx.ALL | wx.EXPAND)
+            self.auto_check = wx.CheckBox(panel, label="&Full auto")
+            self.bullet_check = wx.CheckBox(panel, label="&Bullet (hitscan projectile)")
+            self.bullet_check.SetValue(True)
+            form.Add(self.auto_check, 0, wx.ALL)
+            form.Add(self.bullet_check, 0, wx.ALL)
+            sizer.Add(form, 0, wx.EXPAND)
+
+        def _doc(self) -> dict:
+            def number(key: str) -> object:
+                raw = self.fields[key].GetValue().strip()
+                if not raw:
+                    return None
+                return float(raw) if "." in raw else int(raw)
+
+            doc: dict = {
+                "bullet": self.bullet_check.GetValue(),
+                "auto": self.auto_check.GetValue(),
+                "fire_interval": number("fire_interval"),
+                "range": number("range"),
+                "min_damage": number("min_damage"),
+                "max_damage": number("max_damage"),
+                "spread": number("spread"),
+            }
+            for key in ("display_name", "category", "behavior", "ammo_type"):
+                value = self.fields[key].GetValue().strip()
+                if value:
+                    doc[key] = value
+            for key in ("mag_size", "reload_time"):
+                value = number(key)
+                if value is not None:
+                    doc[key] = value
+            return doc
+
+        def _fill_fields(self, item_id: str, doc: dict) -> None:
+            self.weapon_id = item_id
+            self.fields["weapon_id"].SetValue(item_id)
+            for key, control in self.fields.items():
+                if key == "weapon_id":
+                    continue
+                value = doc.get(key)
+                control.SetValue("" if value is None else str(value))
+            self.auto_check.SetValue(bool(doc.get("auto")))
+            self.bullet_check.SetValue(bool(doc.get("bullet", True)))
+
+        def _load_current(self) -> None:
+            self._request(
+                {"action": "get_weapon", "weapon_id": self.fields["weapon_id"].GetValue().strip()}
+            )
+
+        def _publish_current(self) -> None:
+            weapon_id = self.fields["weapon_id"].GetValue().strip()
+            doc = self._doc()
+            problems = validate_draft(weapon_id, doc)
+            if problems:
+                self._speak(f"Not published. {problems[0]}")
+                return
+            self._request(
+                {
+                    "action": "publish_weapon",
+                    "weapon_id": weapon_id,
+                    "doc": doc,
+                    "reload": self.reload_check.GetValue(),
+                }
+            )
+
+        def _sandbox(self) -> None:
+            self._speak(test_fire_report(self._doc()))
+
+    class VehicleEditorFrame(_EditorFrameBase):
+        """6.6: same pattern as the weapon editor, for vehicles -- seat
+        layout and mounted-weapon assignment included, with the
+        mounted-weapon id cross-checked against the server's live weapon
+        roster at publish time."""
+
+        frame_title = "Iron Front Vehicle Editor"
+
+        def _build_form(self, panel, sizer) -> None:
+            form = wx.FlexGridSizer(cols=2, vgap=3, hgap=6)
+            self.fields: dict[str, wx.Control] = {}
+            text_fields = (
+                ("Vehicle &id", "vehicle_id", ""),
+                ("Display &name", "display_name", ""),
+                ("&Seats (comma separated)", "seats", "driver"),
+                ("Mounted &weapon id (empty = none)", "mounted_weapon_id", ""),
+                ("Wea&pon seat", "weapon_seat", ""),
+                ("&Speed", "speed", "18"),
+                ("&Turn rate", "turn_rate", "30"),
+                ("&Armor (hp)", "hp", "60"),
+            )
+            for label, key, value in text_fields:
+                label_ctrl = wx.StaticText(panel, label=label)
+                entry = wx.TextCtrl(panel, value=value)
+                self.fields[key] = entry
+                form.Add(label_ctrl, 0, wx.ALL)
+                form.Add(entry, 1, wx.ALL | wx.EXPAND)
+            self.turreted_check = wx.CheckBox(panel, label="&Turreted")
+            self.fixed_wing_check = wx.CheckBox(panel, label="Fi&xed wing")
+            self.terrain_choice = wx.Choice(panel, choices=["ground", "water", "air"])
+            self.terrain_choice.SetSelection(0)
+            form.Add(wx.StaticText(panel, label="Te&rrain"), 0, wx.ALL)
+            form.Add(self.terrain_choice, 0, wx.ALL)
+            form.Add(self.turreted_check, 0, wx.ALL)
+            form.Add(self.fixed_wing_check, 0, wx.ALL)
+            for label, key, value in (
+                ("Mi&n altitude", "min_altitude", ""),
+                ("M&ax altitude", "max_altitude", ""),
+                ("Cli&mb rate", "climb_rate", ""),
+            ):
+                label_ctrl = wx.StaticText(panel, label=label)
+                entry = wx.TextCtrl(panel, value=value)
+                self.fields[key] = entry
+                form.Add(label_ctrl, 0, wx.ALL)
+                form.Add(entry, 1, wx.ALL | wx.EXPAND)
+            sizer.Add(form, 0, wx.EXPAND)
+
+        def _doc(self) -> dict:
+            def number(key: str) -> object:
+                raw = self.fields[key].GetValue().strip()
+                if not raw:
+                    return None
+                return float(raw) if "." in raw else int(raw)
+
+            doc: dict = {
+                "speed": number("speed"),
+                "turn_rate": number("turn_rate"),
+                "hp": number("hp"),
+                "seats": [s.strip() for s in self.fields["seats"].GetValue().split(",") if s.strip()],
+                "terrain": self.terrain_choice.GetStringSelection() or "ground",
+                "turreted": self.turreted_check.GetValue(),
+                "fixed_wing": self.fixed_wing_check.GetValue(),
+            }
+            name = self.fields["display_name"].GetValue().strip()
+            if name:
+                doc["display_name"] = name
+            for key in ("mounted_weapon_id", "weapon_seat", "min_altitude", "max_altitude", "climb_rate"):
+                value = (
+                    self.fields[key].GetValue().strip()
+                    if key in ("mounted_weapon_id", "weapon_seat")
+                    else number(key)
+                )
+                if value not in (None, ""):
+                    doc[key] = value
+            return doc
+
+        def _fill_fields(self, item_id: str, doc: dict) -> None:
+            self.weapon_id = item_id
+            self.fields["vehicle_id"].SetValue(item_id)
+            for key, control in self.fields.items():
+                if key == "vehicle_id":
+                    continue
+                value = doc.get(key)
+                control.SetValue("" if value is None else str(value))
+            self.fields["seats"].SetValue(", ".join(doc.get("seats") or []))
+            self.turreted_check.SetValue(bool(doc.get("turreted")))
+            self.fixed_wing_check.SetValue(bool(doc.get("fixed_wing")))
+            terrain = doc.get("terrain") or "ground"
+            index = self.terrain_choice.FindString(terrain)
+            self.terrain_choice.SetSelection(max(index, 0))
+
+        def _load_current(self) -> None:
+            self._request(
+                {"action": "get_vehicle", "vehicle_id": self.fields["vehicle_id"].GetValue().strip()}
+            )
+
+        def _publish_current(self) -> None:
+            from iron_front.common.data_editor import validate_vehicle_draft
+
+            vehicle_id = self.fields["vehicle_id"].GetValue().strip()
+            doc = self._doc()
+            problems = validate_vehicle_draft(vehicle_id, doc)
+            if problems:
+                self._speak(f"Not published. {problems[0]}")
+                return
+            self._request(
+                {
+                    "action": "publish_vehicle",
+                    "vehicle_id": vehicle_id,
+                    "doc": doc,
+                    "reload": self.reload_check.GetValue(),
+                }
+            )
+
+        def _sandbox(self) -> None:
+            from iron_front.common.data_editor import test_drive_report
+
+            self._speak(test_drive_report(self._doc()))

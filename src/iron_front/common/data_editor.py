@@ -24,7 +24,7 @@ import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from iron_front.server.content.loader import validate_weapon_data
+from iron_front.server.content.loader import validate_vehicle_data, validate_weapon_data
 
 
 @dataclass
@@ -42,6 +42,48 @@ class WeaponDraft:
 def validate_draft(weapon_id: str, doc: dict) -> list[str]:
     """The server's own boot-time validation, one weapon's worth."""
     return validate_weapon_data(doc, weapon_id)
+
+
+def validate_vehicle_draft(
+    vehicle_id: str, doc: dict, known_weapons: set[str] | frozenset[str] = frozenset()
+) -> list[str]:
+    """Same gate as the weapon editor, vehicle flavor: the roster
+    cross-check keeps 6.6's mounted-weapon assignment honest (a typo'd
+    id would otherwise silently mean the gun never fires)."""
+    return validate_vehicle_data(doc, vehicle_id, known_weapons)
+
+
+def test_drive_report(doc: dict, mounted_weapon_doc: dict | None = None) -> str:
+    """The vehicle flavor of the sandbox test-fire: layout and mobility
+    numbers, plus the mounted weapon's own test-fire when one is set."""
+    try:
+        name = str(doc.get("display_name") or "this vehicle")
+        speed = float(doc["speed"])
+        hp = float(doc["hp"])
+        seats = list(doc["seats"])
+    except (KeyError, TypeError, ValueError):
+        return "Cannot test drive: the vehicle lacks complete stats."
+    terrain = str(doc.get("terrain") or "ground")
+    turn_rate = doc.get("turn_rate")
+    layout = ", ".join(
+        f"{seat}{' (the gun)' if seat == doc.get('weapon_seat') else ''}" for seat in seats
+    )
+    report = (
+        f"Test drive, {name}: {terrain} vehicle, {hp:g} armor, "
+        f"{speed:g} units per second, {turn_rate:g} degrees per turn step, "
+        f"{len(seats)} seats: {layout}."
+    )
+    if doc.get("fixed_wing"):
+        lo = doc.get("min_altitude")
+        hi = doc.get("max_altitude")
+        report += f" Fixed wing, altitude band {lo if lo is not None else '?'} to {hi if hi is not None else '?'}"
+        climb = doc.get("climb_rate")
+        if climb is not None:
+            report += f", climbs at {climb:g} units per second"
+        report += "."
+    if mounted_weapon_doc is not None:
+        report += " " + test_fire_report(mounted_weapon_doc)
+    return report
 
 
 def sound_candidates(query: str, index: list[str], limit: int = 20) -> list[str]:
