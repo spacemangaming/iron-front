@@ -21,7 +21,7 @@ import re
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import ClassVar
 
@@ -207,6 +207,11 @@ class Server:
         self._pending_events: list[dict] = []
         self._tick_task: asyncio.Task | None = None
         self._role_seed_task: asyncio.Task | None = None
+        self.global_chat_bus: Callable[[str, Announce], Awaitable[None]] | None = None
+        """Set by a zone worker: global chat also goes to the other
+        workers over the bus. The hub never echoes a publish back to
+        its sender, so the origin worker still delivers its own players
+        directly (see _emit_global_chat)."""
         self.ghost_states: dict[str, dict] = {}
         """Neighbor boundary-band entities (Phase 3.4), keyed
         "ghost:<id>:<owner>" -- read-only mirrors so interest/audio can
@@ -499,6 +504,16 @@ class Server:
             if entity.player_id == player_id:
                 return entity
         return None
+
+    async def _emit_global_chat(self, channel: str, announce: Announce) -> None:
+        await self._deliver_global_chat(channel, announce)
+        if self.global_chat_bus is not None:
+            await self.global_chat_bus(channel, announce)
+
+    async def _deliver_global_chat(self, channel: str, announce: Announce) -> None:
+        for recipient_id, recipient_channel in list(self.chat_channels.items()):
+            if recipient_channel == channel:
+                await self._send_announce(recipient_id, announce)
 
     def _forget_entity(self, entity_id: int) -> None:
         """Drop every per-connection cache for a departed player. One
@@ -2893,9 +2908,7 @@ class Server:
                     "sender_id": entity_id,
                 },
             )
-            for recipient_id, recipient_channel in list(self.chat_channels.items()):
-                if recipient_channel == channel:
-                    await self._send_announce(recipient_id, announce)
+            await self._emit_global_chat(channel, announce)
 
         elif scope == "map":
             announce = Announce(

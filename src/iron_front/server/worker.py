@@ -29,13 +29,14 @@ import logging
 import uuid
 
 from iron_front.common.ipc import (
+    TOPIC_CHAT_GLOBAL,
     IpcClient,
     decode_game_message,
     encode_game_message,
     topic_for_worker,
     topic_for_zone,
 )
-from iron_front.common.protocol import Intent
+from iron_front.common.protocol import Announce, Intent
 from iron_front.server.main import Server
 from iron_front.server.region import RegionGrid
 from iron_front.server.transport import Connection, QueuedConnection
@@ -70,6 +71,7 @@ class ZoneWorker:
         self._running = False
 
     async def start(self, hub_host: str, hub_port: int) -> None:
+        self.server.global_chat_bus = self._publish_global_chat
         topics = {
             topic_for_worker(self.name),
             topic_for_worker(GATEWAY_NAME),
@@ -168,6 +170,10 @@ class ZoneWorker:
             await self._accept_handoff(payload)
         elif kind == "ghost":
             self._upsert_ghost(payload["entity"])
+        elif kind == "global_chat":
+            message = decode_game_message(payload["message"])
+            if isinstance(message, Announce):
+                await self.server._deliver_global_chat(payload["channel"], message)
         elif kind == "client_lost":
             entity = self.server.entity_for_player(payload["player_id"])
             if entity is not None:
@@ -193,6 +199,16 @@ class ZoneWorker:
             self.name,
             payload["username"],
             entity.entity_id,
+        )
+
+    async def _publish_global_chat(self, channel: str, announce: Announce) -> None:
+        await self.ipc.publish(
+            TOPIC_CHAT_GLOBAL,
+            {
+                "type": "global_chat",
+                "channel": channel,
+                "message": encode_game_message(announce),
+            },
         )
 
     def _upsert_ghost(self, state: dict) -> None:
