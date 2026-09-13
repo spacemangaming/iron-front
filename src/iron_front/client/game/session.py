@@ -36,7 +36,12 @@ from iron_front.client.game.pygame_keys import held_key_names, key_name_for_even
 from iron_front.client.speech.tts import Priority, SpeechEngine
 from iron_front.client.ui.input_loop import intent_for_key_press, move_intent_for_held_keys
 from iron_front.client.ui.keymap import Action, KeyMap
-from iron_front.common.chat import DEFAULT_CHANNEL, LANGUAGE_CHANNELS
+from iron_front.common.chat import (
+    CHAT_CHANNELS,
+    DEFAULT_CHANNEL,
+    LANGUAGE_CHANNELS,
+    ChatVerbosity,
+)
 from iron_front.common.crypto import SecureChannel, read_secure_message, send_secure_message
 from iron_front.common.i18n import IDENTITY, LanguageTable
 from iron_front.common.mapformat import MapData, parse_map_file
@@ -119,6 +124,7 @@ class ChatMode(StrEnum):
     COMPOSE_MAP = "compose_map"
     COMPOSE_SQUAD = "compose_squad"
     CHANNEL_SELECT = "channel_select"
+    CHAT_SETTINGS = "chat_settings"
     WEAPON_SELECT = "weapon_select"
     LOADOUT_SELECT = "loadout_select"
     SKILL_SELECT = "skill_select"
@@ -255,6 +261,11 @@ class GameSession:
         self.pool: SoundPool | None = None
         self._running = False
         self.chat_mode: ChatMode = ChatMode.NONE
+        self.chat_verbosity = ChatVerbosity()
+        """Per-stream hear/hide toggles (Phase 4.6), loaded best-effort
+        from disk at construction and saved on every toggle."""
+        self._chat_settings_path: Path | None = None
+        self._chat_settings_index = 0
         self.chat_buffer: str = ""
         self._suppress_next_text_input = False
         """The pygame.KEYDOWN that opens compose mode (e.g. "/") is
@@ -722,6 +733,14 @@ class GameSession:
     def _handle_death(self, event: dict) -> None:
         entity_id = event.get("entity_id")
         killer_id = event.get("killer_id")
+        if (
+            entity_id != self.own.entity_id
+            and killer_id != self.own.entity_id
+            and not self.chat_verbosity.hears("kill_feed")
+        ):
+            # Muting the feed mutes *other people's* deaths; your own
+            # death and your own kills always speak (Phase 4.6).
+            return
         if entity_id == self.own.entity_id:
             self._speak("You were eliminated.", Priority.COMBAT)
         elif killer_id == self.own.entity_id:
@@ -757,7 +776,10 @@ class GameSession:
 
     def _handle_announce(self, announce: Announce) -> None:
         if announce.kind == "chat":
-            sound = _CHAT_SCOPE_SOUNDS.get(announce.data.get("scope"))
+            scope = announce.data.get("scope", "global")
+            if not self.chat_verbosity.hears(scope):
+                return  # muted stream: no speech, no cue (Phase 4.6)
+            sound = _CHAT_SCOPE_SOUNDS.get(scope)
             if sound is not None:
                 self._play_ui_one_shot(sound, "chat")
             if (
@@ -827,6 +849,9 @@ class GameSession:
         if self.chat_mode is ChatMode.CHANNEL_SELECT:
             self._handle_channel_select_key(pg_key)
             return
+        if self.chat_mode is ChatMode.CHAT_SETTINGS:
+            self._handle_chat_settings_key(pg_key)
+            return
         if self.chat_mode is ChatMode.WEAPON_SELECT:
             self._handle_weapon_select_key(pg_key)
             return
@@ -872,6 +897,9 @@ class GameSession:
             return
         if action is Action.CHANNEL_SELECT:
             self._start_channel_select()
+            return
+        if action is Action.CHAT_SETTINGS:
+            self._start_chat_settings()
             return
         if action is Action.ONLINE_PLAYERS:
             self.send_intent(Intent(kind="online_players"))
@@ -1319,6 +1347,39 @@ class GameSession:
                 Intent(kind="attachment", data={"action": "buy", "name": entry["id"]})
             )
 
+    # -- chat settings menu (Phase 4.6) -----------------------------------
+
+    def _start_chat_settings(self) -> None:
+        self.chat_mode = ChatMode.CHAT_SETTINGS
+        self._chat_settings_index = 0
+        self._speak(
+            "Chat settings. Arrows to choose a stream, Enter to toggle, Escape to close."
+        )
+        self._speak_chat_settings_row()
+
+    def _speak_chat_settings_row(self) -> None:
+        stream, label = CHAT_CHANNELS[self._chat_settings_index]
+        state = "audible" if self.chat_verbosity.hears(stream) else "muted"
+        self._speak(f"{label}: {state}.")
+
+    def _handle_chat_settings_key(self, pg_key: int) -> None:
+        if pg_key == pygame.K_ESCAPE:
+            self.chat_mode = ChatMode.NONE
+            self._speak("Chat settings closed.")
+        elif pg_key == pygame.K_UP:
+            self._chat_settings_index = (self._chat_settings_index - 1) % len(CHAT_CHANNELS)
+            self._speak_chat_settings_row()
+        elif pg_key == pygame.K_DOWN:
+            self._chat_settings_index = (self._chat_settings_index + 1) % len(CHAT_CHANNELS)
+            self._speak_chat_settings_row()
+        elif pg_key in (pygame.K_RETURN, pygame.K_SPACE):
+            stream, label = CHAT_CHANNELS[self._chat_settings_index]
+            audible = self.chat_verbosity.toggle(stream)
+            state = "audible" if audible else "muted"
+            self._speak(f"{label}: {state}.")
+            if self._chat_settings_path is not None:
+                self.chat_verbosity.save(self._chat_settings_path)
+
     # -- main loop ------------------------------------------------------
 
     def run(self) -> None:
@@ -1441,6 +1502,16 @@ class GameSession:
         self.network.submit(_close())
 
 
+def _chat_settings_path() -> Path:
+    """Where the per-channel verbosity toggles persist. Override with
+    IRON_FRONT_CHAT_SETTINGS; a file that can't be read or written is
+    silently non-persistent, never fatal."""
+    override = os.environ.get("IRON_FRONT_CHAT_SETTINGS")
+    if override:
+        return Path(override)
+    return Path.home() / ".iron_front" / "chat_verbosity.json"
+
+
 def _load_language_table() -> LanguageTable:
     """IRON_FRONT_LANG names a content/lang/<name>.lng file; unset or
     "en" means English, which never loads a table (identity). A missing
@@ -1486,4 +1557,6 @@ def run_game_session(
         loadouts=content.loadouts,
         language_table=_load_language_table(),
     )
+    session._chat_settings_path = _chat_settings_path()
+    session.chat_verbosity = ChatVerbosity.load(session._chat_settings_path)
     session.run()

@@ -112,3 +112,7 @@ def test_loadout_and_inventory_keys_map():
 
 def test_skill_menu_key_maps():
     assert key_name_for_event(pygame.K_z) == "z"
+
+
+def test_f9_maps():
+    assert key_name_for_event(pygame.K_F9) == "f9"

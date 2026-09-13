@@ -173,3 +173,7 @@ def test_skills_defaults_to_z():
     assert DEFAULT_BINDINGS[Action.SKILLS] == "z"
     owners = {key: action for action, key in DEFAULT_BINDINGS.items()}
     assert owners["z"] == Action.SKILLS
+
+
+def test_chat_settings_default_to_f9():
+    assert DEFAULT_BINDINGS[Action.CHAT_SETTINGS] == "f9"

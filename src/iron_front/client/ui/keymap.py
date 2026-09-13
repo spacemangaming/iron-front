@@ -31,6 +31,7 @@ class Action(StrEnum):
     # No CHAT_PRIVATE action -- private messages are /pm and /r commands
     # typed inside the CHAT_GLOBAL box, not a separate keybinding.
     CHANNEL_SELECT = "channel_select"  # pick which language channel chat_global uses
+    CHAT_SETTINGS = "chat_settings"  # per-channel verbosity toggles (Phase 4.6)
     ONLINE_PLAYERS = "online_players"
     SERVER_UPTIME = "server_uptime"
     MY_STATS = "my_stats"  # kills/deaths/XP/rank readout (Phase 4.1)
@@ -65,6 +66,7 @@ DEFAULT_BINDINGS: dict[Action, str] = {
     Action.JUMP: "space",
     Action.WHERE_AM_I: "f4",
     Action.CHANNEL_SELECT: "f5",
+    Action.CHAT_SETTINGS: "f9",
     Action.RADAR_PROBE: "f6",
     Action.MENU: "escape",
     Action.CHAT_GLOBAL: "/",

@@ -78,6 +78,13 @@ PORT = 8765
 RESPAWN_DELAY_SECONDS = 3.0
 ATTACHMENT_KEY_SEPARATOR = "@"
 SILENCED_HEARING_RANGE = 15.0
+CHAT_RATE_LIMIT_SECONDS = 1.0
+"""One message per second (ZHA's chattimer rule) -- the only chat
+anti-spam a 20 Hz game needs; faster than that is a flood, slower is
+conversation."""
+CHAT_MAX_LENGTH = 300
+"""Characters. ZHA allowed 2000; this is a spoken game -- a 2000-character
+chat message read aloud is a denial-of-service attack on the listener."""
 """World units. A suppressed gunshot is only broadcast to clients within
 this radius -- the attachment trades reach of the *sound*, which for an
 audio-first game is reach, period."""
@@ -146,6 +153,7 @@ class Server:
             self.lootsim = LootSim(self.content.loot, self._loot_spawn_position)
         self.clients: dict[int, tuple[asyncio.StreamWriter, SecureChannel]] = {}
         self.chat_channels: dict[int, str] = {}
+        self.chat_last_at: dict[int, float] = {}
         self.interest = InterestGrid()
         self._pending_events: list[dict] = []
         self._tick_task: asyncio.Task | None = None
@@ -354,6 +362,7 @@ class Server:
         self.loadout_of.pop(entity_id, None)
         self.skill_sets.pop(entity_id, None)
         self.attachments_of.pop(entity_id, None)
+        self.chat_last_at.pop(entity_id, None)
 
     async def _seed_session_stats(self, entity_id: int, player_id: uuid.UUID) -> None:
         """Load persisted totals into the per-connection caches. A DB
@@ -1672,6 +1681,24 @@ class Server:
         text = str(intent.data.get("text", "")).strip()
         if not text:
             return
+        if len(text) > CHAT_MAX_LENGTH:
+            await self._send_announce(
+                entity_id,
+                Announce(
+                    kind="chat_error",
+                    text=f"Message too long. The limit is {CHAT_MAX_LENGTH} characters.",
+                ),
+            )
+            return
+        now = time.monotonic()
+        last = self.chat_last_at.get(entity_id, 0.0)
+        if now - last < CHAT_RATE_LIMIT_SECONDS:
+            await self._send_announce(
+                entity_id,
+                Announce(kind="chat_error", text="Wait one second before chatting again."),
+            )
+            return
+        self.chat_last_at[entity_id] = now
         sender_name = sender.username or f"player{entity_id}"
         scope = intent.data.get("scope")
 

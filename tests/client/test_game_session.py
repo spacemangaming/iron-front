@@ -1650,3 +1650,58 @@ def test_suppressed_shots_are_not_heard_from_afar(session):
 
     session.process_message(StateDelta(entities=[distant], events=[loud]))
     assert session.engine.play.call_count == 2  # unsuppressed carries
+
+
+# --- chat settings menu (Phase 4.6) -----------------------------------------------
+
+
+def test_f9_opens_chat_settings_and_reads_entries(session):
+    session.handle_keydown(pygame.K_F9)
+    assert session.chat_mode is ChatMode.CHAT_SETTINGS
+    prompt = session.speech.output.call_args_list[0][0][0]
+    assert "Chat settings" in prompt
+    assert "Global chat: audible." in session.speech.output.call_args_list[1][0][0]
+
+
+def test_chat_settings_toggle_mutes_the_stream(session):
+    session.handle_keydown(pygame.K_F9)
+    session.speech.output.reset_mock()
+    session.handle_keydown(pygame.K_RETURN)  # mute Global chat
+    assert "Global chat: muted." in session.speech.output.call_args[0][0]
+    assert session.chat_verbosity.hears("global") is False
+
+
+def test_muted_chat_is_not_spoken_and_plays_no_cue(session):
+    session.chat_verbosity.audible["global"] = False
+    session.process_message(
+        Announce(kind="chat", text="Global en bob: hello", data={"scope": "global", "sender": "bob"})
+    )
+    session.speech.output.assert_not_called()
+
+
+def test_other_streams_still_speak_when_one_is_muted(session):
+    session.chat_verbosity.audible["global"] = False
+    session.process_message(
+        Announce(kind="chat", text="Map bob: sneaking up", data={"scope": "map", "sender": "bob"})
+    )
+    assert "sneaking up" in session.speech.output.call_args[0][0]
+
+
+def test_muting_the_kill_feed_hides_only_other_deaths(session):
+    session.engine = MagicMock()
+    session.chat_verbosity.audible["kill_feed"] = False
+    stranger_down = {"type": "death", "entity_id": 9, "killer_id": 8}
+    session.process_message(StateDelta(entities=[], events=[stranger_down]))
+    assert not any(
+        "eliminated" in str(c) for c in session.speech.output.call_args_list
+    )
+    session.speech.output.reset_mock()
+    own_down = {"type": "death", "entity_id": 1, "killer_id": 9}
+    session.process_message(StateDelta(entities=[], events=[own_down]))
+    assert "You were eliminated." in session.speech.output.call_args[0][0]
+
+
+def test_chat_settings_escape_closes(session):
+    session.handle_keydown(pygame.K_F9)
+    session.handle_keydown(pygame.K_ESCAPE)
+    assert session.chat_mode is ChatMode.NONE

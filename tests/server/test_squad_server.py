@@ -316,3 +316,32 @@ async def test_squad_invite_accept_and_chat_over_the_wire(running_server, db_ses
     finally:
         for writer in (writer_a, writer_b, writer_c):
             writer.close()
+
+
+# --- chat hygiene (Phase 4.6, ported from ZHA's chattimer + length cap) ----------
+
+
+async def test_chat_flood_is_rate_limited(server):
+    alice = server.world.spawn(username="alice")
+    await server._handle_chat(alice.entity_id, Intent(kind="chat", data={"scope": "global", "text": "one"}))
+    await server._handle_chat(alice.entity_id, Intent(kind="chat", data={"scope": "global", "text": "two"}))
+    errors = [t for t in texts_to(alice.entity_id, server) if "Wait one second" in t]
+    assert len(errors) == 1
+    # the first message went out
+    assert any(t.endswith("alice: one") for t in texts_to(alice.entity_id, server))
+
+
+async def test_oversized_chat_is_refused(server):
+    alice = server.world.spawn(username="alice")
+    await server._handle_chat(
+        alice.entity_id, Intent(kind="chat", data={"scope": "global", "text": "x" * 301})
+    )
+    assert any("Message too long" in t for t in texts_to(alice.entity_id, server))
+
+
+async def test_rate_limit_does_not_carry_across_players(server):
+    alice = server.world.spawn(username="alice")
+    bob = server.world.spawn(username="bob")
+    await server._handle_chat(alice.entity_id, Intent(kind="chat", data={"scope": "global", "text": "hi"}))
+    await server._handle_chat(bob.entity_id, Intent(kind="chat", data={"scope": "global", "text": "hi"}))
+    assert not any("Wait one second" in t for t in texts_to(bob.entity_id, server))
