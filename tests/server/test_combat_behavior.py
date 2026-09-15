@@ -1,17 +1,20 @@
 """Phase 2.2: behavior classes, projectiles, blasts and deployables."""
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
 
 from iron_front.common.mapformat import parse_map, parse_map_file
+from iron_front.common.protocol import Announce
 from iron_front.server.combat.behavior import WeaponBehavior, behavior_for, is_throwable
 from iron_front.server.combat.damage import blast_damage_at, entities_in_blast
 from iron_front.server.combat.projectile import DeployableSim, ProjectileSim
 from iron_front.server.combat.weapon import WeaponState, weapon_config_from_dict
 from iron_front.server.content.loader import ContentRegistry
 from iron_front.server.entity import Entity, EntityState
+from iron_front.server.inventory import Inventory
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTENT_DIR = REPO_ROOT / "content"
@@ -445,7 +448,7 @@ def test_firing_an_explosive_spawns_a_projectile_not_an_instant_hit():
     entity = server.world.spawn()
     server.weapon_states[entity.entity_id] = WeaponState(config=server.default_weapon)
 
-    server._handle_fire(entity.entity_id)
+    asyncio.run(server._handle_fire(entity.entity_id))
 
     assert len(server.projectiles.projectiles) == 1
     kinds = [e["type"] for e in server._pending_events]
@@ -476,7 +479,7 @@ def test_guided_flag_spawns_a_projectile_even_for_a_hitscan_weapon():
     entity = server.world.spawn()
     server.weapon_states[entity.entity_id] = WeaponState(config=config)
 
-    server._handle_fire(entity.entity_id)
+    asyncio.run(server._handle_fire(entity.entity_id))
 
     assert len(server.projectiles.projectiles) == 1
     kinds = [e["type"] for e in server._pending_events]
@@ -489,8 +492,10 @@ def test_placing_a_deployable_leaves_it_in_the_world():
     server.default_weapon = server.content.weapon("kovar_claymore")
     entity = server.world.spawn()
     server.weapon_states[entity.entity_id] = WeaponState(config=server.default_weapon)
+    # Phase 4.2: deployables are consumables -- placing one spends it.
+    server.inventories[entity.entity_id] = Inventory(counts={"kovar_claymore": 1})
 
-    server._handle_fire(entity.entity_id)
+    asyncio.run(server._handle_fire(entity.entity_id))
 
     assert len(server.deployables.deployables) == 1
     assert "deployable_placed" in [e["type"] for e in server._pending_events]
@@ -525,3 +530,243 @@ def test_an_explosion_is_heard_even_when_its_thrower_is_out_of_range():
 
     distant = {**explosion, "x": 500.0, "y": 500.0}
     assert not server._event_visible_to(distant, viewer, visible_ids=set())
+
+
+def test_exiting_an_airborne_vehicle_leaves_the_pilot_falling():
+    # z rides the vehicle's; without the airborne handoff a mid-air exit
+    # stranded the player floating at altitude (Phase 2.5 found it).
+    server = make_server()
+    heli_config = server.content.vehicle("voss_attack_helicopter")
+    vehicle = server.vehicles.spawn(heli_config, 35.0, 35.0, 0.0)
+    entity = server.world.spawn()
+    vehicle.occupants["driver"] = entity.entity_id
+    entity.vehicle_id = vehicle.vehicle_id
+    entity.seat = "driver"
+    entity.x, entity.y, entity.z = vehicle.x, vehicle.y, 30.0
+
+    server._handle_exit_vehicle(entity.entity_id)
+    assert entity.vehicle_id is None
+    assert entity.airborne  # falling, not frozen at 30 units up
+    for _ in range(200):  # ...and actually comes down (~4.5s of ticks)
+        server.world.gravity_tick(1 / 20)
+        if not entity.airborne:
+            break
+    assert entity.airborne is False
+    assert entity.z == 0.0
+
+
+def test_a_destroyed_vehicle_ejects_its_crew_into_a_fall():
+    server = make_server()
+    heli_config = server.content.vehicle("voss_attack_helicopter")
+    vehicle = server.vehicles.spawn(heli_config, 35.0, 35.0, 0.0)
+    entity = server.world.spawn()
+    vehicle.occupants["driver"] = entity.entity_id
+    entity.vehicle_id = vehicle.vehicle_id
+    entity.seat = "driver"
+    entity.x, entity.y, entity.z = vehicle.x, vehicle.y, 30.0
+
+    vehicle.apply_damage(10_000.0)
+    assert vehicle.destroyed
+    server._vacate_seat(entity)
+    assert entity.airborne
+
+
+# --- progression: XP, ranks, stats (Phase 4.1) -------------------------------
+
+
+def make_progression_server(monkeypatch):
+    """A Server with the DB write path stubbed (no Postgres here) and
+    rank-up announces captured instead of sent."""
+    server = make_server()
+    captured_announces: list[tuple[int, Announce]] = []
+
+    async def fake_record(killer_pid, victim_pid, xp_awarded=0):
+        return None
+
+    async def fake_send(entity_id, announce):
+        captured_announces.append((entity_id, announce))
+
+    monkeypatch.setattr(server, "_record_kill_stats", fake_record)
+    monkeypatch.setattr(server, "_send_announce", fake_send)
+    return server, captured_announces
+
+
+async def test_kill_awards_xp_and_announces_the_rank_crossing(monkeypatch):
+    server, announces = make_progression_server(monkeypatch)
+    server.kill_xp = 500  # one kill: Recruit (0) -> Private (500)
+    attacker = server.world.spawn(player_id="p1")
+    victim = server.world.spawn(player_id="p2")
+
+    victim.hp = 1.0
+    server._apply_hit(victim, 50.0, attacker_id=attacker.entity_id)
+    await asyncio.sleep(0)  # let the announce task run
+
+    assert server.player_xp[attacker.entity_id] == 500
+    assert server.player_kills[attacker.entity_id] == 1
+    assert server.player_deaths[victim.entity_id] == 1
+    rank_ups = [a for _, a in announces if a.kind == "rank_up"]
+    assert len(rank_ups) == 1
+    assert rank_ups[0].text == "Promoted to Private."
+    assert rank_ups[0].data["xp"] == 500
+
+
+async def test_kill_without_a_rank_crossing_is_silent(monkeypatch):
+    server, announces = make_progression_server(monkeypatch)
+    server.kill_xp = 100  # 0 -> 100: still Recruit
+    attacker = server.world.spawn(player_id="p1")
+    victim = server.world.spawn(player_id="p2")
+
+    victim.hp = 1.0
+    server._apply_hit(victim, 50.0, attacker_id=attacker.entity_id)
+    await asyncio.sleep(0)
+
+    assert server.player_xp[attacker.entity_id] == 100
+    assert not [a for _, a in announces if a.kind == "rank_up"]
+
+
+async def test_multi_threshold_crossing_announces_once(monkeypatch):
+    server, announces = make_progression_server(monkeypatch)
+    server.kill_xp = 20000  # 0 -> 20000: past General's 27500? no: Major (18000)
+    attacker = server.world.spawn(player_id="p1")
+    victim = server.world.spawn(player_id="p2")
+
+    victim.hp = 1.0
+    server._apply_hit(victim, 50.0, attacker_id=attacker.entity_id)
+    await asyncio.sleep(0)
+
+    rank_ups = [a for _, a in announces if a.kind == "rank_up"]
+    assert len(rank_ups) == 1
+    assert rank_ups[0].data["rank"] == "Major"
+
+
+async def test_progression_off_means_no_xp_and_no_announce(monkeypatch):
+    server, announces = make_progression_server(monkeypatch)
+    server.rank_ladder = None
+    attacker = server.world.spawn(player_id="p1")
+    victim = server.world.spawn(player_id="p2")
+
+    victim.hp = 1.0
+    server._apply_hit(victim, 50.0, attacker_id=attacker.entity_id)
+
+    assert server.player_xp.get(attacker.entity_id, 0) == 0  # no xp key written
+    assert server.player_kills[attacker.entity_id] == 1  # tallies still move
+    assert announces == []
+
+
+def test_stats_text_covers_the_ladder_edges(monkeypatch):
+    server, _ = make_progression_server(monkeypatch)
+    entity = server.world.spawn(player_id="p1")
+
+    server.player_kills[entity.entity_id] = 7
+    server.player_deaths[entity.entity_id] = 2
+    server.player_xp[entity.entity_id] = 1400
+    text, data = server._stats_text(entity.entity_id)
+    assert text == "7 kills, 2 deaths. 1,400 XP. Rank: Private. 100 XP to Corporal."
+    assert data == {
+        "kills": 7,
+        "deaths": 2,
+        "xp": 1400,
+        "rank": "Private",
+        "xp_to_next": 100,
+    }
+
+    server.player_xp[entity.entity_id] = 10**9  # topped out
+    text, data = server._stats_text(entity.entity_id)
+    assert text == "7 kills, 2 deaths. 1,000,000,000 XP. Rank: General."
+    assert "xp_to_next" not in data
+
+
+def test_stats_text_without_a_ladder_still_speaks_kills(monkeypatch):
+    server, _ = make_progression_server(monkeypatch)
+    server.rank_ladder = None
+    entity = server.world.spawn(player_id="p1")
+    server.player_kills[entity.entity_id] = 3
+    server.player_deaths[entity.entity_id] = 1
+    text, data = server._stats_text(entity.entity_id)
+    assert text == "3 kills, 1 deaths."
+    assert data == {"kills": 3, "deaths": 1, "xp": 0}
+
+
+async def test_stats_intent_announces_to_the_asker(monkeypatch):
+    server, announces = make_progression_server(monkeypatch)
+    entity = server.world.spawn(player_id="p1")
+    server.player_xp[entity.entity_id] = 600
+
+    await server._handle_stats(entity.entity_id)
+    assert len(announces) == 1
+    target_id, announce = announces[0]
+    assert target_id == entity.entity_id
+    assert announce.kind == "stats"
+    assert "Private" in announce.text
+
+
+async def test_leaderboard_announces_rows(monkeypatch):
+    server, announces = make_progression_server(monkeypatch)
+
+    class FakeStatsRepo:
+        def __init__(self, session):
+            pass
+
+        async def top_by_kills(self, limit=5):
+            return [("alice", 12), ("bob", 3)]
+
+    class FakeSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr("iron_front.server.main.StatsRepo", FakeStatsRepo)
+    monkeypatch.setattr("iron_front.server.main.async_session", FakeSession)
+
+    entity = server.world.spawn(player_id="p1")
+    await server._handle_leaderboard(entity.entity_id)
+    _, announce = announces[0]
+    assert announce.text == "Top players by kills: alice 12, bob 3."
+    assert announce.data["rows"][0] == {"username": "alice", "kills": 12}
+
+
+async def test_leaderboard_speaks_when_the_db_is_down(monkeypatch):
+    server, announces = make_progression_server(monkeypatch)
+
+    class BrokenSession:
+        async def __aenter__(self):
+            raise OSError("no database")
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr("iron_front.server.main.async_session", BrokenSession)
+
+    entity = server.world.spawn(player_id="p1")
+    await server._handle_leaderboard(entity.entity_id)
+    _, announce = announces[0]
+    assert announce.kind == "leaderboard"
+    assert "unavailable" in announce.text
+
+
+async def test_leaderboard_with_no_kills_yet(monkeypatch):
+    server, announces = make_progression_server(monkeypatch)
+
+    class FakeStatsRepo:
+        def __init__(self, session):
+            pass
+
+        async def top_by_kills(self, limit=5):
+            return []
+
+    class FakeSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr("iron_front.server.main.StatsRepo", FakeStatsRepo)
+    monkeypatch.setattr("iron_front.server.main.async_session", FakeSession)
+
+    entity = server.world.spawn(player_id="p1")
+    await server._handle_leaderboard(entity.entity_id)
+    _, announce = announces[0]
+    assert announce.text == "No kills recorded yet."

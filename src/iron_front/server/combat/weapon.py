@@ -107,6 +107,11 @@ class WeaponConfig:
     display_name: str | None = None
     """Human-facing name (spoken in menus/kill feed). Defaults to the
     weapon_id when a config doesn't set one."""
+    silenced: bool = False
+    """Set at runtime by the Suppressor attachment (Phase 4.5) -- never
+    authored in JSON (the loader's unknown-key rejection would rightly
+    catch that). The effective config the client's shot_fired event
+    carries; the client culls the gunshot beyond whisper range."""
     thrown: dict | None = None
     """Stats used when the weapon is thrown instead of fired/swung
     (range, min/max_damage, spread, speedtime); a throw is simulated as a
@@ -197,11 +202,17 @@ class WeaponState:
             self.ammo = self.config.mag_size or 0
             self.reload_ends_at = None
 
-    def start_reload(self, now: float | None = None) -> bool:
+    def start_reload(
+        self, now: float | None = None, speed_multiplier: float = 1.0
+    ) -> bool:
+        """`speed_multiplier` (Phase 4.4) shortens the reload -- a Quick
+        Reload skill level. Clamped inside the skill math; here it's just
+        applied, and the completion tick needs no change because it reads
+        the same reload_ends_at."""
         if self.infinite_ammo or self.reloading:
             return False
         now = now if now is not None else time.monotonic()
-        reload_time = self.config.reload_time or 0
+        reload_time = (self.config.reload_time or 0) * max(speed_multiplier, 1e-6)
         self.reload_ends_at = now + reload_time / 1000.0
         return True
 

@@ -1,15 +1,21 @@
-"""Ground vehicles (Phase 2.4, README §7c): seats, a driver, and an
-optional mounted weapon that reuses the existing weapon system verbatim.
+"""Vehicles (Phase 2.4, README §7c): seats, a driver, and an optional
+mounted weapon that reuses the existing weapon system verbatim. Terrain
+profiles: ground and water (Phase 2.4) and air (Phase 2.5 -- helicopters
+and fixed-wing, with altitude/climb and a per-tick advance so a flying
+wing keeps moving without a key held).
 
 A separate sim object, not an Entity subtype (server/entity.py's Entity is
 player-shaped -- footsteps, jump, sprint budget -- none of which applies to
 a vehicle), same idea as combat/projectile.py's ProjectileSim/DeployableSim.
 
-Movement is driven synchronously by intents, the same as a player's own
-move/turn intents drive World.apply_move directly (server/main.py redirects
-a seated driver's intents here instead) -- there's nothing for a parked
-vehicle to do on its own each tick, so unlike ProjectileSim there's no
-step().
+Movement is mostly driven synchronously by intents, the same as a player's
+own move/turn intents drive World.apply_move directly (server/main.py
+redirects a seated driver's intents here instead) -- a parked vehicle has
+nothing to do on its own each tick. The one per-tick exception is
+VehicleSim.step(): an airborne fixed-wing can't hover, so the *world*
+keeps it moving at cruise speed whether or not the pilot's client is
+sending anything -- which is also what makes a jet flyby audible as a
+timing problem (it passes whether you react or not).
 """
 from __future__ import annotations
 
@@ -59,13 +65,36 @@ class VehicleConfig:
     facing. A hull-mounted gun (turreted: false, the default) can only
     hit what the driver is already facing."""
     terrain: str = "ground"
-    """Which surface drive() will allow -- "ground" (the default) or
-    "water" (Phase 2.4 Tier 2). Checked against the tiletype of the
-    platform under the vehicle's destination, not the vehicle's own
-    physics: a ground vehicle can never enter a WATER_TILETYPES platform,
-    a water vehicle can never leave one. No buoyancy/depth model, no
-    restriction on where a *player on foot* can walk -- this only gates
-    vehicles."""
+    """Which surface drive() will allow -- "ground" (the default), "water"
+    (Phase 2.4 Tier 2), or "air" (Phase 2.5). Ground/water are checked
+    against the tiletype of the platform under the vehicle's destination,
+    not the vehicle's own physics: a ground vehicle can never enter a
+    WATER_TILETYPES platform, a water vehicle can never leave one. Air
+    ignores that gate entirely (the whole point of altitude is that
+    surface types don't block you) and uses the altitude fields instead.
+    No buoyancy/depth model, no restriction on where a *player on foot*
+    can walk -- this only gates vehicles."""
+    fixed_wing: bool = False
+    """Air only. While airborne, the vehicle always advances at
+    config.speed along its own facing every tick (VehicleSim.step) --
+    a wing that needs airflow over it can't hover or stop in flight, so
+    forward motion isn't throttled per-intent the way a helicopter's is.
+    A fixed-wing vehicle that isn't airborne is on the ground: it rolls
+    forward on throttle like a ground vehicle until climb input lifts it
+    to min_altitude."""
+    min_altitude: float | None = None
+    """Air only: the "wheels-off" line. At or above this z the vehicle is
+    airborne (Vehicle.airborne); descending below it touches down. Not a
+    hover floor -- a helicopter parks on the ground like anything else --
+    it's the threshold at which drive()'s ground branch hands over to the
+    air branch (and, for fixed_wing, at which step() takes over forward
+    motion)."""
+    max_altitude: float | None = None
+    """Air only: ceiling. Climb input clamps here; nothing else in Tier 1
+    pushes a vehicle up."""
+    climb_rate: float | None = None
+    """Air only: world units/second of vertical movement while the driver
+    holds a climb/descend input (move intent dz != 0)."""
 
 
 def vehicle_config_from_dict(data: dict, vehicle_id: str) -> VehicleConfig:
@@ -83,6 +112,10 @@ def vehicle_config_from_dict(data: dict, vehicle_id: str) -> VehicleConfig:
         weapon_seat=data.get("weapon_seat"),
         turreted=data.get("turreted", False),
         terrain=data.get("terrain", "ground"),
+        fixed_wing=data.get("fixed_wing", False),
+        min_altitude=data.get("min_altitude"),
+        max_altitude=data.get("max_altitude"),
+        climb_rate=data.get("climb_rate"),
     )
 
 
@@ -125,6 +158,14 @@ class Vehicle:
     @property
     def destroyed(self) -> bool:
         return self.hp <= 0
+
+    @property
+    def airborne(self) -> bool:
+        """Air vehicles only: at or above the config's wheels-off line.
+        Always False for ground/water vehicles -- there is no z at which a
+        tank is flying."""
+        min_altitude = self.config.min_altitude
+        return min_altitude is not None and self.z >= min_altitude
 
     @property
     def gun_facing(self) -> float:
@@ -179,6 +220,12 @@ class VehicleSim:
 
     _next_id: int = 1
     vehicles: dict[int, Vehicle] = field(default_factory=dict)
+    _events: list[dict] = field(default_factory=list, repr=False)
+    """Takeoff/landing transitions, drained once per tick by the server
+    (server/main.py) into its broadcast event stream. They are what the
+    client turns into "Airborne."/"Landed." speech -- a flight-state
+    change a pilot can't see has to be said out loud, and engine pitch
+    alone doesn't distinguish "just landed" from "stalled"."""
 
     def spawn(
         self,
@@ -200,18 +247,38 @@ class VehicleSim:
         self._next_id += 1
         return vehicle
 
-    def drive(self, vehicle_id: int, dx: float, dy: float, world: World) -> bool:
-        """A driver's move intent, interpreted as forward/backward
-        throttle relative to the vehicle's OWN facing -- a vehicle can't
-        strafe, so only the forward-projected component of the intent's
+    def drain_events(self) -> list[dict]:
+        events, self._events = self._events, []
+        return events
+
+    def drive(self, vehicle_id: int, dx: float, dy: float, world: World, dz: float = 0.0) -> bool:
+        """A driver's move intent.
+
+        Ground/water (as before): interpreted as forward/backward throttle
+        relative to the vehicle's OWN facing -- a vehicle can't strafe, so
+        only the forward-projected component of the intent's
         (player-walk-scaled) dx/dy matters; magnitude always comes from
-        config.speed, never the intent's own magnitude."""
+        config.speed, never the intent's own magnitude.
+
+        Air: the same forward projection, but there is no reverse -- an
+        aircraft has no reverse gear, so a backward-projected intent is
+        ignored rather than slowing it. `dz` is the climb/descend input
+        (nonzero = hold a climb/descend key), scaled by climb_rate the
+        same way throttle is scaled by speed. A grounded air vehicle rolls
+        on throttle and climbs on dz; once airborne, dz is all a
+        fixed-wing responds to (step() owns forward motion in flight),
+        while a hovering-capable aircraft keeps throttling from drive().
+        """
         vehicle = self.vehicles.get(vehicle_id)
         if vehicle is None or vehicle.destroyed:
             return False
         theta = calculate_theta(vehicle.facing)
         forward_x, forward_y = math.sin(theta), math.cos(theta)
         forward_component = dx * forward_x + dy * forward_y
+
+        if vehicle.config.terrain == "air":
+            return self._drive_air(vehicle, forward_component, dz, world)
+
         if abs(forward_component) < 1e-9:
             return False
         direction = 1.0 if forward_component > 0 else -REVERSE_SPEED_FACTOR
@@ -227,6 +294,138 @@ class VehicleSim:
         vehicle.x, vehicle.y, vehicle.z = new_x, new_y, target_z
         self._sync_occupants(vehicle, world)
         return True
+
+    def _drive_air(
+        self, vehicle: Vehicle, forward_component: float, dz: float, world: World
+    ) -> bool:
+        """The air branch of drive().
+
+        Forward motion: for a hovering-capable aircraft, throttle as usual
+        (minus reverse); for a fixed-wing this only matters while grounded
+        (the takeoff/landing roll) -- in flight, step() advances it every
+        tick regardless of input, so honoring throttle here too would let
+        a pilot double-dip past config.speed by holding the very key step()
+        already assumes.
+
+        Vertical motion is _apply_climb below.
+        """
+        moved = False
+
+        # Hover-capable throttle, or a fixed-wing's ground roll (a
+        # fixed-wing in flight is advanced by step() instead).
+        if not (vehicle.config.fixed_wing and vehicle.airborne) and forward_component > 1e-9:
+            # ...and there is no reverse -- aircraft don't back up.
+            theta = calculate_theta(vehicle.facing)
+            step = vehicle.config.speed * MOVE_INTERVAL
+            new_x = vehicle.x + math.sin(theta) * step
+            new_y = vehicle.y + math.cos(theta) * step
+            if self._air_path_clear(vehicle, new_x, new_y, vehicle.z, world):
+                vehicle.x, vehicle.y = new_x, new_y
+                moved = True
+
+        if dz != 0.0 and self._apply_climb(vehicle, dz, world):
+            moved = True
+
+        if moved:
+            self._sync_occupants(vehicle, world)
+        return moved
+
+    def _apply_climb(self, vehicle: Vehicle, dz: float, world: World) -> bool:
+        """One drive() call's worth of vertical movement (climb_rate *
+        MOVE_INTERVAL in the dz direction).
+
+        Climbing clamps at the ceiling. Descending never hovers in the
+        band between the wheels-off line and the ground: crossing the
+        line downward snaps the rest of the way to the surface (a
+        landing), and below the line it just settles back toward the
+        terrain height. Crossing the line either way emits took_off /
+        landed so the client can say so.
+        """
+        config = vehicle.config
+        vertical = (config.climb_rate or 0.0) * MOVE_INTERVAL
+        if vertical <= 0.0:
+            return False
+        was_airborne = vehicle.airborne
+
+        if dz > 0:
+            ceiling = config.max_altitude
+            new_z = min(vehicle.z + vertical, ceiling if ceiling is not None else vehicle.z + vertical)
+        else:
+            new_z = vehicle.z - vertical
+            ground = world.ground_height(vehicle.x, vehicle.y)
+            if ground is not None:
+                new_z = max(new_z, ground)
+            min_altitude = config.min_altitude
+            if was_airborne and min_altitude is not None and new_z < min_altitude:
+                # Descending across the wheels-off line is a landing:
+                # snap to the surface rather than hovering in the band
+                # between the line and the ground.
+                new_z = self._touchdown_z(vehicle, world)
+
+        if new_z == vehicle.z:
+            return False
+        vehicle.z = new_z
+        # Position-anchored so interest filtering delivers them to anyone
+        # at the vehicle -- i.e. its occupants, whose own entity sits at
+        # the vehicle's coordinates every tick.
+        anchor = {
+            "vehicle_id": vehicle.vehicle_id,
+            "x": vehicle.x,
+            "y": vehicle.y,
+            "z": vehicle.z,
+        }
+        if not was_airborne and vehicle.airborne:
+            self._events.append({"type": "took_off", **anchor})
+        elif was_airborne and not vehicle.airborne:
+            self._events.append({"type": "landed", **anchor})
+        return True
+
+    def _touchdown_z(self, vehicle: Vehicle, world: World) -> float:
+        """The z a landing settles to: exactly the ground height here --
+        the same height a parked vehicle spawns at, so "landed" and
+        "parked" are the same state and no separate hover band exists
+        between the wheels-off line and the surface. Falls back to
+        min_altitude when the ground is unreadable (over a wall
+        footprint): Tier 1 won't plant an aircraft on a surface it can't
+        measure, it just refuses to go below the line there."""
+        ground = world.ground_height(vehicle.x, vehicle.y)
+        if ground is None:
+            min_altitude = vehicle.config.min_altitude
+            return min_altitude if min_altitude is not None else vehicle.z
+        return ground
+
+    def _air_path_clear(
+        self, vehicle: Vehicle, new_x: float, new_y: float, new_z: float, world: World
+    ) -> bool:
+        """Whether (new_x, new_y, new_z) is flyable: not inside a wall at
+        this altitude, and not below terrain rising up to meet the flight
+        path. No water/ground tiletype gate -- altitude is the whole
+        point of being up here."""
+        map_data = world.map_data
+        if map_data.is_blocked(new_x, new_y, new_z):
+            return False
+        ground = world.ground_height(new_x, new_y)
+        return ground is None or ground <= new_z
+
+    def step(self, dt: float, world: World) -> None:
+        """Per-tick advance (server tick loop): carries airborne
+        fixed-wing vehicles forward at config.speed -- a wing keeps moving
+        whether or not the pilot is sending intents, which is exactly what
+        makes a jet flyby a timing problem you can *hear* rather than a
+        turret you have to keep a key held for."""
+        for vehicle in self.vehicles.values():
+            if vehicle.destroyed or not vehicle.config.fixed_wing or not vehicle.airborne:
+                continue
+            theta = calculate_theta(vehicle.facing)
+            step = vehicle.config.speed * dt
+            new_x = vehicle.x + math.sin(theta) * step
+            new_y = vehicle.y + math.cos(theta) * step
+            if self._air_path_clear(vehicle, new_x, new_y, vehicle.z, world):
+                vehicle.x, vehicle.y = new_x, new_y
+                self._sync_occupants(vehicle, world)
+            # Blocked: hold position this tick. Tier 1 has no crash model
+            # -- a jet that runs out of sky hovers at the wall rather
+            # than either passing through it or exploding.
 
     def _passable(self, terrain: str, x: float, y: float, world: World) -> bool:
         """Surface-type gate for drive() -- a "water" vehicle may only be

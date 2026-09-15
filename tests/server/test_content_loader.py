@@ -9,6 +9,7 @@ import pytest
 from iron_front.server.content.loader import (
     ContentError,
     ContentRegistry,
+    validate_ranks_data,
     validate_vehicle_data,
     validate_weapon_data,
 )
@@ -381,14 +382,71 @@ def test_vehicle_turreted_with_mounted_weapon_is_accepted():
 
 
 def test_vehicle_unknown_terrain_is_rejected():
-    data = {**VALID_VEHICLE, "terrain": "air"}
+    # "air" used to be the unknown-terrain example here; it's a real
+    # terrain since Phase 2.5, so the negative case moved to a name that
+    # will stay meaningless.
+    data = {**VALID_VEHICLE, "terrain": "lava"}
     errors = validate_vehicle_data(data, "test")
-    assert any("unknown terrain 'air'" in e for e in errors)
+    assert any("unknown terrain 'lava'" in e for e in errors)
 
 
 def test_vehicle_water_terrain_is_accepted():
     data = {**VALID_VEHICLE, "terrain": "water"}
     assert validate_vehicle_data(data, "test") == []
+
+
+# --- air vehicles (Phase 2.5) ----------------------------------------------
+
+
+def _air_vehicle(**overrides):
+    data = {
+        **VALID_VEHICLE,
+        "terrain": "air",
+        "fixed_wing": False,
+        "min_altitude": 4,
+        "max_altitude": 45,
+        "climb_rate": 7,
+    }
+    data.update(overrides)
+    return data
+
+
+def test_air_vehicle_with_all_fields_is_accepted():
+    assert validate_vehicle_data(_air_vehicle(), "test") == []
+
+
+def test_air_vehicle_missing_climb_fields_is_rejected():
+    for key in ("min_altitude", "max_altitude", "climb_rate"):
+        data = {k: v for k, v in _air_vehicle().items() if k != key}
+        errors = validate_vehicle_data(data, "test")
+        assert any(f"terrain 'air' requires {key}" in e for e in errors), key
+
+
+def test_air_vehicle_altitudes_must_stack():
+    errors = validate_vehicle_data(_air_vehicle(min_altitude=50, max_altitude=45), "test")
+    assert any("max_altitude (45) must be above min_altitude (50)" in e for e in errors)
+
+
+def test_air_vehicle_min_altitude_must_be_positive():
+    errors = validate_vehicle_data(_air_vehicle(min_altitude=0), "test")
+    assert any("min_altitude must be > 0" in e for e in errors)
+
+
+def test_air_vehicle_climb_rate_must_be_positive():
+    errors = validate_vehicle_data(_air_vehicle(climb_rate=0), "test")
+    assert any("climb_rate must be > 0" in e for e in errors)
+
+
+def test_altitude_fields_are_air_only():
+    for key in ("min_altitude", "max_altitude", "climb_rate"):
+        data = {**VALID_VEHICLE, key: 10}
+        errors = validate_vehicle_data(data, "test")
+        assert any(f"{key} is only meaningful on a terrain 'air' vehicle" in e for e in errors), key
+
+
+def test_fixed_wing_is_air_only():
+    errors = validate_vehicle_data({**VALID_VEHICLE, "fixed_wing": True}, "test")
+    assert any("fixed_wing is only meaningful on a terrain 'air' vehicle" in e for e in errors)
 
 
 def test_ships_vehicle_content_loads_clean():
@@ -438,3 +496,104 @@ def test_vehicle_mounted_weapon_cross_check_against_real_registry(tmp_path):
     with pytest.raises(ContentError) as exc:
         ContentRegistry.load(tmp_path)
     assert any("unknown mounted_weapon_id" in e for e in exc.value.errors)
+
+
+# --- ranks (Phase 4.1) ------------------------------------------------------
+
+
+def _valid_ranks():
+    return {
+        "kill_xp": 100,
+        "ranks": [
+            {"name": "Recruit", "xp": 0},
+            {"name": "Private", "xp": 500},
+            {"name": "Corporal", "xp": 1500},
+        ],
+    }
+
+
+def test_ranks_file_missing_leaves_progression_off(tmp_path):
+    content = tmp_path / "content"
+    (content / "weapons").mkdir(parents=True)
+    (content / "weapons" / "gun.json").write_text(json.dumps(VALID_WEAPON))
+    registry = ContentRegistry.load(content, strict=False)
+    assert registry.ranks is None
+    assert registry.kill_xp == 0
+
+
+def test_shipped_ranks_load_with_ladder_and_kill_xp():
+    registry = ContentRegistry.load(CONTENT_DIR)
+    assert registry.ranks is not None
+    assert len(registry.ranks) == 11
+    assert registry.ranks.rank_for(0).name == "Recruit"
+    assert registry.ranks.rank_for(10**9).name == "General"
+    assert registry.kill_xp == 100
+
+
+def test_ranks_not_an_object_is_reported(tmp_path):
+    errors = validate_ranks_data([1, 2, 3])
+    assert any("expected a JSON object" in e for e in errors)
+
+
+def test_ranks_missing_ranks_field_is_reported(tmp_path):
+    errors = validate_ranks_data({"kill_xp": 100})
+    assert any("missing required field 'ranks'" in e for e in errors)
+
+
+def test_ranks_first_rank_must_sit_at_zero():
+    errors = validate_ranks_data({"ranks": [{"name": "Recruit", "xp": 100}]})
+    assert any("first rank must sit at xp 0" in e for e in errors)
+
+
+def test_ranks_must_ascending():
+    data = {
+        "ranks": [
+            {"name": "Recruit", "xp": 0},
+            {"name": "Private", "xp": 500},
+            {"name": "Corporal", "xp": 500},
+        ]
+    }
+    errors = validate_ranks_data(data)
+    assert any("must be above the previous rank's" in e for e in errors)
+
+
+def test_ranks_duplicate_names_are_reported():
+    data = {
+        "ranks": [
+            {"name": "Recruit", "xp": 0},
+            {"name": "Recruit", "xp": 500},
+        ]
+    }
+    errors = validate_ranks_data(data)
+    assert any("duplicate rank name 'Recruit'" in e for e in errors)
+
+
+def test_ranks_unknown_fields_are_reported():
+    errors = validate_ranks_data({**_valid_ranks(), "colour": "red"})
+    assert any("unknown field 'colour'" in e for e in errors)
+    entry_errors = validate_ranks_data(
+        {"ranks": [{"name": "Recruit", "xp": 0, "colour": "red"}]}
+    )
+    assert any("unknown field 'colour'" in e for e in entry_errors)
+
+
+def test_ranks_entry_missing_name_or_xp_is_reported():
+    errors = validate_ranks_data({"ranks": [{"name": "Recruit"}, {"xp": 500}]})
+    assert any("rank 0: missing required field 'xp'" in e for e in errors)
+    assert any("rank 1: missing required field 'name'" in e for e in errors)
+
+
+def test_ranks_negative_xp_is_reported():
+    errors = validate_ranks_data({"ranks": [{"name": "Recruit", "xp": -5}]})
+    assert any("xp must be >= 0" in e for e in errors)
+
+
+def test_ranks_bad_kill_xp_is_reported():
+    assert any("kill_xp" in e for e in validate_ranks_data({**_valid_ranks(), "kill_xp": -1}))
+    assert any(
+        "kill_xp" in e for e in validate_ranks_data({**_valid_ranks(), "kill_xp": "lots"})
+    )
+
+
+def test_valid_ranks_produce_no_errors():
+    assert validate_ranks_data(_valid_ranks()) == []

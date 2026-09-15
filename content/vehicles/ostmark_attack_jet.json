@@ -1,0 +1,15 @@
+{
+  "display_name": "Ostmark Attack Jet",
+  "speed": 32,
+  "turn_rate": 15,
+  "hp": 120,
+  "seats": ["driver"],
+  "mounted_weapon_id": "roskam_m2hb",
+  "weapon_seat": "driver",
+  "turreted": false,
+  "terrain": "air",
+  "fixed_wing": true,
+  "min_altitude": 8,
+  "max_altitude": 60,
+  "climb_rate": 9
+}

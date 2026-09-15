@@ -112,3 +112,40 @@ def test_chat_key_press_produces_no_intent_yet(keymap):
 
 def test_unbound_key_press_produces_no_intent(keymap):
     assert intent_for_key_press("totally_unbound_key", keymap) is None
+
+
+# --- climb/descend (Phase 2.5) ----------------------------------------------
+
+
+def test_climb_held_rides_the_move_intent_as_dz():
+    keymap = KeyMap()
+    intent = move_intent_for_held_keys({"pageup"}, keymap, facing=0.0)
+    assert intent is not None
+    assert intent.data["dz"] == 1.0
+    assert intent.data["dx"] == 0.0  # pure vertical: hover-climb
+
+
+def test_descend_held_sends_negative_dz():
+    keymap = KeyMap()
+    intent = move_intent_for_held_keys({"pagedown"}, keymap, facing=0.0)
+    assert intent is not None
+    assert intent.data["dz"] == -1.0
+
+
+def test_climb_and_descend_held_together_cancel():
+    keymap = KeyMap()
+    intent = move_intent_for_held_keys({"pageup", "pagedown"}, keymap, facing=0.0)
+    assert intent is None  # dz 0, no horizontal input: nothing to send
+
+
+def test_no_climb_keys_means_no_dz_on_the_wire():
+    keymap = KeyMap()
+    intent = move_intent_for_held_keys({"up"}, keymap, facing=0.0)
+    assert "dz" not in intent.data  # walking clients keep the old payload
+
+
+def test_rebound_climb_key_is_honored():
+    keymap = KeyMap()
+    keymap.remap(Action.CLIMB, "home")
+    intent = move_intent_for_held_keys({"home"}, keymap, facing=0.0)
+    assert intent is not None and intent.data["dz"] == 1.0

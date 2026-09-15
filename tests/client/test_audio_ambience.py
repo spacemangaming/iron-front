@@ -40,7 +40,11 @@ def test_ambience_path_is_joined_with_sounds_dir():
     map_data = parse_map(MAP_TEXT)
     sync_ambience(pool, map_data, 30, 30, 0, SOUNDS_DIR)
     engine.play.assert_called_once_with(
-        str(SOUNDS_DIR / "wind.ogg"), SoundCategory.AMBIENCE, position=(30, 30, 0), loop=True
+        str(SOUNDS_DIR / "wind.ogg"),
+        SoundCategory.AMBIENCE,
+        position=(30, 30, 0),
+        loop=True,
+        velocity=None,
     )
 
 

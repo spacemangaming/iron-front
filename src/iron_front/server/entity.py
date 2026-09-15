@@ -161,14 +161,23 @@ class World:
             entity.moved_this_tick = 0.0
 
     def apply_move(
-        self, entity_id: int, dx: float, dy: float, sprint: bool = False
+        self,
+        entity_id: int,
+        dx: float,
+        dy: float,
+        sprint: bool = False,
+        sprint_budget_multiplier: float = 1.0,
     ) -> MoveResult:
+        """`sprint_budget_multiplier` (Phase 4.4) widens only the sprint
+        budget -- skills make you run faster, not cheat the walk cap."""
         entity = self.entities.get(entity_id)
         if entity is None or entity.state is not EntityState.ALIVE:
             return MoveResult(moved=False)
 
         step = math.hypot(dx, dy)
         budget = SPRINT_MAX_MOVE_PER_TICK if sprint else MAX_MOVE_PER_TICK
+        if sprint:
+            budget *= sprint_budget_multiplier
         if entity.moved_this_tick + step > budget:
             return MoveResult(moved=False, rate_limited=True)
 

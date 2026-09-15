@@ -41,3 +41,11 @@ platform:2:18:42:58:0:water
 
 vehicle:25:45:0:stahl_mbt
 vehicle:10:50:0:roskam_patrol_boat
+
+// Air (Phase 2.5) -- parked in open grass south of the courtyard path,
+// clear of every wall and the pond. The whole map is the aircrafts'
+// operating area once airborne: nothing here reaches the helicopter's
+// 4-unit wheels-off line, let alone the jet's 8.
+vehicle:35:35:0:voss_attack_helicopter
+vehicle:52:35:0:ostmark_attack_jet
+

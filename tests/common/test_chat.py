@@ -3,9 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from iron_front.common.chat import (
+    CHAT_CHANNELS,
     DEFAULT_CHANNEL,
     LANGUAGE_CHANNELS,
     LOCAL_CHAT_RANGE_METERS,
+    ChatVerbosity,
     recipients_for_map_chat,
     resolve_channel,
 )
@@ -73,3 +75,58 @@ def test_recipients_for_map_chat_boundary_is_inclusive():
 def test_recipients_for_map_chat_unknown_sender_returns_empty():
     entities = {1: _Point(0.0, 0.0)}
     assert recipients_for_map_chat(entities, sender_id=999) == []
+
+
+# --- per-channel verbosity (Phase 4.6) -----------------------------------------
+
+
+def test_all_streams_start_audible():
+    verbosity = ChatVerbosity()
+    for stream, _label in CHAT_CHANNELS:
+        assert verbosity.hears(stream) is True
+
+
+def test_toggle_flips_and_reports_the_new_state():
+    verbosity = ChatVerbosity()
+    assert verbosity.toggle("map") is False
+    assert verbosity.hears("map") is False
+    assert verbosity.toggle("map") is True
+
+
+def test_unknown_streams_default_to_audible():
+    assert ChatVerbosity().hears("morse_code") is True
+
+
+def test_save_and_load_round_trip(tmp_path):
+    import json
+
+    path = tmp_path / "chat.json"
+    verbosity = ChatVerbosity()
+    verbosity.toggle("global")
+    verbosity.toggle("kill_feed")
+    verbosity.save(path)
+    data = json.loads(path.read_text())
+    assert data["global"] is False and data["kill_feed"] is False
+
+    loaded = ChatVerbosity.load(path)
+    assert loaded.hears("global") is False
+    assert loaded.hears("map") is True
+
+
+def test_load_with_a_broken_or_missing_file_returns_defaults(tmp_path):
+    assert ChatVerbosity.load(tmp_path / "missing.json").hears("global") is True
+    broken = tmp_path / "broken.json"
+    broken.write_text("{not json")
+    assert ChatVerbosity.load(broken).hears("global") is True
+    hostile = tmp_path / "hostile.json"
+    hostile.write_text('{"global": "yes", "map": null}')
+    loaded = ChatVerbosity.load(hostile)
+    assert loaded.hears("global") is True  # non-bool ignored
+    assert loaded.hears("map") is True
+
+
+def test_save_to_an_unwritable_path_does_not_raise(tmp_path):
+    verbosity = ChatVerbosity()
+    verbosity.save(tmp_path / "no_dir" )
+    (tmp_path / "blocked").write_text("")
+    verbosity.save(tmp_path / "blocked" / "sub" / "chat.json")  # parent is a file

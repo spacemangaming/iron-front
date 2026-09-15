@@ -3,6 +3,7 @@ based on whether the local listener is currently inside their bounds.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from iron_front.client.audio.engine import SoundCategory
@@ -19,7 +20,13 @@ def sync_ambience(
     listener_y: float,
     listener_z: float,
     sounds_dir: Path,
+    path_for: Callable[[str], str] | None = None,
 ) -> None:
+    """`path_for` (Phase 2.7) maps a sound filename to where it plays
+    from -- the sealed archive when the client has one attached, the raw
+    sounds/ directory otherwise. Defaults to the directory."""
+    if path_for is None:
+        path_for = lambda filename: str(sounds_dir / filename)
     active_keys: set[str] = set()
     for index, sound in enumerate(map_data.sounds):
         if sound.positional:
@@ -31,7 +38,7 @@ def sync_ambience(
         # listener so it never pans or attenuates with distance.
         pool.update_or_play(
             key,
-            str(sounds_dir / sound.filename),
+            path_for(sound.filename),
             SoundCategory.AMBIENCE,
             (listener_x, listener_y, listener_z),
         )

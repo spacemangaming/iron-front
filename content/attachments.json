@@ -1,0 +1,35 @@
+{
+  "attachments": {
+    "suppressor": {
+      "display_name": "Suppressor",
+      "categories": ["primary", "secondary"],
+      "cost": 3,
+      "effects": {"silenced": true}
+    },
+    "extended_mag": {
+      "display_name": "Extended Magazine",
+      "categories": ["primary", "secondary", "heavy"],
+      "cost": 2,
+      "effects": {"mag_multiplier": 1.25}
+    },
+    "long_barrel": {
+      "display_name": "Long Barrel",
+      "categories": ["primary", "heavy"],
+      "cost": 2,
+      "effects": {"range_bonus": 8}
+    },
+    "choke_tube": {
+      "display_name": "Choke Tube",
+      "categories": ["primary"],
+      "weapons": ["falken_870p", "voss_aa12"],
+      "cost": 2,
+      "effects": {"spread_multiplier": 0.75}
+    },
+    "match_trigger": {
+      "display_name": "Match Trigger",
+      "categories": ["secondary"],
+      "cost": 3,
+      "effects": {"reload_multiplier": 0.75}
+    }
+  }
+}

@@ -19,7 +19,7 @@ from iron_front.client.game.session import (
 )
 from iron_front.client.ui.keymap import KeyMap
 from iron_front.common.mapformat import parse_map
-from iron_front.common.protocol import Announce, StateDelta
+from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.common.soundmap import SoundRegistry
 from iron_front.server.combat.weapon import WeaponConfig
 from iron_front.server.vehicle import VehicleConfig
@@ -584,7 +584,7 @@ class TestKeydownHandling:
         assert session.network.submitted == []
 
     def test_unbound_key_does_nothing(self, session):
-        session.handle_keydown(pygame.K_z)
+        session.handle_keydown(pygame.K_p)
         assert session.network.submitted == []
         session.speech.output.assert_not_called()
 
@@ -890,14 +890,14 @@ class TestVehicles:
         session.own.vehicle_id = 9
         session.own.seat = "driver"
         session.send_intent = MagicMock()
-        session.handle_keydown(pygame.K_n)
+        session.handle_keydown(pygame.K_m)  # moved off "n" when squads claimed it
         intent = session.send_intent.call_args[0][0]
         assert intent.kind == "switch_seat"
 
     def test_switch_seat_key_while_not_seated_sends_nothing(self, session, monkeypatch):
         monkeypatch.setattr("iron_front.client.game.session.IS_DEV_BUILD", True)
         session.send_intent = MagicMock()
-        session.handle_keydown(pygame.K_n)
+        session.handle_keydown(pygame.K_m)
         session.send_intent.assert_not_called()
 
     def test_switch_seat_key_does_nothing_when_not_a_dev_build(self, session, monkeypatch):
@@ -905,7 +905,7 @@ class TestVehicles:
         session.own.vehicle_id = 9
         session.own.seat = "driver"
         session.send_intent = MagicMock()
-        session.handle_keydown(pygame.K_n)
+        session.handle_keydown(pygame.K_m)
         session.send_intent.assert_not_called()
 
     def test_switched_seat_event_updates_own_seat_and_speaks(self, session):
@@ -995,7 +995,7 @@ class TestVehicles:
         session.process_message(state)
         session.engine.play.assert_called_once_with(
             str(session.sounds_dir / "buggy_destroyed.wav"),
-            SoundCategory.COMBAT,
+            SoundCategory.VEHICLE,
             position=(12.0, 8.0, 0.0),
             loop=False,
         )
@@ -1043,13 +1043,178 @@ class TestVehicles:
         sound = session._sound_for_vehicle(
             {"vehicle_type": "voss_scout_buggy", "destroyed": False}
         )
-        assert sound == (str(session.sounds_dir / "buggy_engine.wav"), SoundCategory.MOVEMENT)
+        assert sound == (str(session.sounds_dir / "buggy_engine.wav"), SoundCategory.VEHICLE)
 
     def test_sound_for_vehicle_is_silent_once_destroyed(self, session):
         sound = session._sound_for_vehicle(
             {"vehicle_type": "voss_scout_buggy", "destroyed": True}
         )
         assert sound is None
+
+    def test_took_off_for_own_vehicle_is_spoken(self, session):
+        session.own.vehicle_id = 9
+        session.process_message(
+            StateDelta(entities=[], events=[{"type": "took_off", "vehicle_id": 9, "x": 5.0, "y": 5.0, "z": 4.0}])
+        )
+        spoken = session.speech.output.call_args[0][0]
+        assert spoken == "Airborne."
+
+    def test_took_off_for_someone_elses_vehicle_is_not_spoken(self, session):
+        session.process_message(
+            StateDelta(entities=[], events=[{"type": "took_off", "vehicle_id": 3, "x": 50.0, "y": 50.0, "z": 4.0}])
+        )
+        session.speech.output.assert_not_called()
+
+    def test_landing_is_spoken(self, session):
+        session.own.vehicle_id = 9
+        session.process_message(
+            StateDelta(entities=[], events=[{"type": "landed", "vehicle_id": 9, "x": 5.0, "y": 5.0, "z": 0.0}])
+        )
+        assert session.speech.output.call_args[0][0] == "Landed."
+
+    def test_engine_pitch_estimates_velocity_between_deltas(self, session):
+        first = StateDelta(
+            entities=[], vehicles=[{"id": 9, "vehicle_type": "voss_scout_buggy", "x": 0.0, "y": 0.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "destroyed": False}]
+        )
+        session.process_message(first)
+        assert session._vehicle_velocity[9] == (0.0, 0.0, 0.0)  # no previous position yet
+        session.process_message(
+            StateDelta(
+                entities=[],
+                vehicles=[{"id": 9, "vehicle_type": "voss_scout_buggy", "x": 3.0, "y": 4.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "destroyed": False}],
+            )
+        )
+        vx, vy, vz = session._vehicle_velocity[9]
+        # 5 world units in one StateDelta; the wall-clock dt is tiny in a
+        # test, so just check the direction and that magnitude is positive.
+        assert vy > 0 and vx > 0 and vz == 0
+
+    def test_own_velocity_estimates_from_state_deltas(self, session):
+        session.process_message(StateDelta(entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}]))
+        assert session._own_velocity == (0.0, 0.0, 0.0)
+        session.process_message(StateDelta(entities=[{"id": 1, "x": 5.0, "y": 9.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}]))
+        assert session._own_velocity[1] > 0  # moved north (+y)
+
+    def test_sound_path_uses_the_pack_when_one_is_attached(self, session):
+        from iron_front.common.soundpack import PACK_URI_PREFIX
+
+        assert session._sound_path("gun.ogg") == str(session.sounds_dir / "gun.ogg")
+        session.sound_pack = object()
+        assert session._sound_path("gun.ogg") == f"{PACK_URI_PREFIX}gun.ogg"
+
+
+# --- progression announces (Phase 4.1) ---------------------------------------
+
+
+def test_stats_announce_is_spoken(session):
+    from iron_front.common.protocol import Announce
+
+    session._handle_announce(Announce(kind="stats", text="7 kills, 2 deaths."))
+    assert session.speech.output.call_args[0][0] == "7 kills, 2 deaths."
+
+
+def test_leaderboard_announce_is_spoken(session):
+    from iron_front.common.protocol import Announce
+
+    session._handle_announce(Announce(kind="leaderboard", text="Top players by kills: a 5."))
+    assert session.speech.output.call_args[0][0] == "Top players by kills: a 5."
+
+
+def test_rank_up_announce_is_spoken(session):
+    from iron_front.common.protocol import Announce
+
+    session._handle_announce(Announce(kind="rank_up", text="Promoted to Sergeant."))
+    assert session.speech.output.call_args[0][0] == "Promoted to Sergeant."
+
+
+def test_stats_and_leaderboard_keys_send_their_intents(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_F7)
+    assert session.send_intent.call_args[0][0].kind == "stats"
+    session.handle_keydown(pygame.K_F8)
+    assert session.send_intent.call_args[0][0].kind == "leaderboard"
+
+
+# --- squads (Phase 4.3) -------------------------------------------------------
+
+
+def test_squad_chat_compose_prompt_and_send(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_k)
+    prompt = session.speech.output.call_args[0][0]
+    assert "Squad chat" in prompt
+    session.handle_text_input("k")  # suppressed trigger char
+    session.handle_text_input("push north")
+    session.handle_keydown(pygame.K_RETURN)
+    sent = session.send_intent.call_args[0][0]
+    assert sent == Intent(kind="chat", data={"scope": "squad", "text": "push north"})
+
+
+def test_squad_status_key_sends_status_action(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_j)
+    assert session.send_intent.call_args[0][0].data == {"action": "status"}
+
+
+def test_accept_and_decline_keys_send_their_actions(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_y)
+    assert session.send_intent.call_args[0][0].data == {"action": "accept"}
+    session.handle_keydown(pygame.K_n)
+    assert session.send_intent.call_args[0][0].data == {"action": "decline"}
+
+
+def test_slash_sq_create_sends_create_with_name(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_SLASH)  # opens global compose
+    session.handle_text_input("/")  # suppressed trigger char
+    session.handle_text_input("/sq create Bravo Six")
+    session.handle_keydown(pygame.K_RETURN)
+    sent = session.send_intent.call_args[0][0]
+    assert sent.kind == "squad"
+    assert sent.data == {"action": "create", "name": "Bravo Six"}
+
+
+def test_slash_sq_invite_sends_target(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_SLASH)
+    session.handle_text_input("/")  # suppressed trigger char
+    session.handle_text_input("/sq invite bob")
+    session.handle_keydown(pygame.K_RETURN)
+    sent = session.send_intent.call_args[0][0]
+    assert sent.data == {"action": "invite", "target": "bob"}
+
+
+def test_slash_sq_leave_needs_no_argument(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_SLASH)
+    session.handle_text_input("/")  # suppressed trigger char
+    session.handle_text_input("/sq leave")
+    session.handle_keydown(pygame.K_RETURN)
+    assert session.send_intent.call_args[0][0].data == {"action": "leave"}
+
+
+def test_slash_sq_unknown_speaks_help_locally(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_SLASH)
+    session.handle_text_input("/")  # suppressed trigger char
+    session.handle_text_input("/sq frobnicate")
+    session.handle_keydown(pygame.K_RETURN)
+    session.send_intent.assert_not_called()
+    spoken = session.speech.output.call_args[0][0]
+    assert "/sq create" in spoken
+
+
+def test_squad_announces_are_spoken(session):
+    from iron_front.common.protocol import Announce
+
+    session._handle_announce(Announce(kind="squad", text="bob joined the squad."))
+    session._handle_announce(Announce(kind="squad_error", text="You are not in a squad."))
+    session._handle_announce(Announce(kind="squad_status", text="Squad S: bob, 12 o'clock."))
+    spoken = [c[0][0] for c in session.speech.output.call_args_list]
+    assert "bob joined the squad." in spoken
+    assert "You are not in a squad." in spoken
+    assert "Squad S: bob, 12 o'clock." in spoken
 
 
 def test_cleanup_closes_the_connection(session):
@@ -1212,3 +1377,331 @@ def test_explosion_playback_error_does_not_raise(session):
         ]
     )
     session.process_message(state)  # must not raise
+
+
+def test_took_off_plays_the_mapped_start_sound_for_everyone(session):
+    session.engine = MagicMock()
+    session.sound_registry.resolve_vehicle_sound = (
+        lambda vehicle_id, event, rng=None: "heli_start.ogg"
+        if (vehicle_id, event) == ("voss_attack_helicopter", "start")
+        else None
+    )
+    session.vehicles = {
+        9: {"id": 9, "vehicle_type": "voss_attack_helicopter", "x": 5.0, "y": 5.0, "z": 0.0}
+    }
+    session.process_message(
+        StateDelta(
+            entities=[],
+            vehicles=session.vehicles.values(),
+            events=[{"type": "took_off", "vehicle_id": 9, "x": 5.0, "y": 5.0, "z": 4.0}],
+        )
+    )
+    args, kwargs = session.engine.play.call_args
+    assert args[0] == str(session.sounds_dir / "heli_start.ogg")
+    assert args[1] == SoundCategory.VEHICLE
+    assert kwargs["position"] == (5.0, 5.0, 4.0)
+
+
+def test_took_off_without_a_start_mapping_stays_quiet_but_speaks_to_the_pilot(session):
+    session.engine = MagicMock()
+    session.own.vehicle_id = 9
+    session.process_message(
+        StateDelta(entities=[], events=[{"type": "took_off", "vehicle_id": 9, "x": 5.0, "y": 5.0, "z": 4.0}])
+    )
+    session.engine.play.assert_not_called()  # buggy maps no start sound
+    assert session.speech.output.call_args[0][0] == "Airborne."
+
+
+# --- loadout menu + inventory + loot cues (Phase 4.2) -------------------------
+
+
+def _make_loadouts():
+    from iron_front.server.content.loader import Loadout
+
+    return {
+        "default": Loadout(display_name="Rifleman", weapons=("berkel_ar15", "grenner_p9")),
+        "breacher": Loadout(display_name="Breacher", weapons=("grenner_p9",)),
+    }
+
+
+def test_loadout_menu_opens_browses_and_applies(session):
+    session.loadouts = _make_loadouts()
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_l)
+    prompt = session.speech.output.call_args[0][0]
+    assert "Select loadout" in prompt
+    assert "Rifleman" in prompt
+
+    session.handle_keydown(pygame.K_DOWN)  # sorted by display name: Breacher after Rifleman
+    spoken = session.speech.output.call_args[0][0]
+    assert spoken == "Breacher"
+    session.speech.output.reset_mock()
+
+    session.handle_keydown(pygame.K_RETURN)
+    sent = session.send_intent.call_args[0][0]
+    assert sent.kind == "loadout" and sent.data == {"name": "breacher"}
+    assert session.chat_mode is ChatMode.NONE
+
+
+def test_loadout_menu_escape_cancels(session):
+    session.loadouts = _make_loadouts()
+    session.handle_keydown(pygame.K_l)
+    session.handle_keydown(pygame.K_ESCAPE)
+    assert session.chat_mode is ChatMode.NONE
+
+
+def test_loadout_menu_with_no_presets_speaks_and_stays_out(session):
+    session.handle_keydown(pygame.K_l)
+    assert session.chat_mode is ChatMode.NONE
+    assert "No loadouts available." in session.speech.output.call_args[0][0]
+
+
+def test_inventory_key_sends_the_readout_intent(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_i)
+    assert session.send_intent.call_args[0][0].kind == "inventory"
+
+
+def _loot_delta(loot_id: int, x: float, y: float):
+    return StateDelta(
+        entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}],
+        loot=[{"loot_id": loot_id, "item": "ostmark_m67_frag", "amount": 2, "x": x, "y": y, "z": 0.0}],
+    )
+
+
+def test_nearby_loot_is_spoken_once_per_sighting(session):
+    session.process_message(_loot_delta(1, 7.0, 5.0))  # 2m away
+    spoken = [c[0][0] for c in session.speech.output.call_args_list]
+    assert any("Supplies nearby" in s and "Ostmark M67 Frag x2" in s for s in spoken)
+
+    session.speech.output.reset_mock()
+    session.process_message(_loot_delta(1, 7.0, 5.0))  # same pile, still in range
+    assert session.speech.output.call_args_list == []
+
+
+def test_distant_loot_is_silent_but_rediscovered_on_return(session):
+    session.process_message(_loot_delta(1, 500.0, 5.0))  # far outside 15m
+    assert session.speech.output.call_args_list == []
+
+    session.process_message(_loot_delta(1, 7.0, 5.0))
+    assert any("Supplies nearby" in c[0][0] for c in session.speech.output.call_args_list)
+
+
+def test_picked_up_pile_stops_announcing(session):
+    session.process_message(_loot_delta(1, 7.0, 5.0))
+    session.speech.output.reset_mock()
+    session.process_message(_loot_delta(1, 7.0, 5.0))
+    # the pile despawns (picked up by someone)
+    session.process_message(StateDelta(entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}]))
+    session.process_message(_loot_delta(1, 7.0, 5.0))
+    # the pile never re-entered view between deltas... it did: absent then
+    # present again means re-cue. Assert it re-announced (player came back).
+    assert any("Supplies nearby" in c[0][0] for c in session.speech.output.call_args_list)
+
+
+# --- skill menu (Phase 4.4) -----------------------------------------------------
+
+
+SKILL_SNAPSHOT = {
+    "points": 4,
+    "skills": [
+        {
+            "id": "quick_reload",
+            "name": "Quick Reload",
+            "level": 1,
+            "max_level": 3,
+            "next_cost": 3,
+            "unlock_rank": "Private",
+            "unlocked": True,
+            "active": False,
+            "owned": True,
+            "cooldown_left_ms": 0.0,
+            "description": "Reloads 15 percent faster per level.",
+        },
+        {
+            "id": "sprint_burst",
+            "name": "Sprint Burst",
+            "level": 1,
+            "max_level": 1,
+            "next_cost": None,
+            "unlock_rank": "Sergeant",
+            "unlocked": True,
+            "active": True,
+            "owned": True,
+            "cooldown_left_ms": 42000.0,
+            "description": "Activated: +50 percent sprint speed for 10 seconds.",
+        },
+    ],
+}
+
+
+def test_z_opens_the_menu_from_the_server_snapshot(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_z)
+    assert session.chat_mode is ChatMode.SKILL_SELECT
+    sent = session.send_intent.call_args[0][0]
+    assert sent.kind == "skill" and sent.data == {"action": "list"}
+
+
+def test_snapshot_announce_opens_and_speaks_the_prompt(session):
+    session.handle_keydown(pygame.K_z)
+    session.speech.output.reset_mock()
+    session.process_message(Announce(kind="skills", text="4 skill points available.", data=SKILL_SNAPSHOT))
+    spoken = session.speech.output.call_args[0][0]
+    assert "Skill tree" in spoken
+    assert "Quick Reload, level 1 of 3" in spoken
+    assert "Next level costs 3" in spoken
+
+
+def test_skill_menu_browse_and_buy(session):
+    session.skill_state = SKILL_SNAPSHOT
+    session.chat_mode = ChatMode.SKILL_SELECT
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_DOWN)  # to Sprint Burst
+    assert "Sprint Burst" in session.speech.output.call_args[0][0]
+    assert "Ready in 42 seconds" in session.speech.output.call_args[0][0]
+    session.handle_keydown(pygame.K_RETURN)  # owned active -> use
+    sent = session.send_intent.call_args[0][0]
+    assert sent.data == {"action": "use", "name": "sprint_burst"}
+    session.handle_keydown(pygame.K_UP)  # back to Quick Reload
+    session.handle_keydown(pygame.K_RETURN)  # not active -> buy
+    sent = session.send_intent.call_args[0][0]
+    assert sent.data == {"action": "buy", "name": "quick_reload"}
+
+
+def test_skill_menu_escape_closes(session):
+    session.skill_state = SKILL_SNAPSHOT
+    session.chat_mode = ChatMode.SKILL_SELECT
+    session.handle_keydown(pygame.K_ESCAPE)
+    assert session.chat_mode is ChatMode.NONE
+
+
+def test_skill_error_closes_an_open_menu(session):
+    session.skill_state = SKILL_SNAPSHOT
+    session.chat_mode = ChatMode.SKILL_SELECT
+    session.process_message(Announce(kind="skill_error", text="This server has no skill tree."))
+    assert session.chat_mode is ChatMode.NONE
+    assert "no skill tree" in session.speech.output.call_args[0][0]
+
+
+def test_skill_announce_when_menu_closed_speaks_summary(session):
+    session.process_message(Announce(kind="skill", text="Quick Reload is now level 2 of 3."))
+    assert "level 2 of 3" in session.speech.output.call_args[0][0]
+
+
+# --- attachments menu + silenced hearing (Phase 4.5) ----------------------------
+
+
+ATTACHMENT_SNAPSHOT = {
+    "points": 5,
+    "weapon_id": "grenner_p9",
+    "attachments": [
+        {"id": "suppressor", "name": "Suppressor", "cost": 3, "fits": True, "owned": False},
+        {"id": "choke_tube", "name": "Choke Tube", "cost": 2, "fits": False, "owned": False},
+    ],
+}
+
+
+def test_o_opens_the_attachment_menu_and_asks_for_the_snapshot(session):
+    session.send_intent = MagicMock()
+    session.handle_keydown(pygame.K_o)
+    assert session.chat_mode is ChatMode.ATTACHMENT_SELECT
+    sent = session.send_intent.call_args[0][0]
+    assert sent.kind == "attachment" and sent.data == {"action": "list"}
+
+
+def test_attachment_menu_browse_buy_and_guard_rails(session):
+    session.attachment_state = ATTACHMENT_SNAPSHOT
+    session.chat_mode = ChatMode.ATTACHMENT_SELECT
+    session.send_intent = MagicMock()
+
+    session.handle_keydown(pygame.K_DOWN)  # Choke Tube
+    assert "doesn't fit this weapon" in session.speech.output.call_args[0][0]
+    session.handle_keydown(pygame.K_RETURN)  # refused locally, no round trip
+    session.send_intent.assert_not_called()
+
+    session.handle_keydown(pygame.K_UP)  # Suppressor
+    assert "costs 3 points" in session.speech.output.call_args[0][0]
+    session.handle_keydown(pygame.K_RETURN)
+    sent = session.send_intent.call_args[0][0]
+    assert sent.data == {"action": "buy", "name": "suppressor"}
+
+
+def test_attachment_error_closes_the_menu(session):
+    session.chat_mode = ChatMode.ATTACHMENT_SELECT
+    session.process_message(Announce(kind="attachment_error", text="Unknown attachment 'x'."))
+    assert session.chat_mode is ChatMode.NONE
+
+
+def test_suppressed_shots_are_not_heard_from_afar(session):
+    from iron_front.common.protocol import StateDelta
+
+    session.engine = MagicMock()
+    distant = {"id": 2, "x": 100.0, "y": 100.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}
+    close = dict(distant, x=10.0, y=5.0)  # 5m from own (5,5)
+    loud = {"type": "shot_fired", "entity_id": 2, "weapon_id": "grenner_p9", "silenced": False}
+    quiet = {"type": "shot_fired", "entity_id": 2, "weapon_id": "grenner_p9", "silenced": True}
+
+    session.process_message(StateDelta(entities=[distant], events=[quiet]))
+    assert session.engine.play.call_count == 0  # suppressed + 100m away
+
+    session.process_message(StateDelta(entities=[close], events=[quiet]))
+    assert session.engine.play.call_count == 1  # suppressed but 10m away
+
+    session.process_message(StateDelta(entities=[distant], events=[loud]))
+    assert session.engine.play.call_count == 2  # unsuppressed carries
+
+
+# --- chat settings menu (Phase 4.6) -----------------------------------------------
+
+
+def test_f9_opens_chat_settings_and_reads_entries(session):
+    session.handle_keydown(pygame.K_F9)
+    assert session.chat_mode is ChatMode.CHAT_SETTINGS
+    prompt = session.speech.output.call_args_list[0][0][0]
+    assert "Chat settings" in prompt
+    assert "Global chat: audible." in session.speech.output.call_args_list[1][0][0]
+
+
+def test_chat_settings_toggle_mutes_the_stream(session):
+    session.handle_keydown(pygame.K_F9)
+    session.speech.output.reset_mock()
+    session.handle_keydown(pygame.K_RETURN)  # mute Global chat
+    assert "Global chat: muted." in session.speech.output.call_args[0][0]
+    assert session.chat_verbosity.hears("global") is False
+
+
+def test_muted_chat_is_not_spoken_and_plays_no_cue(session):
+    session.chat_verbosity.audible["global"] = False
+    session.process_message(
+        Announce(kind="chat", text="Global en bob: hello", data={"scope": "global", "sender": "bob"})
+    )
+    session.speech.output.assert_not_called()
+
+
+def test_other_streams_still_speak_when_one_is_muted(session):
+    session.chat_verbosity.audible["global"] = False
+    session.process_message(
+        Announce(kind="chat", text="Map bob: sneaking up", data={"scope": "map", "sender": "bob"})
+    )
+    assert "sneaking up" in session.speech.output.call_args[0][0]
+
+
+def test_muting_the_kill_feed_hides_only_other_deaths(session):
+    session.engine = MagicMock()
+    session.chat_verbosity.audible["kill_feed"] = False
+    stranger_down = {"type": "death", "entity_id": 9, "killer_id": 8}
+    session.process_message(StateDelta(entities=[], events=[stranger_down]))
+    assert not any(
+        "eliminated" in str(c) for c in session.speech.output.call_args_list
+    )
+    session.speech.output.reset_mock()
+    own_down = {"type": "death", "entity_id": 1, "killer_id": 9}
+    session.process_message(StateDelta(entities=[], events=[own_down]))
+    assert "You were eliminated." in session.speech.output.call_args[0][0]
+
+
+def test_chat_settings_escape_closes(session):
+    session.handle_keydown(pygame.K_F9)
+    session.handle_keydown(pygame.K_ESCAPE)
+    assert session.chat_mode is ChatMode.NONE

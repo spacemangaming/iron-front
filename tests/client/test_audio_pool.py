@@ -17,7 +17,7 @@ def test_first_call_plays_a_new_channel(fake_engine):
     pool = SoundPool(fake_engine)
     pool.update_or_play("e1", "footstep.wav", SoundCategory.MOVEMENT, (1, 2, 3))
     fake_engine.play.assert_called_once_with(
-        "footstep.wav", SoundCategory.MOVEMENT, position=(1, 2, 3), loop=True
+        "footstep.wav", SoundCategory.MOVEMENT, position=(1, 2, 3), loop=True, velocity=None
     )
     assert pool.active_count == 1
 
@@ -134,3 +134,33 @@ def test_a_different_key_is_still_attempted_after_another_key_fails(fake_engine)
     pool.update_or_play("ambience:0", "missing.ogg", SoundCategory.AMBIENCE, (0, 0, 0))
     pool.update_or_play("ambience:1", "ok.ogg", SoundCategory.AMBIENCE, (0, 0, 0))
     assert pool.active_keys == {"ambience:1"}
+
+
+def test_velocity_rides_the_first_play(fake_engine):
+    pool = SoundPool(fake_engine)
+    pool.update_or_play(
+        "e1", "engine_loop.wav", SoundCategory.MOVEMENT, (0, 0, 0), velocity=(1.0, 2.0, 0.0)
+    )
+    fake_engine.play.assert_called_once_with(
+        "engine_loop.wav",
+        SoundCategory.MOVEMENT,
+        position=(0, 0, 0),
+        loop=True,
+        velocity=(1.0, 2.0, 0.0),
+    )
+
+
+def test_velocity_updates_an_existing_channel_in_place(fake_engine):
+    pool = SoundPool(fake_engine)
+    pool.update_or_play("e1", "engine_loop.wav", SoundCategory.MOVEMENT, (0, 0, 0))
+    channel = fake_engine.play.return_value
+    pool.update_or_play("e1", "engine_loop.wav", SoundCategory.MOVEMENT, (5, 5, 5), velocity=(3.0, 0.0, 0.0))
+    assert channel.velocity == [3.0, 0.0, 0.0]
+
+
+def test_set_channel_params_applies_velocity(fake_engine):
+    pool = SoundPool(fake_engine)
+    pool.update_or_play("e1", "engine_loop.wav", SoundCategory.MOVEMENT, (0, 0, 0))
+    channel = fake_engine.play.return_value
+    pool.set_channel_params("e1", velocity=(0.0, 4.0, 0.0))
+    assert channel.velocity == [0.0, 4.0, 0.0]

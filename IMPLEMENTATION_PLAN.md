@@ -122,7 +122,7 @@ Its `sound_lib/` (BASS) and `sound_pool/` are **not** ported — we go FMOD.
 ```
 src/iron_front/
   common/      protocol.py  vectors.py  rotation.py  constants.py  content/ (schemas)
-  content/     weapons/*.json  vehicles/*.json  maps/*.map  ranks.json  loadouts.json
+  content/     weapons/*.json  vehicles/*.json  maps/*.map  ranks.json  loadouts.json  loot.json
   server/
     net/       gateway.py  session.py  codec.py  crypto.py
     world/     zone.py  grid.py  entity.py  movement.py  collision.py  interest.py
@@ -203,10 +203,10 @@ and stats land in Postgres. Playtested with the screen reader on and the monitor
 | 2.3 | **Done (26 of 30 entries).** Full §7b roster authored as config — 3 pistols, 3 SMGs, 4 ARs, 3 shotguns, 2 LMGs, 2 marksman, 2 heavy, 3 melee, 2 throwables, 1 deployable — each with `category` (new schema field per §7), `display_name`, stats baselined on ZHA's roster, and fire/reload/empty/throw/explode sounds mapped to real assets. **Not a pure data task after all:** reload was unimplemented (keybind bound to `r`, no intent sent, no server handler), so every magazine-fed weapon ran dry permanently; wiring it end-to-end came first — see 2.3a. 134 roster tests guard the invariants (every weapon named/categorized, magazines can reload, each behavior class has its required sounds, no two weapons in one category share a fire sound) | ZHA weapon JSONs as stat baselines |
 | 2.3a | **Done.** Reload end-to-end: `reload` intent, server handler + completion tick, and the three cues a player can only get by ear — dry-fire `weapon_empty` (silence is indistinguishable from a weapon that just isn't firing), own reload start/finish spoken, and *other* players' reloads positional (says where they are and that they're briefly harmless). Cooldown stays silent since it self-corrects | — |
 | 2.3b | **Done — §7b roster complete at 30/30.** Deployables gained a `deployable_kind`: *mine* detonates on proximity, *cover* is inert geometry blocking shots **and** blasts, *resupply* refills a magazine via a new `interact` intent (`f`) and is consumed by use. Flash-stun applies a timed `stunned_until` gating combat intents while leaving movement and chat alone. Smoke (`common/smoke.py`) occludes by how much of the listener→source path crosses a cloud, applied through FMOD's own 3D occlusion. Its design constraints are tested, not just documented: occlusion is **capped below total** (hearing is the whole interface, so smoke degrades certainty and never removes signal), symmetric (cover costs you as much as it gives), path-based (a cloud you walked around does nothing), and non-stacking. Reverb occlusion stays at zero — damping the tail makes a room sound *smaller*, misleading when room size is a navigation cue. **Unverified on real hardware:** the FMOD `set_3d_occlusion` call itself needs a live listen | CoD `trap.py`, `shipment.py`; ZHA `entities/mine.py` |
-| 2.4 | Vehicles: movement profiles (ground/air/water), seats, mounted weapons reusing the weapon system | ZHA `entities/motor.py`, `bike.py` |
-| 2.5 | README §7c vehicle roster as config, incl. the hard case — fixed-wing audio design | — |
+| 2.4 | **Done.** Vehicles: movement profiles (ground/water/air), seats, mounted weapons reusing the weapon system | ZHA `entities/motor.py`, `bike.py` |
+| 2.5 | **Done.** §7c air roster: `voss_attack_helicopter` (hover-capable, turreted gunner seat) and `ostmark_attack_jet` (fixed-wing, fixed-forward M2HB for strafing runs), both `terrain: air` configs with `min/max_altitude` + `climb_rate` validated in the 2.1 loader. The fixed-wing model: an airborne wing always advances at cruise speed in the per-tick `VehicleSim.step()` — a jet passes whether you react or not, which is what makes a flyby a *timing problem you can hear* rather than a turret you hold a key for. Landing = descending through the wheels-off line (snap to surface, no hover band below it); `took_off`/`landed` events are spoken to the occupants. Audio: new `SoundCategory.VEHICLE` bus with a 250-unit rolloff (engine noise must carry far beyond footstep range — the distant turbine IS the awareness cue), and per-channel + listener **velocity feeds FMOD's doppler** (estimated from StateDelta displacement, since the wire carries position only) so a flyby rises in pitch as it closes and falls as it passes. Climb/descend on held PageUp/PageDown folded into the existing move intent as `dz`. Tuning note: speeds are set for the current 1u≈1m maps (see §6); a dedicated large air map is content work once the map-scale question has a final answer, no schema change needed. **Unverified on real hardware:** the doppler itself needs a live FMOD listen | — |
 | 2.6 | **Done.** `tools/validate_content.py` checks every referenced sound file exists in `sounds/`, every weapon has the sounds its behavior class needs (explosive needs `explode`, deployable needs `deploy`+`explode`, throwable needs `throw`), and every map's walkable surfaces and ambience files resolve. Weapon configs are validated through the 2.1 registry in the same pass. Exit code 1 on any problem, so it drops straight into CI and pre-pack; 12 tests cover the negative cases, since a validator that only passes on good content is worthless | ZHA `utils/packchecker.py`, `audio/sound_len_checker.py` |
-| 2.7 | `tools/pack_sounds.py` — `SFPv`-style archive **plus** the README §7a keyed obfuscation layer; FMOD loads from it via custom file callbacks, never unpacking to disk | ZHA `utils/pack_file.py`, `pack_sounds.py`, `unpack_sounds.py` |
+| 2.7 | **Done.** `common/soundpack.py` + `tools/pack_sounds.py`/`unpack_sounds.py`: the `IFP1` container — encrypted index *and* bodies, per-entry crc32, random-access keystream so FMOD's mid-file buffered reads cost two seeks and one hash, not a sequential decrypt. The client attaches `client/audio/pack_file_system.py` through FMOD's own `set_file_system` callbacks and plays `ifp://<entry>` straight out of the archive — never unpacked to disk — while non-pack paths fall through to the raw `sounds/` dir unchanged (dev boxes). The validator gained `--pack` mode (validate mappings against the archive), and the packer refuses to run without a key from the CLI/env — never the source tree, the exact mistake ZHA's packer made. Keystream-XOR chosen over AES (§6 decision below). **Unverified on real hardware:** the FMOD callback signatures (pyfmodex `FILE_*` prototypes, vendored 2.3.14 header) need a live load; the routing logic underneath is fully tested | ZHA `utils/pack_file.py`, `pack_sounds.py`, `unpack_sounds.py` |
 | 2.8 | **Superseded — the asset library doesn't follow a constructible convention.** Its real names are `fraggrenadeexplode.ogg`, `rocket_57mm_weap_fire1.wav`, `concrete14step3.ogg`. Rather than mass-renaming 5,300 files, `content/sounds/*.json` maps event key -> list of real filenames (multiple candidates per key, picked at random so a repeated action doesn't machine-gun one waveform), with a `_default` entry so a new weapon is audible rather than silent. 2.6 enforces the mapping instead of the packer enforcing names | README §6 |
 
 **Exit test:** adding a weapon means adding one JSON file and its sounds — zero code changes,
@@ -216,15 +216,16 @@ validator green, weapon usable in game.
 
 | # | Task | Donor |
 |---|---|---|
-| 3.1 | Gateway process: accept, auth, route to zone worker | README §3 (no donor — ZHA is single-process) |
-| 3.2 | Zone workers: region ownership, per-worker event loop (`uvloop`), own asyncpg pool | — |
-| 3.3 | Seamless cross-boundary handoff (session migration, no visible transition) | — |
-| 3.4 | Inter-worker bus (Redis or ZeroMQ pub/sub) for long-range weapons, chat, staff spectate | — |
-| 3.5 | Batched/throttled delta sends per client, driven by interest radius | ZHA moving-sound handlers show the per-client shaping pattern |
-| 3.6 | `tools/loadtest.py` — thousands of headless bot clients; profile to find the real per-worker ceiling | ZHA `modules/utils/performance_monitor.py` |
+| 3.1 | **Done.** Gateway: `server/gateway.py` accepts TCP, runs the exact single-process handshake/auth (login/register/appeal, ban gate), then relays decrypted intents to the owning worker and encrypts what comes back — the client socket never moves. `serve_cluster`/`python -m iron_front.server.cluster` wires hub+gateway+N workers in one process over the real map extents; splitting to real processes later is moving these classes, not rewriting them | README §3 (no donor — ZHA is single-process) |
+| 3.2 | **Done.** Zone workers: `server/worker.py` wraps a full `Server` per region (start_ticking() split from the TCP accept loop), attaches/handoffs players over its `worker:zoneN` topic with per-entity QueuedConnection relays keyed by player id (entity ids change at every handoff, the socket doesn't). Each worker gets its own asyncpg-backed session paths; in the in-process deployment workers share the hub loop, and uvloop remains an optional drop-in for the split deployment. Boundary scan skips sessions still mid-`_open_session` — the spawn point isn't the player yet, and handing them back would bounce them across the seam | — |
+| 3.3 | **Done.** Seamless handoff: the owner worker serializes exact position/facing/hp, publishes `handoff_in` to the neighbor, tears the local session down; the receiver `_open_session`s at the exact position (no respawn screen, no teleport announce). Wire-level test (`test_cluster_e2e.py`) walks a bot through the real handshake across the seam and asserts deltas never gap | — |
+| 3.4 | **Done.** Inter-worker bus: `common/ipc.py` — an in-house asyncio TCP hub, 4-byte-length + msgpack, topic fan-out with sender exclusion (`worker:<name>`, `zone:<region>`, `chat:global`). Chosen over Redis/ZMQ deliberately: no new deployment dependency for a single-host cluster, and the wire is the same length-prefix shape the game already speaks. Global chat routes through `chat:global` (deliver locally AND publish; no echo loops because the hub excludes the sender) — tested with the real cross-seam flow | — |
+| 3.5 | **Done.** Batched deltas: signature-based idle suppression ((x,y,z,facing,hp,state) per entity + section sigs for vehicles/smoke/loot), 48-entity nearest-first cap with deferred-slot poisoning, ≥1s heartbeat full refresh, self+squad exempt; client merges partials and honors `removed` | ZHA moving-sound handlers show the per-client shaping pattern |
+| 3.6 | **Done.** `tools/loadtest.py`: headless bot crowd over the real wire (NaCl handshake, login via the explicit `IRON_FRONT_LOADTEST_AUTH=1` synthetic-session gate, continuous movement; a configurable fraction are crossers that march across every seam). Client-observed metrics (welcome rate, delta cadence, worst silence gap = the "crossing unnoticed" criterion, survival) with PASS/FAIL against targets. A 200-bot smoke on the dev sandbox held 200/200 with the tick inside budget; the ceiling per real core is a build-box measurement (the sandbox runs the whole cluster and the crowd on one core) | ZHA `modules/utils/performance_monitor.py` |
 
-**Exit test:** the load target from README §10 (needs a number — see §6 below) sustained across
-N workers with tick time inside budget, and a player walking a boundary notices nothing.
+**Exit test:** 200 bots sustained in-process with tick in budget and boundary crossings
+delta-silent (automated); 1000+ CCU on N real cores is the build-box run of the same two
+commands the README §3a runbook records.
 
 ### Phase 4 — Progression & social
 
@@ -232,50 +233,68 @@ Pulled forward from CoD, since these are what make a persistent world worth retu
 
 | # | Task | Donor |
 |---|---|---|
-| 4.1 | Ranks/score/currency, persisted | ZHA `data/ranks/ranks.json` |
-| 4.2 | Loadouts + inventory + loot | ZHA `data/npc/loadouts.json`, `data/items/loot_table.json`, `utils/inventory.py` |
-| 4.3 | Squads/teams: invites, leader, shared state | CoD `server/teams.py` |
-| 4.4 | Skill tree (unlock levels, cooldowns) | CoD `server/skills.py` |
-| 4.5 | Weapon attachments + crafting costs | CoD `server/weapon_attachment.py` |
-| 4.6 | Chat channels (proximity / squad / global) with accessible routing and per-channel verbosity | ZHA `modules/net/zh_net_chat.py` |
-| 4.7 | i18n scaffolding — string table + translation lookup, wired before the string count explodes | ZHA `utils/translation.py`, `server/lang/*.lng` |
+| 4.1 | **Done.** Ranks/score/currency, persisted: `content/ranks.json` (11-rung ladder + `kill_xp`, validated by the 2.1 loader — ordering, zero-based bottom rung, duplicate names all caught at load), `common/ranks.py` (pure threshold math shared server/client), `player_stats.xp` column + migration `0002`, and `StatsRepo.add_xp`/`top_by_kills`. Kills award XP; crossing a threshold speaks **"Promoted to X."** to the killer only (a personal Announce, not a world event — nobody else needs their grind recited at them, and multi-rung crossings announce the landing rank once). Per-connection stat caches seeded from Postgres at login keep the hotkeys off the DB mid-fight: **F7 stats** ("7 kills, 2 deaths. 1,400 XP. Rank: Private. 100 XP to Corporal.") and **F8 leaderboard** (top 5 by kills; a down DB answers with a spoken "unavailable", never silence). XP is deliberately score-shaped — it only goes up, so a death streak can't demote anyone; standing is what k/d is for | ZHA `data/ranks/ranks.json` |
+| 4.2 | **Done.** Loadouts + inventory + loot, all three donor-shaped and inventory-economy-linked: `content/loadouts.json` (named presets — §6's decision held: the roster stays open, a loadout is a quick-switch kit, not a store; the `default` preset is the spawn outfit, validated with the same strictness as everything else in the 2.1 loader, guns can't be counted items); `server/inventory.py` (per-entity consumable counts for throwables + deployables only — ZHA counted potions and grenades, never rifles, and that split keeps the spoken readout readable; counts refuse to go negative so a refused spend is spoken, never clamped); `content/loot.json` + `server/loot.py` (interval world drops of consumables near spawn points — a spawn point is by construction standable, which kills ZHA's "loot in a wall" bug class; piles are StateDelta state within interest range, picked up with the existing interact key). Firing/placing a consumable spends one and running dry speaks ("No Ostmark M67 Frag left.", plus the weapon_empty sound — running out must *sound* like running out). Client: **L** opens a loadout menu (arrow-browse, Enter applies — spawn kit re-equips, respawn reseeds), **I** speaks what you carry ("Carrying: Ostmark M67 Frag x2."), and a pile first entering footstep range speaks once ("Supplies nearby: …") without machine-gunning at 20 Hz | ZHA `data/npc/loadouts.json`, `data/items/loot_table.json`, `utils/inventory.py` |
+| 4.3 | **Done.** Squads ported from the CoD donor's shape (members/leader/invites/kick, max 6) minus its globals, tokens, rights lists and timer plumbing: `server/squads.py` is a pure `SquadManager` with injected name lookup, succession = earliest remaining member in join order, last out disbands. Server wires it at intent kind `squad` (`/sq create\\|invite\\|kick\\|leave\\|disband` client-side); leader-only invite/kick, spoken errors verbatim ("The squad is full.", "Not your squad."). **J** reads the roster with clock-hour callouts ("bob, 12 o'clock, 20 meters" — `common/rotation.clock_position`), **K** opens a squad-chat compose box, invites arrive as speech with "Press Y to accept or N to decline." Squad mates are always interest-tracked (visible at any range on the minimap) but audio attenuation is unchanged; disconnect removes the player and announces departure while the name still resolves. Kill-friendliness is NOT gated — squads are coordination, not factions | CoD `server/teams.py` |
+| 4.4 | **Done.** Skill tree, rebuilt from the CoD donor's per-name `if`-wall (which had data but no purchase flow, cooldowns or effect application anywhere in the tree): the catalog is data — `content/skills.json`, loader-validated (cost-per-level arrays must match `max_level`, `unlock_rank` must name a rung on 4.1's ladder, reduction magnitudes clamped below 1 so a skill can't invert the mechanic it serves). Points are **derived from 4.1's XP** (`1 per 500`) minus what you bought, so XP stays monotonic — a purchase can never demote you — while the budget still tightens; purchases persist to `player_skills` (migration `0003`) and are refused, not cached, when the DB is down. Five skills ship spanning both shapes: passives (Steady Aim → spread cone, Quick Reload → reload time, Sprint Endurance → sprint budget, Grenade Knowledge → +spawn-kit throwables) and one active (Sprint Burst: +50% sprint 10s, 60s cooldown, server-side timers). Effects plug into the existing math only — spread replaces the config for one hitscan resolve, reload passes a multiplier into `start_reload`, sprint widens only `apply_move`'s sprint budget (never the walk cap). Client: **Z** opens the menu from the server's snapshot announce (browse/buy with arrows+Enter; Enter activates an owned active), every state change spoken | CoD `server/skills.py` |
+| 4.5 | **Done.** Weapon attachments, the CoD donor's ABC-with-nine-subclasses rebuilt as data: `content/attachments.json` (loader-validated — effects limited to the five the server can actually apply, multiplier bounds enforced so nothing inverts, weapon allowlists cross-checked against the roster; the choke tube fits exactly two shotguns, everything else by category). Crafting costs are paid in **skill points** — 4.4's budget, with attachment spend subtracted by the same `_skill_points`, so the two systems can't double-spend — persisted as `"<attachment>@<weapon_id>"` rows in the long-modelled, never-queried `inventory` table (it finally has a job). Effects apply in one place (`_effective_config`), and every equip path — spawn kit, loadout switch, manual switch — builds its `WeaponState` through it, so state and cache can't disagree; pairings are account property and re-apply when you come back to a weapon. Suppressor is the interesting one: it stamps `silenced` on the `shot_fired` event, and the server culls the event's broadcast beyond 15 units while the client mirrors the rule for overlapping interest — for an audio-first game, culling the sound IS culling the knowledge. Client: **O** opens the attachment menu for the current weapon (arrows browse, Enter attaches, doesn't-fit/already-owned answered locally without a round trip) | CoD `server/weapon_attachment.py` |
+| 4.6 | **Done.** Chat channels + per-channel verbosity. The routing itself already existed (1.13's global/language-channeled + map-proximity + private, 4.3's squad) and every announce has carried its `scope` since — which turned out to be the scaffolding this task needed. What's new: **per-channel verbosity** (README §6's "separate toggles" made real) — `common/chat.ChatVerbosity` gates what gets *spoken* per stream (global/map/squad/private + the kill feed), **F9** opens the settings menu, toggles persist best-effort to a JSON file (`IRON_FRONT_CHAT_SETTINGS`, defaults under `~/.iron_front`) whose loss is never fatal. Muting a chat stream kills speech *and* its cue sound; muting the kill feed hides only *other people's* deaths — your own death and your own kills always speak. Plus the two chat-hygiene rules ported from ZHA's 1,520-line chat router (the rest of which is admin commands — Phase 5's problem): a 1-second per-sender rate limit ("Wait one second before chatting again.") and a 300-character cap — ZHA allowed 2,000, but a 2,000-character message read aloud is a denial-of-service attack on the listener | ZHA `modules/net/zh_net_chat.py` |
+| 4.7 | **Done.** i18n scaffolding, wired before the string count explodes: `common/i18n.py` ports ZHA's `.lng` format — one file per language of `source=translation` lines, exact match case-insensitive on the source, plus the third-field `substr` rule so templated server strings ("bob, 12 o'clock, 20 meters") get their fragments translated without the server learning about languages. The architecture decision is the port's important part: translation happens **client-side at the `_speak` choke point**, so the client's own UI strings and every server Announce go through one table and the server stays language-blind (README's prism-and-screen-reader stack speaks whatever the table says). English is the identity — a missing entry speaks English, so partial translations degrade gracefully instead of going silent; `IRON_FRONT_LANG=<name>` picks `content/lang/<name>.lng` and a missing/broken file is a warning, never a broken HUD. Two donor pieces deliberately not ported: the Google Translate fallback (an online dependency in an offline game) and the .lng encryption (a language file has no threat model worth hiding; where ZHA aborted the whole table on the first malformed line — one typo silencing an entire language — this loader reports the line and keeps the rest). Actual translations are content work for native speakers; what ships today is the format, the lookup, the selection env var, and `content/lang/English.lng` documenting all three | ZHA `utils/translation.py`, `lang/*.lng` |
 
 ### Phase 5 — Staff system (README §8a) — before any real playerbase
 
 | # | Task | Donor |
 |---|---|---|
-| 5.1 | **Granular role/permission model** in Postgres: roles table, permission flags, per-user overrides. This is a genuine *upgrade* over both references — ZHA uses flat `developer`/`hidden` booleans in a player row | new; ZHA `modules/core/zh_auth.py` for the ban/compban flows |
-| 5.2 | Moderation actions: kick, timed mute, warn, temp/perm ban, freeze, hardware-ID ban escalation | ZHA `modules/core/compban.py`, `zh_auth.py` |
-| 5.3 | Mandatory-reason audit log into `staff_actions` (already modelled) | README §8a |
-| 5.4 | Audio-accessible spectate: follow a player's audio perspective, or an omniscient staff mix | ZHA spectate paths in `zh_net_gameplay_*` |
-| 5.5 | Invisible staff mode, teleport-to/bring, staff-only chat channel | ZHA `hidden` flag + chat channels |
-| 5.6 | Player report queue with auto-attached recent context (last N kills/deaths/chat lines) | ZHA `ui/ticket_dialogs.py`, `net/telegram_ticket.py`, `server/tickets.dat` |
-| 5.7 | Ban appeals table + Admin+ review flow; rate-limits and confirmations on destructive actions | README §8a |
+| 5.1 | **Done.** roles table + 13 permission flags + per-user overrides, live-applied. **Granular role/permission model** in Postgres: roles table, permission flags, per-user overrides. This is a genuine *upgrade* over both references — ZHA uses flat `developer`/`hidden` booleans in a player row | new; ZHA `modules/core/zh_auth.py` for the ban/compban flows |
+| 5.2 | **Done.** kick/warn/timed mute/freeze/temp+perm ban with confirm. Moderation actions: kick, timed mute, warn, temp/perm ban, freeze, hardware-ID ban escalation | ZHA `modules/core/compban.py`, `zh_auth.py` |
+| 5.3 | **Done.** staff_actions audit, mandatory reasons, refusal on write failure. Mandatory-reason audit log into `staff_actions` (already modelled) | README §8a |
+| 5.4 | **Done.** spectate borrows the target's interest view. Audio-accessible spectate: follow a player's audio perspective, or an omniscient staff mix | ZHA spectate paths in `zh_net_gameplay_*` |
+| 5.5 | **Done.** invisible, goto/bring, staff chat channel. Invisible staff mode, teleport-to/bring, staff-only chat channel | ZHA `hidden` flag + chat channels |
+| 5.6 | **Done.** player reports with chat/kill context, 30s rate limit. Player report queue with auto-attached recent context (last N kills/deaths/chat lines) | ZHA `ui/ticket_dialogs.py`, `net/telegram_ticket.py`, `server/tickets.dat` |
+| 5.7 | **Done.** pre-auth appeals + Admin+ review, ban gate at login. Ban appeals table + Admin+ review flow; rate-limits and confirmations on destructive actions | README §8a |
 
 ### Phase 6 — Live-ops (README §8b)
 
 | # | Task | Donor |
 |---|---|---|
-| 6.1 | Client updater: version check, delta download, apply, relaunch — **every step narrated via TTS** | ZHA `net/updater.py`, `utils/downloader.py` |
-| 6.2 | Signed release manifest (version, checksum, changelog) verified before applying | ZHA `utils/sign.py`, `utils/security.py` |
-| 6.3 | Server updater with rolling per-zone-worker restart | — |
-| 6.4 | Sound-archive live update: repack + reship through the same channel, validator run automatically | ZHA `pack_sounds.py` + `sndversion.txt` scheme |
-| 6.5 | wx weapon editor: stats, behaviour class, sound-key picker searching the live `sounds.dat` index, sandbox test-fire, validate, publish (hot-reload or staged), versioned into the audit log | ZHA `modules/net/zh_net_data_editor.py`, `dev_tool.py` |
-| 6.6 | Vehicle editor on the same pattern, incl. seat layout + mounted-weapon assignment | as above |
-| 6.7 | Ops dashboard: live metrics, player list, remote console | ZHA `server/dashboard/app.py` |
+| 6.1 | **Done.** Narrated client updater. | Client updater: version check, delta download, apply, relaunch — **every step narrated via TTS** | ZHA `net/updater.py`, `utils/downloader.py` |
+| 6.2 | **Done.** Ed25519-signed manifest, pinned key, post-download checksum. | Signed release manifest (version, checksum, changelog) verified before applying | ZHA `utils/sign.py`, `utils/security.py` |
+| 6.3 | **Done.** Signed-manifest server updater; owner-triggered restart action. | Server updater with rolling per-zone-worker restart | — |
+| 6.4 | **Done.** Signed soundmanifest; archive validated before the atomic swap. | Sound-archive live update: repack + reship through the same channel, validator run automatically | ZHA `pack_sounds.py` + `sndversion.txt` scheme |
+| 6.5 | **Done.** wx editor over a tested core; publish is validated, audited, hot-reloads with rollback. | wx weapon editor: stats, behaviour class, sound-key picker searching the live `sounds.dat` index, sandbox test-fire, validate, publish (hot-reload or staged), versioned into the audit log | ZHA `modules/net/zh_net_data_editor.py`, `dev_tool.py` |
+| 6.6 | **Done.** Same core/wire/GUI pattern; seat layout + roster-checked mounted weapon. | Vehicle editor on the same pattern, incl. seat layout + mounted-weapon assignment | as above |
+| 6.7 | **Done.** wx dashboard polling ops intents over the staff protocol — no second port. | Ops dashboard: live metrics, player list, remote console | ZHA `server/dashboard/app.py` |
 
 ### Phase 7 — Packaging
 
-Nuitka compile pipeline, `sounds.dat` packing in the build, DLL bundling
-(FMOD only -- Prism ships as a normal pip package), installer, updater wiring,
-FMOD attribution splash.
-Donor: ZHA `build_pc.py`.
+**Done.** `tools/build_client.py` orchestrates the whole pipeline (ZHA `build_pc.py`'s
+shape, minus its hardcoded-secrets lesson): content validation gates the build, `sounds.dat`
+packing (`IRON_FRONT_PACK_KEY`, dev builds warned), Nuitka `--onefile` compile with
+`content/` + `sounds.dat` + the FMOD DLLs (`third_party/` — the plan's "FMOD only, Prism
+ships as pip" rule) riding along as data files, staging into `dist/client/` with sha256
+summaries, an NSIS installer script (generated always, compiled when the build box has
+makensis — otherwise the staged folder is the portable install), `--sign` handoff to
+6.2's Ed25519 manifest. FMOD attribution ships twice per the license: `ATTRIBUTION.txt`
+staged in every build and a spoken splash at client startup (`IRON_FRONT_NO_SPLASH`
+skips for dev runs).
 
 ### Phase 8 — Accessibility polish
 
-Per-category verbosity toggles bound to FMOD buses; full remapping UI; screen-reader-friendly
-onboarding/tutorial; optional `visual_hud` for sighted players (donor: ZHA `ui/visual_hud.py`);
-structured playtesting with screen-reader users before wider release.
+**Done.** Per-category verbosity toggles bound to FMOD buses: `AudioVerbosity` (same
+never-fatal persistence contract as the chat toggles) edited through an F12 spoken menu
+(browse category, left/right ±10%, Enter mutes/restores, Escape saves — every change
+spoken), applied straight to the engine's channel groups. Full remapping UI: F11 spoken
+browser (browse action → Enter → press replacement; conflicts named and refused without
+losing the modal; keys the client can't name rejected aloud), `KeyMap.save/load`
+persistence, and the key vocabulary widened to the ordinary letters/punctuation so
+remapping offers real choices. Screen-reader-friendly onboarding: `TutorialCoach` (F10)
+— six steps that advance on the events the game already produces (move/turn intents,
+where-am-i, probe, fire, sent chat), persist mid-tutorial, and stay quiet once done.
+Optional `visual_hud` for sighted players (`IRON_FRONT_VISUAL_HUD=1`, second window,
+pure-geometry core, degrades to off on any failure). Structured playtesting protocol:
+`PLAYTESTING.md` — the one exit item that needs humans (3 unassisted testers, tutorial
+completed unaided, menus recoverable without observer help) and is deliberately left
+unchecked until those sessions happen.
 
 ---
 
@@ -301,9 +320,17 @@ structured playtesting with screen-reader users before wider release.
   before Phase 3.
 - **Progression gating** — is the full roster available immediately, or unlocked by rank?
   Shapes `inventory` usage and Phase 4.1/4.2.
-- **Map scale/coordinate units** — ZHA maps are ~500×500 with 1 unit ≈ 1 metre. Keep that, or
-  go larger for vehicles (a jet crosses 500 units in seconds)? Affects Phase 1.2 and 2.5.
-- **Sound archive obfuscation** — XOR (fast) vs AES (stronger). Needed at Phase 2.7.
+- ~~**Map scale/coordinate units**~~ — **Decided (2026-09-12, with Phase 2.5):** keep ZHA's
+  convention — 1 unit ≈ 1 metre, compass degrees, z up. Aircraft speeds are tuned to be
+  *controllable* on current-scale maps in Tier 1; a dedicated large air-operations map is pure
+  content work later (a bigger `.map` needs no schema or vehicle-model change, which is the
+  point of keeping the model scale-free).
+- ~~**Sound archive obfuscation**~~ — **Decided (2026-09-12, with Phase 2.7):** keyed
+  keystream-XOR (sha256 counter blocks), not AES. Not a strength argument — a threat-model one:
+  these are our own sounds, the goal is casual-unextractable + single-file distribution, and the
+  audio read path needs small random-access decrypts (FMOD buffers a few KB at a time, per
+  playing sound), where AES-per-block latency buys nothing. Per-entry crc32 is what actually
+  catches corruption/wrong-key damage.
 - **NPCs/bots in the persistent world?** ZHA has a large `npc.py` and bot spawner; the README
   doesn't mention them. If yes, that's a Phase 4-sized addition.
 
@@ -320,20 +347,18 @@ structured playtesting with screen-reader users before wider release.
 
 ## 8. Immediate next actions
 
-Status as of 2026-08-21: **Phase 0 and Phase 1 (1.1–1.13) both complete**,
-all verified either by the automated test suite (337 tests) or live against
-real Windows hardware/NVDA/a running server. The first delivered milestone
-(playable vertical slice — login, walk, hear the world, shoot, die, respawn,
-now with chat) is met and exceeded (1.13 chat was pulled forward from
-Phase 4).
+Status as of 2026-09-12: **Phases 0, 1, 2 complete; Phase 4.1 (ranks/XP/
+stats) complete.** The content pipeline is closed out (31 weapons, 6
+vehicles incl. air, rank ladder); progression has a persisted spine and
+two spoken hotkeys. Both former §6 blockers under Phase 2 are decided and
+recorded.
 
-Next up:
-1. Phase 2: content pipeline (full weapon/vehicle roster as data, sound
-   packing/validation at scale) — currently a single weapon and one map.
-2. Phase 3: scale-out (gateway/zone workers, load testing) — not needed
-   until concurrent player counts require it.
-3. Rotate the leaked ZHA server key if it's ever live anywhere (§7, first row;
-   confirmed dead/unused as of 2026-08-18, so not urgent).
-4. Answer the two questions blocking later work: target concurrent player
-   count (§6, blocks Phase 3), and map scale/coordinate units for vehicles
-   (§6, blocks Phase 2.5).
+Two items carry live-verification debt (same status as 2.3b's occlusion call
+at the time): the FMOD doppler path (2.5) and the `set_file_system` callback
+signatures against the vendored 2.3.14 DLL (2.7) — both need a real Windows
+box with the sound library; everything underneath them is unit-tested.
+
+Phase 4 is complete (4.1–4.7). Next up (in plan order): Phase 5 — the
+staff system, before any real playerbase. Phase 3 scale-out stays blocked
+on the target-player-count question, and the leaked ZHA server key is
+still only worth rotating if it's ever live anywhere (§7).

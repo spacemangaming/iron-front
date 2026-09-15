@@ -96,6 +96,30 @@ intent (move, fire, enter vehicle), server resolves and broadcasts deltas. This
 matters doubly here: it also lets you keep the audio cues consistent and cheat-free,
 which matters a lot for a game where players can't visually verify anything.
 
+### 3a. Running the cluster and load-testing it
+
+The topology above exists in code and can run in one process (dev default) or be
+split across processes later by moving, not rewriting, the same classes:
+
+```bash
+# in-process cluster: one hub, one gateway, N zone workers over the real map
+python -m iron_front.server.cluster --regions 4 --port 8765
+
+# synthetic crowd over the real wire (NaCl handshake, login, movement):
+#   - a fraction of bots are "crossers" that march across every region seam;
+#     the exit criterion is that a crossing is invisible (no delta gap)
+#   - with no database, set IRON_FRONT_LOADTEST_AUTH=1 on the server and log
+#     in as lt-* (deterministic synthetic sessions, explicit opt-in only)
+IRON_FRONT_LOADTEST_AUTH=1 python -m iron_front.server.cluster --regions 4
+PYTHONPATH=src python tools/loadtest.py --port 8765 --players 1000 --seconds 120
+```
+
+`tools/loadtest.py` prints a summary (welcome rate, per-bot delta cadence, worst
+silence gap, connection survival) and PASS/FAIL against the §9 load milestone.
+The gateway is deliberately the single client-facing process; if a future run
+shows gateway relay lag at ~1000+ CCU, the first shard point is per-gateway
+relay topics (`worker:gateway:<shard>`), not a protocol change.
+
 ## 4. World & Scale Model
 
 - **No matches.** One or more persistent zones (start with one map, design the zone

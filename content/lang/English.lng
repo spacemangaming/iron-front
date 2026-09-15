@@ -1,0 +1,11 @@
+# Iron Front language table -- English (the identity).
+#
+# English needs no entries: any string with no translation speaks as-is.
+# Other languages live here as <Language>.lng (e.g. German.lng) with one
+# "source=translation" line per string, selected client-side with
+# IRON_FRONT_LANG=<name>.
+#
+# Format (ported from ZHA's lang/*.lng):
+#   Reload.=Nachladen.                  exact match, case-insensitive on the source
+#   o'clock=Uhr=substr                  fragment replacement inside templated strings
+# Lines starting with '#' are comments; a source may not contain '='.
