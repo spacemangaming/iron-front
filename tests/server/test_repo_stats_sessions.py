@@ -50,3 +50,44 @@ async def test_session_start_and_end(player, db_session):
     await repo.end(session_row.id)
     await db_session.refresh(session_row)
     assert session_row.ended_at is not None
+
+
+async def test_add_xp_accumulates_and_returns_the_total(db_session):
+    from iron_front.server.db.repo.stats import StatsRepo
+
+    player = await PlayerRepo(db_session).create(
+        f"xp_{uuid.uuid4().hex[:10]}", f"{uuid.uuid4().hex}@example.com", "pw"
+    )
+    repo = StatsRepo(db_session)
+    assert await repo.add_xp(player.id, 250) == 250
+    assert await repo.add_xp(player.id, 100) == 350
+
+
+async def test_add_xp_ignores_non_positive_amounts(db_session):
+    from iron_front.server.db.repo.stats import StatsRepo
+
+    player = await PlayerRepo(db_session).create(
+        f"xp0_{uuid.uuid4().hex[:10]}", f"{uuid.uuid4().hex}@example.com", "pw"
+    )
+    repo = StatsRepo(db_session)
+    await repo.add_xp(player.id, 50)
+    assert await repo.add_xp(player.id, 0) == 50
+    assert await repo.add_xp(player.id, -5) == 50
+
+
+async def test_top_by_kills_orders_best_first(db_session):
+    from iron_front.server.db.repo.stats import StatsRepo
+
+    repo = StatsRepo(db_session)
+    names = []
+    for index, kills in enumerate((2, 9, 5)):
+        player = await PlayerRepo(db_session).create(
+            f"lb_{index}_{uuid.uuid4().hex[:8]}", f"{uuid.uuid4().hex}@example.com", "pw"
+        )
+        names.append((player.username, kills))
+        for _ in range(kills):
+            await repo.record_kill(player.id)
+
+    rows = dict(await repo.top_by_kills(limit=10))
+    assert rows[names[1][0]] == 9  # the 9-kill player is top of the trio's peers
+    assert set(rows) >= {name for name, _ in names}

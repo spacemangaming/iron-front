@@ -32,16 +32,26 @@ from iron_front.client.audio.engine import AudioEngine, SoundCategory
 from iron_front.client.audio.pool import SoundPool
 from iron_front.client.audio.positioning import ENTITY_KEY_PREFIX, sync_entity_sounds
 from iron_front.client.game.awareness import describe_location, location_to_speech, radar_probe
+from iron_front.client.game.onboarding import TutorialCoach
 from iron_front.client.game.pygame_keys import held_key_names, key_name_for_event
 from iron_front.client.speech.tts import Priority, SpeechEngine
 from iron_front.client.ui.input_loop import intent_for_key_press, move_intent_for_held_keys
-from iron_front.client.ui.keymap import Action, KeyMap
-from iron_front.common.chat import DEFAULT_CHANNEL, LANGUAGE_CHANNELS
+from iron_front.client.ui.keymap import DEFAULT_BINDINGS, Action, KeyMap
+from iron_front.client.ui.visual_hud import visual_hud_enabled
+from iron_front.common.audio_settings import VOLUME_STEP, AudioVerbosity
+from iron_front.common.chat import (
+    CHAT_CHANNELS,
+    DEFAULT_CHANNEL,
+    LANGUAGE_CHANNELS,
+    ChatVerbosity,
+)
 from iron_front.common.crypto import SecureChannel, read_secure_message, send_secure_message
+from iron_front.common.i18n import IDENTITY, LanguageTable
 from iron_front.common.mapformat import MapData, parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.common.smoke import occlusion_between
 from iron_front.common.soundmap import SoundRegistry
+from iron_front.common.soundpack import PACK_URI_PREFIX, SoundPack
 
 # Same reasoning as map_data below: the weapon roster is shared static
 # content, read directly off disk rather than synced over the network,
@@ -51,7 +61,11 @@ from iron_front.common.soundmap import SoundRegistry
 # pull anything server-only into the client.
 from iron_front.server.combat.behavior import WeaponBehavior, behavior_for
 from iron_front.server.combat.weapon import WeaponConfig
-from iron_front.server.content.loader import DEFAULT_CONTENT_DIR, ContentRegistry
+from iron_front.server.content.loader import (
+    DEFAULT_CONTENT_DIR,
+    ContentRegistry,
+    Loadout,
+)
 from iron_front.server.vehicle import VehicleConfig
 
 log = logging.getLogger("iron_front.client.game.session")
@@ -111,8 +125,16 @@ class ChatMode(StrEnum):
     NONE = "none"
     COMPOSE_GLOBAL = "compose_global"
     COMPOSE_MAP = "compose_map"
+    COMPOSE_SQUAD = "compose_squad"
     CHANNEL_SELECT = "channel_select"
+    CHAT_SETTINGS = "chat_settings"
+    REMAP_PICK = "remap_pick"  # Phase 8: browse actions, Enter to rebind
+    REMAP_PRESS = "remap_press"  # Phase 8: waiting for the replacement key
+    AUDIO_SETTINGS = "audio_settings"  # Phase 8: per-category FMOD bus volumes
     WEAPON_SELECT = "weapon_select"
+    LOADOUT_SELECT = "loadout_select"
+    SKILL_SELECT = "skill_select"
+    ATTACHMENT_SELECT = "attachment_select"
 
 
 _CHAT_SCOPE_SOUNDS: dict[str, str] = {
@@ -128,6 +150,7 @@ _COMPOSE_PROMPTS: dict[ChatMode, str] = {
     "Enter to send, Escape to cancel.",
     ChatMode.COMPOSE_MAP: "Map chat, everyone within 100 meters. Type your message, "
     "Enter to send, Escape to cancel.",
+    ChatMode.COMPOSE_SQUAD: "Squad chat. Type your message, Enter to send, Escape to cancel.",
 }
 
 def _event_position(event: dict) -> tuple[float, float, float] | None:
@@ -178,6 +201,9 @@ class GameSession:
         weapon_registry: dict[str, WeaponConfig] | None = None,
         default_weapon_id: str = "grenner_p9",
         vehicle_registry: dict[str, VehicleConfig] | None = None,
+        loadouts: dict[str, Loadout] | None = None,
+        sound_pack: SoundPack | None = None,
+        language_table: LanguageTable | None = None,
     ) -> None:
         self.network = network
         self.reader = reader
@@ -188,26 +214,78 @@ class GameSession:
         self.speech = speech
         self.map_data = map_data
         self.sounds_dir = sounds_dir
+        self.sound_pack = sound_pack
+        """The sealed sound archive (Phase 2.7), when one is available --
+        every mapped filename then plays from `ifp://<name>` through
+        FMOD's file callbacks instead of from the raw sounds/ directory.
+        None on dev boxes running unpacked."""
         self.sound_registry = sound_registry or SoundRegistry()
         self.weapon_registry: dict[str, WeaponConfig] = weapon_registry or {}
         self.current_weapon_id = default_weapon_id
         self._weapon_select_index = 0
         self.vehicle_registry: dict[str, VehicleConfig] = vehicle_registry or {}
+        self.loadouts: dict[str, Loadout] = loadouts or {}
+        self.language = language_table or IDENTITY
+        self.attachment_state: dict | None = None
+        """Snapshot from the server's "attachments" announce (Phase 4.5):
+        the current weapon's menu rows."""
+        self._attachment_select_index = 0
+        self.spectating = False
+        """True while the server has us borrowing another player's
+        viewpoint (§5.4); Escape then stops the spectate instead of
+        quitting, exactly as the server's announcement promises."""
+        self.skill_state: dict | None = None
+        """Snapshot from the server's "skills" announce (Phase 4.4):
+        points + per-skill entries the Z menu browses locally."""
+        self._skill_select_index = 0
+        self._loadout_select_index = 0
+        self._seen_loot: set[int] = set()
+        """Loot pile ids already spoken for on this contiguous sighting
+        (Phase 4.2) -- a pile is state in every delta, so without this a
+        nearby crate would re-announce at 20 Hz."""
         self._footstep_sound_cache: dict[str, str] = {}
         self.entities: dict[int, dict] = {}
         self.smoke: list[dict] = []
         self.vehicles: dict[int, dict] = {}
-        self._vehicle_motion: dict[int, tuple[float, float, float]] = {}
-        """vehicle_id -> (x, y, monotonic time last seen), for estimating
-        ground speed between StateDeltas -- the protocol carries position,
-        not velocity, so this is a simple distance-over-wall-clock-time
-        proxy, recomputed each time self.vehicles is replaced."""
+        self._vehicle_motion: dict[int, tuple[float, float, float, float]] = {}
+        """vehicle_id -> (x, y, z, monotonic time last seen), for estimating
+        velocity between StateDeltas -- the protocol carries position,
+        not velocity, so this is a simple displacement-over-wall-clock-time
+        proxy, recomputed each time self.vehicles is replaced. Velocity
+        feeds FMOD's doppler (a flyby's rising/falling pitch) as well as
+        the speed-based engine pitch."""
         self._vehicle_pitch: dict[int, float] = {}
+        self._vehicle_velocity: dict[int, tuple[float, float, float]] = {}
+        """Estimated velocity (units/second) per vehicle, from the same
+        StateDelta-to-StateDelta displacement as _vehicle_pitch."""
+        self._own_motion: tuple[float, float, float, float] | None = None
+        """Own (x, y, z, time) as of the last StateDelta, for estimating
+        the listener's own velocity -- doppler is a *relative* velocity
+        effect; flying past a stationary source in a vehicle should sound
+        exactly as pitch-shifted as the source flying past you."""
+        self._own_velocity: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        """Estimated own velocity (units/second), stationary until the
+        second StateDelta gives us a displacement to diff against."""
         self.incoming: queue.Queue = queue.Queue()
         self.engine: AudioEngine | None = None
         self.pool: SoundPool | None = None
         self._running = False
         self.chat_mode: ChatMode = ChatMode.NONE
+        self.chat_verbosity = ChatVerbosity()
+        """Per-stream hear/hide toggles (Phase 4.6), loaded best-effort
+        from disk at construction and saved on every toggle."""
+        self._chat_settings_path: Path | None = None
+        self._chat_settings_index = 0
+        self.tutorial = TutorialCoach()
+        self.audio_verbosity = AudioVerbosity()
+        self._audio_settings_path: Path | None = None
+        self._audio_categories: list[SoundCategory] = list(SoundCategory)
+        self._audio_index = 0
+        self._tutorial_path: Path | None = None
+        self._keymap_path: Path | None = None
+        self._remap_actions: list[Action] = list(DEFAULT_BINDINGS)
+        self._remap_index = 0
+        self._remap_pending: Action | None = None
         self.chat_buffer: str = ""
         self._suppress_next_text_input = False
         """The pygame.KEYDOWN that opens compose mode (e.g. "/") is
@@ -242,18 +320,189 @@ class GameSession:
             await send_secure_message(writer, intent, channel)
 
         self.network.submit(_send())
+        self._tutorial_intent(intent.kind)
+
+    def _tutorial_event(self, event: str) -> None:
+        for line in self.tutorial.notify(event):
+            self._speak(line, Priority.NORMAL)
+        self.tutorial.save(self._tutorial_path)
+
+    def _tutorial_key(self) -> None:
+        """F10: replay the current step; once finished, restart."""
+        for line in self.tutorial.replay_or_restart():
+            self._speak(line, Priority.NORMAL)
+        self.tutorial.save(self._tutorial_path)
+
+    # -- key remapping (Phase 8) -----------------------------------------
+
+    def _start_remap_pick(self) -> None:
+        self.chat_mode = ChatMode.REMAP_PICK
+        self._remap_index = 0
+        action = self._remap_actions[0]
+        self._speak(
+            "Key remap. Up and down to browse actions, Enter to rebind, "
+            f"Escape to cancel. {action.value} is {self.keymap.key_for_action(action)}.",
+            Priority.NORMAL,
+        )
+
+    def _remap_speak_current(self) -> None:
+        action = self._remap_actions[self._remap_index]
+        self._speak(
+            f"{action.value} is {self.keymap.key_for_action(action)}.", Priority.NORMAL
+        )
+
+    def _handle_remap_pick_key(self, pg_key: int) -> None:
+        if pg_key == pygame.K_RETURN:
+            self._remap_pending = self._remap_actions[self._remap_index]
+            self.chat_mode = ChatMode.REMAP_PRESS
+            self._speak(
+                f"Press the new key for {self._remap_pending.value}. Escape cancels.",
+                Priority.NORMAL,
+            )
+            return
+        key_name = key_name_for_event(pg_key)
+        if key_name is None:
+            return
+        if key_name == "up":
+            self._remap_index = (self._remap_index - 1) % len(self._remap_actions)
+            self._remap_speak_current()
+        elif key_name == "down":
+            self._remap_index = (self._remap_index + 1) % len(self._remap_actions)
+            self._remap_speak_current()
+        elif key_name == "escape":
+            self.chat_mode = ChatMode.NONE
+            self._speak("Key remap closed.", Priority.NORMAL)
+
+    def _handle_remap_press_key(self, pg_key: int) -> None:
+        key_name = key_name_for_event(pg_key)
+        if key_name is None:
+            # A key the client can't even name could never fire -- say so
+            # instead of silently swallowing the press (a silent modal is
+            # a trap for this playerbase).
+            self._speak("That key can't be used here. Press another.", Priority.NORMAL)
+            return
+        pending = self._remap_pending
+        assert pending is not None
+        if key_name == "escape":
+            self.chat_mode = ChatMode.NONE
+            self._speak("Key remap cancelled.", Priority.NORMAL)
+            return
+        holder = self.keymap.action_for_key(key_name)
+        if holder is not None and holder is not pending:
+            self._speak(
+                f"{key_name} is already bound to {holder.value}. "
+                "Press a different key, or Escape to cancel.",
+                Priority.NORMAL,
+            )
+            return
+        self.keymap.remap(pending, key_name)
+        self.keymap.save(self._keymap_path)
+        self.chat_mode = ChatMode.NONE
+        self._speak(f"{pending.value} is now {key_name}.", Priority.NORMAL)
+
+    # -- audio category settings (Phase 8, F12) --------------------------
+
+    def _start_audio_settings(self) -> None:
+        self.chat_mode = ChatMode.AUDIO_SETTINGS
+        self._audio_index = 0
+        self._apply_audio_verbosity()
+        self._speak(
+            "Audio settings. Up and down to browse categories, left and "
+            "right to adjust, Enter to mute or restore, Escape to save "
+            "and close. "
+            + self._audio_category_line(self._audio_categories[0]),
+            Priority.NORMAL,
+        )
+
+    def _audio_category_line(self, category: SoundCategory) -> str:
+        volume = self.audio_verbosity.volume_for(category.value)
+        state = "muted" if volume <= 0.0 else f"{round(volume * 100)} percent"
+        return f"{category.value}: {state}."
+
+    @staticmethod
+    def _spoken_volume(category: SoundCategory, volume: float) -> str:
+        state = "muted" if volume <= 0 else f"{round(volume * 100)} percent"
+        return f"{category.value}: {state}."
+
+    def _apply_audio_verbosity(self) -> None:
+        """Push the persisted volumes onto the FMOD buses. The engine is
+        mocked in most tests, hence the getattr guard."""
+        engine = getattr(self, "engine", None)
+        if engine is None:
+            return
+        for category in self._audio_categories:
+            if hasattr(engine, "set_category_volume"):
+                engine.set_category_volume(category, self.audio_verbosity.volume_for(category.value))
+
+    def _handle_audio_settings_key(self, pg_key: int) -> None:
+        if pg_key == pygame.K_RETURN:
+            category = self._audio_categories[self._audio_index]
+            volume = self.audio_verbosity.toggle_mute(category.value)
+            self._apply_audio_verbosity()
+            self._speak(
+                f"{category.value}: {'muted' if volume <= 0 else 'unmuted'}.",
+                Priority.NORMAL,
+            )
+            return
+        key_name = key_name_for_event(pg_key)
+        if key_name is None:
+            return
+        category = self._audio_categories[self._audio_index]
+        if key_name == "up":
+            self._audio_index = (self._audio_index - 1) % len(self._audio_categories)
+            self._speak(self._audio_category_line(self._audio_categories[self._audio_index]), Priority.NORMAL)
+        elif key_name == "down":
+            self._audio_index = (self._audio_index + 1) % len(self._audio_categories)
+            self._speak(self._audio_category_line(self._audio_categories[self._audio_index]), Priority.NORMAL)
+        elif key_name == "left":
+            volume = self.audio_verbosity.adjust(category.value, -VOLUME_STEP)
+            self._apply_audio_verbosity()
+            self._speak(self._spoken_volume(category, volume), Priority.NORMAL)
+        elif key_name == "right":
+            volume = self.audio_verbosity.adjust(category.value, VOLUME_STEP)
+            self._apply_audio_verbosity()
+            self._speak(self._spoken_volume(category, volume), Priority.NORMAL)
+        elif key_name == "escape":
+            self.chat_mode = ChatMode.NONE
+            self.audio_verbosity.save(self._audio_settings_path)
+            self._speak("Audio settings saved.", Priority.NORMAL)
+
+    def _tutorial_intent(self, intent_kind: str) -> None:
+        """The coach advances on the same intents the game sends -- the
+        tutorial completes when the server would have seen the action."""
+        event = {"move": "move", "turn": "turn", "fire": "fire"}.get(intent_kind)
+        if event is None:
+            return
+        for line in self.tutorial.notify(event):
+            self._speak(line, Priority.NORMAL)
+        self.tutorial.save(self._tutorial_path)
 
     # -- message handling (pure-ish: only touches engine/pool/speech,
     # all injectable, no pygame/socket calls -- fully unit-testable) -----
 
     def process_message(self, message: StateDelta | Announce | Intent) -> None:
         if isinstance(message, StateDelta):
-            self.entities = {e["id"]: e for e in message.entities}
+            # 3.5: deltas are change-tracked -- merge rather than
+            # replace, and drop what the server names as out of range.
+            self.entities.update({e["id"]: e for e in message.entities})
+            for removed_id in message.removed:
+                self.entities.pop(removed_id, None)
             self.smoke = message.smoke
             self.vehicles = {v["id"]: v for v in message.vehicles}
             self._update_vehicle_engine_pitch()
+            self._announce_loot_in_range(message.loot)
             own = self.entities.get(self.own.entity_id)
             if own is not None:
+                now = time.monotonic()
+                if self._own_motion is not None:
+                    prev_x, prev_y, prev_z, prev_t = self._own_motion
+                    dt = max(now - prev_t, 1e-6)
+                    self._own_velocity = (
+                        (own["x"] - prev_x) / dt,
+                        (own["y"] - prev_y) / dt,
+                        (own["z"] - prev_z) / dt,
+                    )
+                self._own_motion = (own["x"], own["y"], own["z"], now)
                 self.own.x, self.own.y, self.own.z = own["x"], own["y"], own["z"]
                 self.own.facing = own["facing"]
                 self.own.hp = own["hp"]
@@ -286,6 +535,10 @@ class GameSession:
             self._handle_switched_seat(event)
         elif etype == "vehicle_destroyed":
             self._handle_vehicle_destroyed(event)
+        elif etype == "took_off":
+            self._handle_took_off(event)
+        elif etype == "landed":
+            self._handle_landed(event)
         elif etype == "stunned":
             self._handle_stunned(event)
         elif etype == "resupplied":
@@ -305,7 +558,7 @@ class GameSession:
 
     def _play_positioned_one_shot(
         self,
-        path: Path,
+        path: str | Path,
         category: SoundCategory,
         position: tuple[float, float, float],
         label: str,
@@ -341,23 +594,36 @@ class GameSession:
             log.warning("no footstep sound mapped for tiletype %r", tiletype)
             return
         self._play_positioned_one_shot(
-            self.sounds_dir / filename,
+            self._sound_path(filename),
             SoundCategory.MOVEMENT,
             (entity["x"], entity["y"], entity["z"]),
             "footstep",
         )
 
+    SILENCED_GUNSHOT_RANGE = 15.0
+    """World units -- mirrors the server's SILENCED_HEARING_RANGE: a
+    suppressed shot simply isn't heard beyond whisper distance. For an
+    audio-first game, culling the sound IS culling the knowledge."""
+
     def _play_gunshot(self, event: dict) -> None:
         shooter = self.entities.get(event.get("entity_id"))
         if shooter is None:
             return
+        if event.get("silenced"):
+            import math as _math
+
+            distance = _math.hypot(
+                shooter["x"] - self.own.x, shooter["y"] - self.own.y
+            )
+            if distance > self.SILENCED_GUNSHOT_RANGE:
+                return
         weapon_id = event.get("weapon_id") or "default"
         filename = self.sound_registry.resolve_weapon_fire(weapon_id)
         if filename is None:
             log.warning("no fire sound mapped for weapon_id %r", weapon_id)
             return
         self._play_positioned_one_shot(
-            self.sounds_dir / filename,
+            self._sound_path(filename),
             SoundCategory.COMBAT,
             (shooter["x"], shooter["y"], shooter["z"]),
             "gunshot",
@@ -397,7 +663,7 @@ class GameSession:
             log.warning("no %s sound mapped for weapon_id %r", key, weapon_id)
             return
         self._play_positioned_one_shot(
-            self.sounds_dir / filename, category, position, f"weapon {key}"
+            self._sound_path(filename), category, position, f"weapon {key}"
         )
 
     def _play_explosion(self, event: dict) -> None:
@@ -423,7 +689,7 @@ class GameSession:
             log.warning("no explosion sound mapped for weapon_id %r", weapon_id)
             return
         self._play_positioned_one_shot(
-            self.sounds_dir / filename, SoundCategory.COMBAT, position, "explosion"
+            self._sound_path(filename), SoundCategory.COMBAT, position, "explosion"
         )
 
     def _vehicle_label(self, vehicle_type: str) -> str:
@@ -462,24 +728,64 @@ class GameSession:
         if filename is None or position is None:
             return
         self._play_positioned_one_shot(
-            self.sounds_dir / filename, SoundCategory.COMBAT, position, "vehicle destroyed"
+            self._sound_path(filename), SoundCategory.VEHICLE, position, "vehicle destroyed"
         )
 
+    def _handle_took_off(self, event: dict) -> None:
+        """Two audiences. Nearby players get the positioned `start` sound
+        a vehicle maps for takeoff (the rotor spinning up from idle is
+        the everyone-else cue; most vehicles have no distinct asset, so
+        the mapping is optional). Occupants additionally get it *said* --
+        a pilot can't see the wheels leave the ground, and engine pitch
+        at takeoff is a gradual change, not a statement. For a fixed-wing
+        the announcement doubles as the handoff cue: from here on the
+        aircraft flies itself forward and the keys that matter are climb
+        and turn."""
+        position = _event_position(event)
+        filename = self.sound_registry.resolve_vehicle_sound(
+            self._vehicle_type_of(event.get("vehicle_id")), "start"
+        )
+        if filename is not None and position is not None:
+            self._play_positioned_one_shot(
+                self._sound_path(filename), SoundCategory.VEHICLE, position, "vehicle takeoff"
+            )
+        if event.get("vehicle_id") != self.own.vehicle_id:
+            return
+        self._speak("Airborne.", Priority.NORMAL)
+
+    def _vehicle_type_of(self, vehicle_id: int | None) -> str:
+        vehicle = self.vehicles.get(vehicle_id) if vehicle_id is not None else None
+        return (vehicle or {}).get("vehicle_type") or "default"
+
+    def _handle_landed(self, event: dict) -> None:
+        if event.get("vehicle_id") != self.own.vehicle_id:
+            return
+        self._speak("Landed.", Priority.NORMAL)
+
     def _update_vehicle_engine_pitch(self) -> None:
-        """Recompute each known vehicle's engine pitch from how far it
-        moved since the last StateDelta, relative to its own top speed --
-        called once per StateDelta (not once per frame: between two
-        StateDeltas self.vehicles doesn't change, so a per-frame version
-        would see near-zero elapsed distance and flicker back to idle)."""
+        """Recompute each known vehicle's engine pitch and velocity from
+        how far it moved since the last StateDelta, relative to its own
+        top speed -- called once per StateDelta (not once per frame:
+        between two StateDeltas self.vehicles doesn't change, so a
+        per-frame version would see near-zero elapsed distance and
+        flicker back to idle)."""
         now = time.monotonic()
-        new_motion: dict[int, tuple[float, float, float]] = {}
+        new_motion: dict[int, tuple[float, float, float, float]] = {}
         new_pitch: dict[int, float] = {}
+        new_velocity: dict[int, tuple[float, float, float]] = {}
         for vehicle_id, vehicle in self.vehicles.items():
             fraction = 0.0
+            velocity = (0.0, 0.0, 0.0)
             prev = self._vehicle_motion.get(vehicle_id)
             if prev is not None:
-                prev_x, prev_y, prev_t = prev
+                prev_x, prev_y, prev_z, prev_t = prev
                 dt = max(now - prev_t, 1e-6)
+                displacement = (
+                    (vehicle["x"] - prev_x) / dt,
+                    (vehicle["y"] - prev_y) / dt,
+                    (vehicle["z"] - prev_z) / dt,
+                )
+                velocity = displacement
                 distance = math.dist((prev_x, prev_y), (vehicle["x"], vehicle["y"]))
                 config = self.vehicle_registry.get(vehicle.get("vehicle_type") or "")
                 max_speed = config.speed if config is not None else 0.0
@@ -488,9 +794,11 @@ class GameSession:
             new_pitch[vehicle_id] = ENGINE_PITCH_IDLE + fraction * (
                 ENGINE_PITCH_MOVING_MAX - ENGINE_PITCH_IDLE
             )
-            new_motion[vehicle_id] = (vehicle["x"], vehicle["y"], now)
+            new_velocity[vehicle_id] = velocity
+            new_motion[vehicle_id] = (vehicle["x"], vehicle["y"], vehicle["z"], now)
         self._vehicle_motion = new_motion
         self._vehicle_pitch = new_pitch
+        self._vehicle_velocity = new_velocity
 
     def _sound_for_vehicle(self, vehicle: dict) -> tuple[str, SoundCategory] | None:
         """The continuous engine loop for one vehicle, or None for
@@ -502,7 +810,16 @@ class GameSession:
         )
         if filename is None:
             return None
-        return str(self.sounds_dir / filename), SoundCategory.MOVEMENT
+        return self._sound_path(filename), SoundCategory.VEHICLE
+
+    def _sound_path(self, filename: str) -> str:
+        """Where a mapped sound filename plays from. Either the packed
+        archive (Phase 2.7 -- an in-memory seal, never unpacked to disk)
+        or the raw sounds/ directory when no pack is available (dev boxes;
+        the library isn't shipped raw)."""
+        if self.sound_pack is not None:
+            return f"{PACK_URI_PREFIX}{filename}"
+        return str(self.sounds_dir / filename)
 
     def _handle_stunned(self, event: dict) -> None:
         """A flash-stun has to be *heard*, not seen.
@@ -589,13 +906,21 @@ class GameSession:
         if self.engine is None:
             return
         try:
-            self.engine.play(str(self.sounds_dir / filename), SoundCategory.UI, loop=False)
+            self.engine.play(self._sound_path(filename), SoundCategory.UI, loop=False)
         except Exception:
             log.warning("could not play %s sound", label, exc_info=True)
 
     def _handle_death(self, event: dict) -> None:
         entity_id = event.get("entity_id")
         killer_id = event.get("killer_id")
+        if (
+            entity_id != self.own.entity_id
+            and killer_id != self.own.entity_id
+            and not self.chat_verbosity.hears("kill_feed")
+        ):
+            # Muting the feed mutes *other people's* deaths; your own
+            # death and your own kills always speak (Phase 4.6).
+            return
         if entity_id == self.own.entity_id:
             self._speak("You were eliminated.", Priority.COMBAT)
         elif killer_id == self.own.entity_id:
@@ -603,9 +928,38 @@ class GameSession:
         else:
             self._speak(f"Entity {entity_id} was eliminated.", Priority.COMBAT)
 
+    LOOT_NOTICE_RANGE = 15.0
+    """World units. A pile speaks once when it first enters this radius --
+    matched to the movement-bus rolloff, so loot is exactly as audible as
+    a footstep would be at the same distance."""
+
+    def _announce_loot_in_range(self, loot: list[dict]) -> None:
+        near_ids: set[int] = set()
+        for pile in loot:
+            pile_id = pile["loot_id"]
+            distance = math.hypot(
+                pile["x"] - self.own.x, pile["y"] - self.own.y
+            )
+            if distance > self.LOOT_NOTICE_RANGE:
+                continue
+            near_ids.add(pile_id)
+            if pile_id in self._seen_loot:
+                continue
+            self._seen_loot.add(pile_id)
+            label = self._weapon_label(pile["item"])
+            self._speak(
+                f"Supplies nearby: {label} x{pile['amount']}, {distance:.0f} meters."
+            )
+        # A pile that left the delta (picked up or walked away from)
+        # forgets its announcement, so coming back re-cues it.
+        self._seen_loot &= {p["loot_id"] for p in loot}
+
     def _handle_announce(self, announce: Announce) -> None:
         if announce.kind == "chat":
-            sound = _CHAT_SCOPE_SOUNDS.get(announce.data.get("scope"))
+            scope = announce.data.get("scope", "global")
+            if not self.chat_verbosity.hears(scope):
+                return  # muted stream: no speech, no cue (Phase 4.6)
+            sound = _CHAT_SCOPE_SOUNDS.get(scope)
             if sound is not None:
                 self._play_ui_one_shot(sound, "chat")
             if (
@@ -617,8 +971,60 @@ class GameSession:
         elif announce.kind == "chat_error":
             self._play_ui_one_shot(CHAT_ERROR_SOUND, "chat_error")
             self._speak(announce.text, Priority.NORMAL)
-        elif announce.kind in ("auth_error", "online_players", "server_uptime"):
+        elif announce.kind == "attachment_error" and self.chat_mode is ChatMode.ATTACHMENT_SELECT:
+            # Same rule as the skill menu: a refusal while the menu is
+            # open closes it -- a menu with nothing to select is a trap.
+            self.chat_mode = ChatMode.NONE
             self._speak(announce.text, Priority.NORMAL)
+        elif announce.kind == "skill_error" and self.chat_mode is ChatMode.SKILL_SELECT:
+            # A refusal while the menu is open (tree off, unknown skill)
+            # closes it -- a menu with nothing to select is a trap.
+            self.chat_mode = ChatMode.NONE
+            self._speak(announce.text, Priority.NORMAL)
+        elif announce.kind in (
+            "auth_error",
+            "online_players",
+            "server_uptime",
+            "stats",
+            "leaderboard",
+            "rank_up",
+            "squad",
+            "squad_error",
+            "squad_status",
+            "loadout",
+            "inventory",
+            "skill",
+            "skill_error",
+            "attachment",
+            "attachment_error",
+            "staff",
+            "staff_error",
+            "banned",
+        ):
+            if announce.kind == "staff":
+                # Escape-to-stop-spectate needs client-side state: the
+                # server's "Spectating <name>. Escape to stop." / "Spectating
+                # stopped." announcements carry it.
+                if announce.text.startswith("Spectating ") and not announce.text.startswith(
+                    "Spectating stopped"
+                ):
+                    self.spectating = True
+                elif announce.text == "Spectating stopped.":
+                    self.spectating = False
+            self._speak(announce.text, Priority.NORMAL)
+        elif announce.kind == "attachments":
+            self.attachment_state = announce.data or {}
+            if self.chat_mode is ChatMode.ATTACHMENT_SELECT:
+                self._speak(f"{announce.text} Arrows to browse, Enter to attach, Escape to close.")
+                self._speak_attachment_row()
+            else:
+                self._speak(announce.text, Priority.NORMAL)
+        elif announce.kind == "skills":
+            self.skill_state = announce.data or {}
+            if self.chat_mode is ChatMode.SKILL_SELECT:
+                self._speak_skill_row(prompt=True)
+            else:
+                self._speak(announce.text, Priority.NORMAL)
         elif announce.kind == "pong":
             sent_at = announce.data.get("sent_at")
             if sent_at is None:
@@ -628,7 +1034,7 @@ class GameSession:
 
     def _speak(self, text: str, priority: Priority = Priority.NORMAL) -> None:
         if self.speech is not None:
-            self.speech.output(text, priority=priority)
+            self.speech.output(self.language.translate(text), priority=priority)
 
     # -- input --------------------------------------------------------
 
@@ -636,8 +1042,29 @@ class GameSession:
         if self.chat_mode is ChatMode.CHANNEL_SELECT:
             self._handle_channel_select_key(pg_key)
             return
+        if self.chat_mode is ChatMode.CHAT_SETTINGS:
+            self._handle_chat_settings_key(pg_key)
+            return
         if self.chat_mode is ChatMode.WEAPON_SELECT:
             self._handle_weapon_select_key(pg_key)
+            return
+        if self.chat_mode is ChatMode.LOADOUT_SELECT:
+            self._handle_loadout_select_key(pg_key)
+            return
+        if self.chat_mode is ChatMode.SKILL_SELECT:
+            self._handle_skill_select_key(pg_key)
+            return
+        if self.chat_mode is ChatMode.ATTACHMENT_SELECT:
+            self._handle_attachment_select_key(pg_key)
+            return
+        if self.chat_mode is ChatMode.REMAP_PICK:
+            self._handle_remap_pick_key(pg_key)
+            return
+        if self.chat_mode is ChatMode.REMAP_PRESS:
+            self._handle_remap_press_key(pg_key)
+            return
+        if self.chat_mode is ChatMode.AUDIO_SETTINGS:
+            self._handle_audio_settings_key(pg_key)
             return
         if self.chat_mode is not ChatMode.NONE:
             self._handle_compose_key(pg_key)
@@ -649,6 +1076,12 @@ class GameSession:
         action = self.keymap.action_for_key(key_name)
 
         if action is Action.MENU:
+            if self.spectating:
+                # The server told us "Escape to stop": while spectating,
+                # Escape ends the spectate instead of quitting the game.
+                self.spectating = False
+                self.send_intent(Intent(kind="staff", data={"action": "spectate", "stop": True}))
+                return
             self._running = False
             return
         if action is Action.WHERE_AM_I:
@@ -656,6 +1089,7 @@ class GameSession:
                 self.map_data, self.own.x, self.own.y, self.own.z, self.own.facing
             )
             self._speak(location_to_speech(info))
+            self._tutorial_event("where")
             return
         if action is Action.RADAR_PROBE:
             result = radar_probe(self.map_data, self.own.x, self.own.y, self.own.facing)
@@ -663,6 +1097,16 @@ class GameSession:
                 self._speak(f"{result.tiletype}, {result.distance} meters")
             else:
                 self._speak("Nothing in range.")
+            self._tutorial_event("radar")
+            return
+        if action is Action.TUTORIAL:
+            self._tutorial_key()
+            return
+        if action is Action.REMAP:
+            self._start_remap_pick()
+            return
+        if action is Action.AUDIO_SETTINGS:
+            self._start_audio_settings()
             return
         if action is Action.CHAT_GLOBAL:
             self._start_compose(ChatMode.COMPOSE_GLOBAL)
@@ -673,17 +1117,50 @@ class GameSession:
         if action is Action.CHANNEL_SELECT:
             self._start_channel_select()
             return
+        if action is Action.CHAT_SETTINGS:
+            self._start_chat_settings()
+            return
         if action is Action.ONLINE_PLAYERS:
             self.send_intent(Intent(kind="online_players"))
             return
         if action is Action.SERVER_UPTIME:
             self.send_intent(Intent(kind="server_uptime"))
             return
+        if action is Action.MY_STATS:
+            self.send_intent(Intent(kind="stats"))
+            return
+        if action is Action.LEADERBOARD:
+            self.send_intent(Intent(kind="leaderboard"))
+            return
+        if action is Action.SQUAD_CHAT:
+            self._start_compose(ChatMode.COMPOSE_SQUAD)
+            return
+        if action is Action.SQUAD_STATUS:
+            self.send_intent(Intent(kind="squad", data={"action": "status"}))
+            return
+        if action is Action.SQUAD_ACCEPT:
+            self.send_intent(Intent(kind="squad", data={"action": "accept"}))
+            return
+        if action is Action.SQUAD_DECLINE:
+            self.send_intent(Intent(kind="squad", data={"action": "decline"}))
+            return
         if action is Action.PING:
             self.send_intent(Intent(kind="ping", data={"sent_at": time.monotonic()}))
             return
         if action is Action.WEAPON_SELECT:
             self._start_weapon_select()
+            return
+        if action is Action.LOADOUT_SELECT:
+            self._start_loadout_select()
+            return
+        if action is Action.INVENTORY:
+            self.send_intent(Intent(kind="inventory"))
+            return
+        if action is Action.SKILLS:
+            self._open_skill_menu()
+            return
+        if action is Action.ATTACHMENTS:
+            self._open_attachment_menu()
             return
         if action is Action.THROW:
             self._handle_throw_key()
@@ -746,10 +1223,13 @@ class GameSession:
         self.chat_buffer = ""
         if not text:
             return
+        self._tutorial_event("chat")
         if mode is ChatMode.COMPOSE_GLOBAL:
             self._submit_global_or_command(text)
         elif mode is ChatMode.COMPOSE_MAP:
             self.send_intent(Intent(kind="chat", data={"scope": "map", "text": text}))
+        elif mode is ChatMode.COMPOSE_SQUAD:
+            self.send_intent(Intent(kind="chat", data={"scope": "squad", "text": text}))
 
     def _submit_global_or_command(self, text: str) -> None:
         """The global chat box doubles as where /pm and /r commands are
@@ -780,9 +1260,161 @@ class GameSession:
                 )
             )
             return
+        if lowered == "/sq" or lowered.startswith("/sq "):
+            self._submit_squad_command(text[len("/sq") :].strip())
+            return
+        if lowered.startswith("/st ") or lowered == "/st":
+            self._submit_staff_command(text[len("/st") :].strip())
+            return
         self.send_intent(
             Intent(kind="chat", data={"scope": "global", "channel": self.chat_channel, "text": text})
         )
+
+    def _submit_staff_command(self, rest: str) -> None:
+        """Staff tooling typed in the global box, /st <action> [args] --
+        one dispatcher instead of a command per key. The server holds
+        every permission; a non-staff player just hears "You don't have
+        that power.", so the client doesn't need to know who's staff."""
+        parts = rest.split()
+        command = parts[0].lower() if parts else ""
+        if command in ("kick", "warn", "mute", "freeze", "unfreeze", "goto", "bring", "report"):
+            if len(parts) < 2:
+                self._speak(f"Format: /st {command} player" + (" reason" if command in ("kick", "warn", "report") else ""))
+                return
+            data = {"action": {"goto": "teleport", "unfreeze": "freeze"}.get(command, command),
+                    "target": parts[1]}
+            if command in ("kick", "warn", "report"):
+                data["reason"] = rest.split(None, 2)[2] if len(parts) > 2 else ""
+            if command == "mute" and len(parts) > 2 and parts[2].isdigit():
+                data["minutes"] = int(parts[2])
+            if command == "freeze":
+                data["freeze"] = command != "unfreeze"
+            if command == "report":
+                data["reason"] = rest.split(None, 2)[2] if len(parts) > 2 else ""
+            self.send_intent(Intent(kind="staff", data=data))
+        elif command == "tempban":
+            if len(parts) < 3:
+                self._speak("Format: /st tempban player hours reason")
+                return
+            self.send_intent(
+                Intent(
+                    kind="staff",
+                    data={
+                        "action": "ban",
+                        "target": parts[1],
+                        "hours": int(parts[2]) if parts[2].isdigit() else parts[2],
+                        "reason": rest.split(None, 3)[3] if len(parts) > 3 else "",
+                    },
+                )
+            )
+        elif command == "ban":
+            if len(parts) < 2:
+                self._speak("Format: /st ban player reason")
+                return
+            self.send_intent(
+                Intent(
+                    kind="staff",
+                    data={
+                        "action": "ban",
+                        "target": parts[1],
+                        "reason": rest.split(None, 2)[2] if len(parts) > 2 else "",
+                        "confirm": rest.lower().endswith(" confirm"),
+                    },
+                )
+            )
+        elif command == "invisible":
+            self.send_intent(Intent(kind="staff", data={"action": "invisible"}))
+        elif command == "spectate" and parts[1:]:
+            self.send_intent(Intent(kind="staff", data={"action": "spectate", "target": parts[1]}))
+        elif command == "spectate":
+            self.send_intent(Intent(kind="staff", data={"action": "spectate", "stop": True}))
+        elif command == "staffchat" and rest[len(command) :].strip():
+            self.send_intent(
+                Intent(
+                    kind="chat",
+                    data={"scope": "staff", "text": rest[len("staffchat") :].strip()},
+                )
+            )
+        elif command == "setrole" and len(parts) > 2:
+            self.send_intent(
+                Intent(
+                    kind="staff",
+                    data={"action": "setrole", "target": parts[1], "role": parts[2]},
+                )
+            )
+        elif command == "setoverride" and len(parts) > 2:
+            # /st setoverride player permission [grant|revoke|clear]
+            mode = parts[3].lower() if len(parts) > 3 else "grant"
+            granted = {"grant": True, "revoke": False}.get(mode)
+            self.send_intent(
+                Intent(
+                    kind="staff",
+                    data={
+                        "action": "setoverride",
+                        "target": parts[1],
+                        "permission": parts[2],
+                        "granted": granted,
+                    },
+                )
+            )
+        elif command == "serverupdate":
+            data = {"action": "serverupdate"}
+            if rest.lower().endswith(" confirm"):
+                data["confirm"] = True
+            self.send_intent(Intent(kind="staff", data=data))
+        elif command == "reports":
+            self.send_intent(Intent(kind="staff", data={"action": "reports"}))
+        elif command == "appeals":
+            self.send_intent(Intent(kind="staff", data={"action": "appeals"}))
+        elif command == "approve" and len(parts) > 1:
+            self.send_intent(
+                Intent(
+                    kind="staff",
+                    data={"action": "decide_appeal", "id": parts[1], "approve": True},
+                )
+            )
+        elif command == "deny" and len(parts) > 1:
+            self.send_intent(
+                Intent(
+                    kind="staff",
+                    data={"action": "decide_appeal", "id": parts[1], "approve": False},
+                )
+            )
+        else:
+            self._speak(
+                "Staff commands: /st kick player reason, /st warn player reason, "
+                "/st mute player minutes, /st freeze or unfreeze player, "
+                "/st ban player reason confirm, /st tempban player hours reason, "
+                "/st goto or bring player, /st invisible, /st spectate player, "
+                "/st staffchat text, /st report player reason, /st reports, "
+                "/st appeals, /st approve or deny appeal-id, "
+                "/st setrole player role, /st setoverride player permission grant, revoke or clear, "
+                "/st serverupdate confirm."
+            )
+
+    def _submit_squad_command(self, rest: str) -> None:
+        """The /sq commands typed in the global box drive squad
+        management -- same pattern as /pm and /r, so no pile of new
+        modal screens. Accept/decline are the exception: they're keys
+        (Y/N), because an invite you accept should be one press."""
+        parts = rest.split(None, 1)
+        command = parts[0].lower() if parts else ""
+        argument = parts[1].strip() if len(parts) > 1 else ""
+        if command == "create" and argument:
+            self.send_intent(Intent(kind="squad", data={"action": "create", "name": argument}))
+        elif command == "invite" and argument:
+            self.send_intent(Intent(kind="squad", data={"action": "invite", "target": argument}))
+        elif command == "kick" and argument:
+            self.send_intent(Intent(kind="squad", data={"action": "kick", "target": argument}))
+        elif command == "leave":
+            self.send_intent(Intent(kind="squad", data={"action": "leave"}))
+        elif command == "disband":
+            self.send_intent(Intent(kind="squad", data={"action": "disband"}))
+        else:
+            self._speak(
+                "Squad commands: /sq create name, /sq invite player, /sq leave, "
+                "/sq kick player, /sq disband. Y accepts an invite, N declines."
+            )
 
     def _start_channel_select(self) -> None:
         self.chat_mode = ChatMode.CHANNEL_SELECT
@@ -900,9 +1532,203 @@ class GameSession:
             self._weapon_select_index = (self._weapon_select_index + 1) % len(weapon_ids)
             self._speak(self._weapon_label(weapon_ids[self._weapon_select_index]))
 
+    def _sorted_loadout_ids(self) -> list[str]:
+        return sorted(
+            self.loadouts, key=lambda p: (self.loadouts[p].display_name.lower(), p)
+        )
+
+    def _start_loadout_select(self) -> None:
+        preset_ids = self._sorted_loadout_ids()
+        if not preset_ids:
+            self._speak("No loadouts available.")
+            return
+        self.chat_mode = ChatMode.LOADOUT_SELECT
+        self._loadout_select_index = preset_ids.index("default") if "default" in preset_ids else 0
+        self._speak(
+            "Select loadout. "
+            f"{self._loadout_label(preset_ids[self._loadout_select_index])}. "
+            "Up and down arrows to browse, Enter to apply, Escape to cancel."
+        )
+
+    def _loadout_label(self, preset_id: str) -> str:
+        loadout = self.loadouts.get(preset_id)
+        return loadout.display_name if loadout is not None else preset_id
+
+    def _handle_loadout_select_key(self, pg_key: int) -> None:
+        preset_ids = self._sorted_loadout_ids()
+        if pg_key == pygame.K_ESCAPE:
+            self.chat_mode = ChatMode.NONE
+            self._speak("Cancelled.")
+        elif pg_key == pygame.K_RETURN:
+            preset_id = preset_ids[self._loadout_select_index]
+            self.chat_mode = ChatMode.NONE
+            self.send_intent(Intent(kind="loadout", data={"name": preset_id}))
+            # The server confirms with the equipped weapon; this echo
+            # just makes the menu feel immediate.
+            self._speak(f"Applying {self._loadout_label(preset_id)}.")
+        elif pg_key == pygame.K_UP:
+            self._loadout_select_index = (self._loadout_select_index - 1) % len(preset_ids)
+            self._speak(self._loadout_label(preset_ids[self._loadout_select_index]))
+        elif pg_key == pygame.K_DOWN:
+            self._loadout_select_index = (self._loadout_select_index + 1) % len(preset_ids)
+            self._speak(self._loadout_label(preset_ids[self._loadout_select_index]))
+
+    # -- skill menu (Phase 4.4) -----------------------------------------
+
+    def _open_skill_menu(self) -> None:
+        # Open immediately (input captured during the round trip); the
+        # server's snapshot announce speaks the prompt, or a skill_error
+        # closes the menu with the reason.
+        self.chat_mode = ChatMode.SKILL_SELECT
+        self.send_intent(Intent(kind="skill", data={"action": "list"}))
+
+    def _skill_entries(self) -> list[dict]:
+        if not self.skill_state:
+            return []
+        return self.skill_state.get("skills", [])
+
+    def _speak_skill_row(self, prompt: bool = False) -> None:
+        entries = self._skill_entries()
+        if not entries:
+            self._speak("No skills available.")
+            return
+        entry = entries[self._skill_select_index % len(entries)]
+        parts = []
+        if prompt:
+            points = self.skill_state.get("points", 0)
+            parts.append(
+                "Skill tree. Arrows to browse, Enter to buy or activate, Escape to close."
+            )
+        parts.append(f"{entry['name']}, level {entry['level']} of {entry['max_level']}.")
+        parts.append(entry["description"])
+        if entry["next_cost"] is not None:
+            points = self.skill_state.get("points", 0)
+            parts.append(
+                f"Next level costs {entry['next_cost']}. You have {points} skill points."
+            )
+        else:
+            parts.append("Fully mastered.")
+        if not entry["unlocked"]:
+            parts.append(f"Unlocks at rank {entry['unlock_rank']}.")
+        if entry["active"] and entry["cooldown_left_ms"] > 0:
+            parts.append(f"Ready in {entry['cooldown_left_ms'] / 1000:.0f} seconds.")
+        self._speak(" ".join(str(p) for p in parts))
+
+    def _handle_skill_select_key(self, pg_key: int) -> None:
+        entries = self._skill_entries()
+        if pg_key == pygame.K_ESCAPE:
+            self.chat_mode = ChatMode.NONE
+            self._speak("Cancelled.")
+        elif not entries:
+            self.chat_mode = ChatMode.NONE
+            self._speak("No skills available.")
+        elif pg_key == pygame.K_UP:
+            self._skill_select_index = (self._skill_select_index - 1) % len(entries)
+            self._speak_skill_row()
+        elif pg_key == pygame.K_DOWN:
+            self._skill_select_index = (self._skill_select_index + 1) % len(entries)
+            self._speak_skill_row()
+        elif pg_key == pygame.K_RETURN:
+            entry = entries[self._skill_select_index % len(entries)]
+            # Context-dependent Enter: an owned active skill activates,
+            # everything else buys the next level. The server's answer
+            # (skill / skill_error announce) says what happened.
+            if entry["active"] and entry["owned"]:
+                self.send_intent(Intent(kind="skill", data={"action": "use", "name": entry["id"]}))
+            else:
+                self.send_intent(Intent(kind="skill", data={"action": "buy", "name": entry["id"]}))
+
+    # -- attachment menu (Phase 4.5) --------------------------------------
+
+    def _open_attachment_menu(self) -> None:
+        # Like the skill menu: open now, the snapshot announce fills it
+        # (or attachment_error closes it with the reason).
+        self.chat_mode = ChatMode.ATTACHMENT_SELECT
+        self.send_intent(Intent(kind="attachment", data={"action": "list"}))
+
+    def _attachment_entries(self) -> list[dict]:
+        if not self.attachment_state:
+            return []
+        return self.attachment_state.get("attachments", [])
+
+    def _speak_attachment_row(self) -> None:
+        entries = self._attachment_entries()
+        if not entries:
+            self._speak("No attachments available.")
+            return
+        entry = entries[self._attachment_select_index % len(entries)]
+        if entry["owned"]:
+            self._speak(f"{entry['name']}, already attached.")
+        elif not entry["fits"]:
+            self._speak(f"{entry['name']}, doesn't fit this weapon.")
+        else:
+            points = self.attachment_state.get("points", 0)
+            self._speak(
+                f"{entry['name']}, costs {entry['cost']} points, you have {points}."
+            )
+
+    def _handle_attachment_select_key(self, pg_key: int) -> None:
+        entries = self._attachment_entries()
+        if pg_key == pygame.K_ESCAPE:
+            self.chat_mode = ChatMode.NONE
+            self._speak("Cancelled.")
+        elif not entries:
+            self.chat_mode = ChatMode.NONE
+            self._speak("No attachments available.")
+        elif pg_key == pygame.K_UP:
+            self._attachment_select_index = (self._attachment_select_index - 1) % len(entries)
+            self._speak_attachment_row()
+        elif pg_key == pygame.K_DOWN:
+            self._attachment_select_index = (self._attachment_select_index + 1) % len(entries)
+            self._speak_attachment_row()
+        elif pg_key == pygame.K_RETURN:
+            entry = entries[self._attachment_select_index % len(entries)]
+            if entry["owned"] or not entry["fits"]:
+                self._speak(
+                    "Already attached." if entry["owned"] else "Doesn't fit this weapon."
+                )
+                return
+            self.send_intent(
+                Intent(kind="attachment", data={"action": "buy", "name": entry["id"]})
+            )
+
+    # -- chat settings menu (Phase 4.6) -----------------------------------
+
+    def _start_chat_settings(self) -> None:
+        self.chat_mode = ChatMode.CHAT_SETTINGS
+        self._chat_settings_index = 0
+        self._speak(
+            "Chat settings. Arrows to choose a stream, Enter to toggle, Escape to close."
+        )
+        self._speak_chat_settings_row()
+
+    def _speak_chat_settings_row(self) -> None:
+        stream, label = CHAT_CHANNELS[self._chat_settings_index]
+        state = "audible" if self.chat_verbosity.hears(stream) else "muted"
+        self._speak(f"{label}: {state}.")
+
+    def _handle_chat_settings_key(self, pg_key: int) -> None:
+        if pg_key == pygame.K_ESCAPE:
+            self.chat_mode = ChatMode.NONE
+            self._speak("Chat settings closed.")
+        elif pg_key == pygame.K_UP:
+            self._chat_settings_index = (self._chat_settings_index - 1) % len(CHAT_CHANNELS)
+            self._speak_chat_settings_row()
+        elif pg_key == pygame.K_DOWN:
+            self._chat_settings_index = (self._chat_settings_index + 1) % len(CHAT_CHANNELS)
+            self._speak_chat_settings_row()
+        elif pg_key in (pygame.K_RETURN, pygame.K_SPACE):
+            stream, label = CHAT_CHANNELS[self._chat_settings_index]
+            audible = self.chat_verbosity.toggle(stream)
+            state = "audible" if audible else "muted"
+            self._speak(f"{label}: {state}.")
+            if self._chat_settings_path is not None:
+                self.chat_verbosity.save(self._chat_settings_path)
+
     # -- main loop ------------------------------------------------------
 
     def run(self) -> None:
+        from iron_front.client.audio.pack_file_system import open_server_from_env
         from iron_front.client.dll_bootstrap import bootstrap
 
         bootstrap()
@@ -911,9 +1737,36 @@ class GameSession:
         pygame.display.set_mode(WINDOW_SIZE)
         pygame.display.set_caption("Iron Front")
 
+        # Optional visual HUD (Phase 8): a second window for sighted
+        # players. Off by default -- this is an audio-first game.
+        self.visual_hud = None
+        if visual_hud_enabled():
+            try:
+                from iron_front.client.ui.visual_hud import VisualHud
+
+                self.visual_hud = VisualHud(self.map_data.maxx, self.map_data.maxy)
+            except Exception:
+                log.exception("visual HUD unavailable; continuing without it")
+
         self.engine = AudioEngine()
         self.engine.init()
         self.pool = SoundPool(self.engine)
+
+        # The sealed library (Phase 2.7), when configured -- file I/O is
+        # rerouted so `ifp://<entry>` paths decrypt straight out of the
+        # archive; everything else falls through to disk unchanged.
+        # self.sound_pack is set alongside so every mapped filename is
+        # *addressed* as a pack URI too (see _sound_path) -- addressing
+        # and serving flip together or not at all.
+        pack_server = open_server_from_env()
+        if pack_server is not None:
+            self.sound_pack = pack_server.pack
+            pack_server.attach(self.engine.system)
+            log.info(
+                "playing sounds from archive %s (%d entries)",
+                pack_server.pack.path,
+                len(pack_server.pack),
+            )
 
         self.start_networking()
         self._running = True
@@ -938,11 +1791,21 @@ class GameSession:
                     last_move_send = now
 
                 self.engine.set_listener_position(
-                    self.own.x, self.own.y, self.own.z, facing_deg=self.own.facing
+                    self.own.x,
+                    self.own.y,
+                    self.own.z,
+                    facing_deg=self.own.facing,
+                    velocity=self._own_velocity,
                 )
                 self.engine.update()
                 sync_ambience(
-                    self.pool, self.map_data, self.own.x, self.own.y, self.own.z, self.sounds_dir
+                    self.pool,
+                    self.map_data,
+                    self.own.x,
+                    self.own.y,
+                    self.own.z,
+                    self.sounds_dir,
+                    path_for=self._sound_path,
                 )
                 # sync_entity_sounds keys pooled channels by "entity:<id>"
                 # -- fine today since it has no other caller, but if a
@@ -957,7 +1820,20 @@ class GameSession:
                         f"{ENTITY_KEY_PREFIX}{vehicle_id}",
                         volume=ENGINE_VOLUME,
                         pitch=self._vehicle_pitch.get(vehicle_id, ENGINE_PITCH_IDLE),
+                        velocity=self._vehicle_velocity.get(vehicle_id),
                     )
+
+                if self.visual_hud is not None:
+                    try:
+                        self.visual_hud.draw(
+                            {"id": self.entity_id, "x": self.own.x, "y": self.own.y,
+                             "facing": self.own.facing, "hp": self.own.hp},
+                            self.entities,
+                            self.vehicles,
+                        )
+                    except Exception:
+                        log.exception("visual HUD draw failed; disabling it")
+                        self.visual_hud = None
 
                 clock.tick(FRAME_RATE)
         finally:
@@ -994,6 +1870,53 @@ class GameSession:
         self.network.submit(_close())
 
 
+def _chat_settings_path() -> Path:
+    """Where the per-channel verbosity toggles persist. Override with
+    IRON_FRONT_CHAT_SETTINGS; a file that can't be read or written is
+    silently non-persistent, never fatal."""
+    override = os.environ.get("IRON_FRONT_CHAT_SETTINGS")
+    if override:
+        return Path(override)
+    return Path.home() / ".iron_front" / "chat_verbosity.json"
+
+
+def _audio_settings_path() -> Path:
+    override = os.environ.get("IRON_FRONT_AUDIO_SETTINGS")
+    if override:
+        return Path(override)
+    return Path.home() / ".iron_front" / "audio.json"
+
+
+def _keymap_path() -> Path:
+    """Where remapped bindings persist (Phase 8). Same override-and-degrade
+    rules as the chat settings file."""
+    override = os.environ.get("IRON_FRONT_KEYMAP_SETTINGS")
+    if override:
+        return Path(override)
+    return Path.home() / ".iron_front" / "keymap.json"
+
+
+def _tutorial_path() -> Path:
+    override = os.environ.get("IRON_FRONT_TUTORIAL_SETTINGS")
+    if override:
+        return Path(override)
+    return Path.home() / ".iron_front" / "tutorial.json"
+
+
+def _load_language_table() -> LanguageTable:
+    """IRON_FRONT_LANG names a content/lang/<name>.lng file; unset or
+    "en" means English, which never loads a table (identity). A missing
+    or broken file degrades to English -- a bad language selection must
+    never cost someone their HUD speech."""
+    lang = os.environ.get("IRON_FRONT_LANG", "en").strip()
+    if not lang or lang.lower() == "en":
+        return IDENTITY
+    table, errors = LanguageTable.load(DEFAULT_CONTENT_DIR / "lang" / f"{lang}.lng", lang)
+    for error in errors:
+        log.warning("%s", error)
+    return table
+
+
 def run_game_session(
     network: Any,
     reader: Any,
@@ -1022,5 +1945,19 @@ def run_game_session(
         map_data=map_data,
         weapon_registry=content.weapons,
         vehicle_registry=content.vehicles,
+        loadouts=content.loadouts,
+        language_table=_load_language_table(),
     )
+    session._chat_settings_path = _chat_settings_path()
+    session.chat_verbosity = ChatVerbosity.load(session._chat_settings_path)
+    session._keymap_path = _keymap_path()
+    session._tutorial_path = _tutorial_path()
+    session._audio_settings_path = _audio_settings_path()
+    session.audio_verbosity = AudioVerbosity.load(session._audio_settings_path)
+    session._apply_audio_verbosity()
+    session.tutorial = TutorialCoach.load(session._tutorial_path)
+    if session.tutorial.active:
+        first = session.tutorial.current_instruction()
+        if first is not None:
+            session._speak(first, Priority.NORMAL)
     session.run()

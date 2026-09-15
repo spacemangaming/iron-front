@@ -329,3 +329,48 @@ async def test_patrol_boat_drives_across_water_a_ground_vehicle_cannot_enter(
         if player is not None:
             await db_session.delete(player)
             await db_session.commit()
+
+
+async def test_pilot_flies_the_helicopter_end_to_end(running_server, db_session):
+    """Phase 2.5 exit path: board the helicopter, climb until airborne
+    (took_off event), then descend through the wheels-off line and touch
+    down (landed event) -- over the real content roster and the real
+    intent wire, exactly the loop a blind pilot runs."""
+    server_obj, port = running_server
+    name = f"heli_{uuid.uuid4().hex[:12]}"
+    reader, writer, channel, welcome = await _register(port, name)
+    entity_id = welcome.data["entity_id"]
+
+    try:
+        heli = _first_vehicle_of_type(server_obj, "voss_attack_helicopter")
+        entity = server_obj.world.entities[entity_id]
+        entity.x, entity.y = heli.x, heli.y
+
+        await send_secure_message(
+            writer, Intent(kind="enter_vehicle", data={"vehicle_id": heli.vehicle_id}), channel
+        )
+        events = await _drain_events(reader, channel, duration=0.4)
+        assert next(ev for ev in events if ev["type"] == "entered_vehicle")
+
+        # Hold climb: move intents carry dz now, one per poll tick.
+        for _ in range(30):
+            await send_secure_message(
+                writer, Intent(kind="move", data={"dx": 0.0, "dy": 0.0, "dz": 1.0}), channel
+            )
+        events = await _drain_events(reader, channel, duration=0.5)
+        took_off = next(ev for ev in events if ev["type"] == "took_off")
+        assert took_off["vehicle_id"] == heli.vehicle_id
+        assert heli.airborne
+        assert entity.z == heli.z  # the pilot rides the vehicle's altitude
+
+        # Hold descend all the way back down and onto the pad.
+        for _ in range(80):
+            await send_secure_message(
+                writer, Intent(kind="move", data={"dx": 0.0, "dy": 0.0, "dz": -1.0}), channel
+            )
+        events = await _drain_events(reader, channel, duration=0.8)
+        landed = next(ev for ev in events if ev["type"] == "landed")
+        assert landed["vehicle_id"] == heli.vehicle_id
+        assert not heli.airborne
+    finally:
+        await send_secure_message(writer, Intent(kind="exit_vehicle"), channel)

@@ -105,3 +105,75 @@ class TestLockOnAssist:
 
     def test_no_targets_returns_none(self):
         assert compute_lock_on_facing(0, 0, shooter_facing=0.0, targets=[]) is None
+
+
+# --- climb/descend defaults (Phase 2.5) --------------------------------------
+
+
+def test_climb_and_descend_default_to_page_up_and_page_down():
+    assert DEFAULT_BINDINGS[Action.CLIMB] == "pageup"
+    assert DEFAULT_BINDINGS[Action.DESCEND] == "pagedown"
+
+
+def test_climb_keys_remap_like_any_other_action():
+    keymap = KeyMap()
+    displaced = keymap.remap(Action.CLIMB, "home")
+    assert displaced is None
+    assert keymap.key_for_action(Action.CLIMB) == "home"
+
+
+# --- stats / leaderboard hotkeys (Phase 4.1) ---------------------------------
+
+
+def test_stats_and_leaderboard_default_to_f7_and_f8():
+    assert DEFAULT_BINDINGS[Action.MY_STATS] == "f7"
+    assert DEFAULT_BINDINGS[Action.LEADERBOARD] == "f8"
+
+
+def test_f7_is_free_before_stats_claimed_it():
+    # The F1-F6 set existed first; F7/F8 must not have stolen any.
+    assert DEFAULT_BINDINGS[Action.ONLINE_PLAYERS] == "f1"
+    assert DEFAULT_BINDINGS[Action.SERVER_UPTIME] == "f2"
+    assert DEFAULT_BINDINGS[Action.PING] == "f3"
+    assert DEFAULT_BINDINGS[Action.WHERE_AM_I] == "f4"
+    assert DEFAULT_BINDINGS[Action.CHANNEL_SELECT] == "f5"
+    assert DEFAULT_BINDINGS[Action.RADAR_PROBE] == "f6"
+
+
+# --- squad keys (Phase 4.3) ---------------------------------------------------
+
+
+def test_squad_defaults():
+    assert DEFAULT_BINDINGS[Action.SQUAD_CHAT] == "k"
+    assert DEFAULT_BINDINGS[Action.SQUAD_STATUS] == "j"
+    assert DEFAULT_BINDINGS[Action.SQUAD_ACCEPT] == "y"
+    assert DEFAULT_BINDINGS[Action.SQUAD_DECLINE] == "n"
+
+
+# --- loadout + inventory keys (Phase 4.2) -------------------------------------
+
+
+def test_loadout_and_inventory_defaults():
+    assert DEFAULT_BINDINGS[Action.LOADOUT_SELECT] == "l"
+    assert DEFAULT_BINDINGS[Action.INVENTORY] == "i"
+
+
+def test_l_and_i_were_free_before_4_2_claimed_them():
+    # No other action may have lost its key to make room.
+    owners = {key: action for action, key in DEFAULT_BINDINGS.items()}
+    assert owners["l"] == Action.LOADOUT_SELECT
+    assert owners["i"] == Action.INVENTORY
+    assert len(owners) == len(DEFAULT_BINDINGS)  # no two actions share a key
+
+
+# --- skill tree key (Phase 4.4) ------------------------------------------------
+
+
+def test_skills_defaults_to_z():
+    assert DEFAULT_BINDINGS[Action.SKILLS] == "z"
+    owners = {key: action for action, key in DEFAULT_BINDINGS.items()}
+    assert owners["z"] == Action.SKILLS
+
+
+def test_chat_settings_default_to_f9():
+    assert DEFAULT_BINDINGS[Action.CHAT_SETTINGS] == "f9"

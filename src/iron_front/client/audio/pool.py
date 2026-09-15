@@ -40,6 +40,7 @@ class SoundPool:
         category: SoundCategory,
         position: tuple[float, float, float],
         loop: bool = True,
+        velocity: tuple[float, float, float] | None = None,
     ) -> None:
         """Start a sound for `key` if not already playing; if it is, just
         move it (no reload -- that's the point of pooling). A missing/bad
@@ -47,11 +48,19 @@ class SoundPool:
         every sound key resolves to a real asset on disk) logs a warning
         once and is remembered so a looping caller like ambience -- which
         calls this every frame while the listener's in the zone -- doesn't
-        retry the same failing load 60 times a second forever."""
+        retry the same failing load 60 times a second forever.
+
+        `velocity` (world units/second) rides the same 3D-attributes
+        update as position and feeds FMOD's doppler -- the whole reason a
+        vehicle flyby rises in pitch as it closes and falls as it passes.
+        Like position it's applied to an existing channel too, so an
+        accelerating vehicle's doppler tracks between param updates."""
         self._tick += 1
         existing = self._sources.get(key)
         if existing is not None:
             existing.channel.position = list(position)
+            if velocity is not None:
+                existing.channel.velocity = list(velocity)
             existing.last_touched = self._tick
             return
         if key in self._failed_keys:
@@ -61,7 +70,9 @@ class SoundPool:
             self._evict_oldest()
 
         try:
-            channel = self.engine.play(path, category, position=position, loop=loop)
+            channel = self.engine.play(
+                path, category, position=position, loop=loop, velocity=velocity
+            )
         except Exception:
             log.warning("could not play sound %r for key %r", path, key, exc_info=True)
             self._failed_keys.add(key)
@@ -71,11 +82,17 @@ class SoundPool:
         )
 
     def set_channel_params(
-        self, key: str, *, volume: float | None = None, pitch: float | None = None
+        self,
+        key: str,
+        *,
+        volume: float | None = None,
+        pitch: float | None = None,
+        velocity: tuple[float, float, float] | None = None,
     ) -> None:
-        """Adjust a currently-pooled channel's volume/pitch in place, e.g.
-        a vehicle engine loop's speed-dependent pitch -- a no-op if `key`
-        isn't currently playing (already stopped, or never started)."""
+        """Adjust a currently-pooled channel's volume/pitch/velocity in
+        place, e.g. a vehicle engine loop's speed-dependent pitch -- a
+        no-op if `key` isn't currently playing (already stopped, or never
+        started)."""
         source = self._sources.get(key)
         if source is None:
             return
@@ -83,6 +100,8 @@ class SoundPool:
             source.channel.volume = volume
         if pitch is not None:
             source.channel.pitch = pitch
+        if velocity is not None:
+            source.channel.velocity = list(velocity)
 
     def stop(self, key: str) -> None:
         source = self._sources.pop(key, None)
