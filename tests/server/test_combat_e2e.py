@@ -22,7 +22,12 @@ async def _drain_events(reader, channel: SecureChannel, duration: float = 0.4) -
     A fixed deadline is the only thing that reliably terminates. Reading
     only one message per check was tried first and falls behind (the
     reader accumulates a backlog faster than one-at-a-time draining can
-    keep up), so this always fully drains up to the deadline."""
+    keep up), so this always fully drains up to the deadline.
+
+    Non-StateDelta messages (e.g. a rank_up Announce, Phase 4.1) are
+    skipped rather than asserted against -- this helper only ever cared
+    about StateDelta.events; a caller that needs an Announce should read
+    for it explicitly (see test_chat_e2e.py's _next_announce)."""
     events: list[dict] = []
     loop = asyncio.get_event_loop()
     deadline = loop.time() + duration
@@ -34,8 +39,28 @@ async def _drain_events(reader, channel: SecureChannel, duration: float = 0.4) -
             message = await asyncio.wait_for(read_secure_message(reader, channel), timeout=remaining)
         except TimeoutError:
             return events
-        assert isinstance(message, StateDelta)
+        if not isinstance(message, StateDelta):
+            continue
         events.extend(message.events)
+
+
+async def _drain_messages(reader, channel: SecureChannel, duration: float = 0.4) -> list:
+    """Like _drain_events, but returns every raw message (StateDelta and
+    Announce alike) instead of just StateDelta.events -- for a caller that
+    needs to notice an Announce (e.g. rank_up) without losing the
+    tick-loop-draining behavior _drain_events already gets right."""
+    messages: list = []
+    loop = asyncio.get_event_loop()
+    deadline = loop.time() + duration
+    while True:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return messages
+        try:
+            message = await asyncio.wait_for(read_secure_message(reader, channel), timeout=remaining)
+        except TimeoutError:
+            return messages
+        messages.append(message)
 
 
 async def test_one_player_kills_another_and_respawns_with_stats(
@@ -185,11 +210,17 @@ async def test_kill_xp_ranks_up_and_stats_intent_reports_it(
             if entity_b.state is EntityState.ALIVE:
                 entity_b.x, entity_b.y = entity_a.x, entity_a.y + 5.0
                 await send_secure_message(writer_a, Intent(kind="fire"), channel_a)
-            events_a, _ = await asyncio.gather(
-                _drain_events(reader_a, channel_a, duration=0.35),
+            # rank_up arrives as its own Announce (Phase 4.1), not a
+            # StateDelta event -- _drain_events only ever collects the
+            # latter, so it's read raw here; reader_b is still drained
+            # in parallel purely to keep its socket from backing up.
+            messages_a, _ = await asyncio.gather(
+                _drain_messages(reader_a, channel_a, duration=0.35),
                 _drain_events(reader_b, channel_b, duration=0.35),
             )
-            if any(ev["type"] == "rank_up" for ev in events_a):
+            if any(
+                isinstance(m, Announce) and m.kind == "rank_up" for m in messages_a
+            ):
                 rank_up_seen = True
                 break
         assert rank_up_seen, "no rank_up announce after the five-kill grind"

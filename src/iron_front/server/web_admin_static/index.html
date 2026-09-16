@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Iron Front Content Admin</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; color: #111; }
+  h1 { font-size: 1.3rem; }
+  fieldset { border: 1px solid #999; border-radius: 6px; margin-bottom: 1rem; }
+  label { display: block; margin-top: 0.5rem; font-weight: bold; }
+  input[type=text], input[type=password], select, textarea {
+    width: 100%; box-sizing: border-box; font-family: inherit; font-size: 1rem;
+    padding: 0.3rem; margin-top: 0.2rem;
+  }
+  textarea { font-family: ui-monospace, monospace; min-height: 320px; }
+  button { margin-top: 0.75rem; margin-right: 0.5rem; padding: 0.4rem 0.9rem; font-size: 1rem; }
+  #errors { color: #b00020; white-space: pre-wrap; }
+  #report { white-space: pre-wrap; background: #f4f4f4; padding: 0.5rem; border-radius: 4px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Iron Front Content Admin</h1>
+
+<section id="login-section">
+  <form id="login-form">
+    <fieldset>
+      <legend>Log in</legend>
+      <label for="login-username">Username</label>
+      <input type="text" id="login-username" autocomplete="username" required>
+      <label for="login-password">Password</label>
+      <input type="password" id="login-password" autocomplete="current-password" required>
+      <button type="submit">Log in</button>
+    </fieldset>
+  </form>
+</section>
+
+<section id="editor-section" hidden>
+  <p>Logged in as <strong id="whoami"></strong>. <button type="button" id="logout-button">Log out</button></p>
+
+  <fieldset>
+    <legend>Pick an item</legend>
+    <label for="kind-select">Content type</label>
+    <select id="kind-select">
+      <option value="weapons">Weapon</option>
+      <option value="vehicles">Vehicle</option>
+    </select>
+    <label for="id-select">Existing id</label>
+    <select id="id-select"><option value="">-- select --</option></select>
+    <button type="button" id="load-button">Load</button>
+    <button type="button" id="new-button">New</button>
+  </fieldset>
+
+  <fieldset>
+    <legend>Document</legend>
+    <label for="id-input">Id (lowercase letters, digits, underscores -- this is the filename)</label>
+    <input type="text" id="id-input" pattern="[a-z0-9_]+">
+    <label for="doc-textarea">JSON</label>
+    <textarea id="doc-textarea" spellcheck="false"></textarea>
+    <label for="reason-input">Reason (audit log)</label>
+    <input type="text" id="reason-input" placeholder="why this change">
+    <button type="button" id="preview-button">Validate &amp; preview</button>
+    <button type="button" id="publish-button">Publish</button>
+  </fieldset>
+
+  <div id="errors" role="alert"></div>
+  <div id="report"></div>
+</section>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+async function api(method, path, body) {
+  const resp = await fetch(path, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+    credentials: "same-origin",
+  });
+  const data = await resp.json().catch(() => ({ ok: false, errors: ["Malformed server response."] }));
+  return { status: resp.status, data };
+}
+
+function showErrors(errors) {
+  $("errors").textContent = (errors || []).join("\n");
+}
+
+function showReport(text) {
+  $("report").textContent = text || "";
+}
+
+async function refreshIdList() {
+  const kind = $("kind-select").value;
+  const { data } = await api("GET", `/api/${kind}`);
+  const select = $("id-select");
+  select.innerHTML = '<option value="">-- select --</option>';
+  for (const id of data.ids || []) {
+    const opt = document.createElement("option");
+    opt.value = id;
+    opt.textContent = id;
+    select.appendChild(opt);
+  }
+}
+
+$("login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  showErrors([]);
+  const { data } = await api("POST", "/api/login", {
+    username: $("login-username").value,
+    password: $("login-password").value,
+  });
+  if (!data.ok) {
+    showErrors(data.errors || ["Login failed."]);
+    return;
+  }
+  $("whoami").textContent = data.username;
+  $("login-section").hidden = true;
+  $("editor-section").hidden = false;
+  refreshIdList();
+});
+
+$("logout-button").addEventListener("click", async () => {
+  await api("POST", "/api/logout");
+  $("editor-section").hidden = true;
+  $("login-section").hidden = false;
+  $("login-password").value = "";
+});
+
+$("kind-select").addEventListener("change", refreshIdList);
+
+$("new-button").addEventListener("click", () => {
+  $("id-input").value = "";
+  $("doc-textarea").value = "{\n  \n}\n";
+  showErrors([]);
+  showReport("");
+});
+
+$("load-button").addEventListener("click", async () => {
+  const kind = $("kind-select").value;
+  const id = $("id-select").value;
+  if (!id) return;
+  showErrors([]);
+  showReport("");
+  const { data } = await api("GET", `/api/${kind}/${id}`);
+  if (!data.ok) {
+    showErrors(data.errors || ["Could not load."]);
+    return;
+  }
+  $("id-input").value = id;
+  $("doc-textarea").value = JSON.stringify(data.doc, null, 2);
+});
+
+function parseDoc() {
+  try {
+    return JSON.parse($("doc-textarea").value);
+  } catch (err) {
+    showErrors(["Not valid JSON: " + err.message]);
+    return null;
+  }
+}
+
+$("preview-button").addEventListener("click", async () => {
+  const doc = parseDoc();
+  if (doc === null) return;
+  showErrors([]);
+  const kind = $("kind-select").value;
+  const { data } = await api("POST", `/api/${kind}/${$("id-input").value || "_"}/preview`, { doc });
+  if (!data.ok) {
+    showErrors(data.errors || ["Preview failed."]);
+    return;
+  }
+  showReport(data.report);
+});
+
+$("publish-button").addEventListener("click", async () => {
+  const doc = parseDoc();
+  if (doc === null) return;
+  const id = $("id-input").value.trim();
+  if (!id) {
+    showErrors(["Enter an id first."]);
+    return;
+  }
+  showErrors([]);
+  const kind = $("kind-select").value;
+  const { data } = await api("POST", `/api/${kind}/${id}`, { doc, reason: $("reason-input").value });
+  if (!data.ok) {
+    showErrors(data.errors || ["Publish failed."]);
+    return;
+  }
+  showReport(`Published to ${data.saved}`);
+  refreshIdList();
+});
+</script>
+</body>
+</html>

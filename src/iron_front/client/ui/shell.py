@@ -96,8 +96,6 @@ if WX_AVAILABLE:
         "Log In",
         "Register",
         "Ops Dashboard",
-        "Weapon Editor",
-        "Vehicle Editor",
         "Settings",
         "Quit",
     ]
@@ -116,19 +114,21 @@ if WX_AVAILABLE:
             host: str = "127.0.0.1",
             port: int = 8765,
             on_success: LoginSuccessCallback | None = None,
+            game_name: str = "Iron Front",
         ) -> None:
-            super().__init__(None, title="Iron Front")
+            super().__init__(None, title=game_name)
             self.network = network
             self.speech = speech
             self.host = host
             self.port = port
             self.on_success = on_success
+            self.game_name = game_name
             self.login_frame: LoginFrame | None = None
 
             panel = wx.Panel(self)
             sizer = wx.BoxSizer(wx.VERTICAL)
 
-            title = wx.StaticText(panel, label="Iron Front")
+            title = wx.StaticText(panel, label=game_name)
             sizer.Add(title, 0, wx.ALL, 5)
 
             self.buttons: list[wx.Button] = []
@@ -162,22 +162,6 @@ if WX_AVAILABLE:
                     self.network, self.speech, self.host, self.port
                 )
                 self.dashboard_frame.Show()
-            elif label in ("Weapon Editor", "Vehicle Editor"):
-                # 6.5/6.6: the data editors log in with their own owner
-                # account on their own connection -- publishable content
-                # edits shouldn't ride a player's game session.
-                from iron_front.client.ui import weapon_editor as editor_mod
-
-                if not editor_mod.WX_AVAILABLE:
-                    self._speak("The data editors need wx (Windows).")
-                    return
-                frame_cls = (
-                    editor_mod.WeaponEditorFrame
-                    if label == "Weapon Editor"
-                    else editor_mod.VehicleEditorFrame
-                )
-                self.editor_frame = frame_cls(self.network, self.speech, self.host, self.port)
-                self.editor_frame.Show()
             elif label == "Settings":
                 self._speak("Settings are not implemented yet.")
             elif label == "Quit":
@@ -404,7 +388,7 @@ if WX_AVAILABLE:
                 self.speech.output(text, priority=Priority.NORMAL)
 
 
-def main(host: str = "127.0.0.1", port: int = 8765) -> None:
+def main(host: str = "127.0.0.1", port: int = 8765, game_name: str = "Iron Front") -> None:
     if not WX_AVAILABLE:
         raise RuntimeError(
             "wxPython not available on this platform -- the client shell requires Windows"
@@ -430,7 +414,7 @@ def main(host: str = "127.0.0.1", port: int = 8765) -> None:
         )
         wx.GetApp().ExitMainLoop()
 
-    frame = MainMenuFrame(network, speech, host, port, on_success=on_login_success)
+    frame = MainMenuFrame(network, speech, host, port, on_success=on_login_success, game_name=game_name)
     frame.Show()
     app.MainLoop()
     # app.MainLoop() returns either because the player quit (login_result

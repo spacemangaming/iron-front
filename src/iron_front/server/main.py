@@ -13,11 +13,9 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import datetime
-import json
 import logging
 import os
 import random
-import re
 import time
 import uuid
 from collections import deque
@@ -51,10 +49,7 @@ from iron_front.server.content.loader import (
     CONSUMABLE_CATEGORIES,
     DEFAULT_CONTENT_DIR,
     AttachmentDef,
-    ContentError,
     ContentRegistry,
-    validate_vehicle_data,
-    validate_weapon_data,
 )
 from iron_front.server.db.models import Player
 from iron_front.server.db.repo.inventory import InventoryRepo
@@ -98,8 +93,16 @@ DELTA_HEARTBEAT_S = 1.0
 forces a full refresh at least once a second, so a dropped packet
 self-heals and the client's entity map can't drift from the truth for
 long."""
-HOST = "0.0.0.0"
-PORT = 8765
+HOST = os.environ.get("IRON_FRONT_HOST", "0.0.0.0")
+PORT = int(os.environ.get("IRON_FRONT_PORT", "8765"))
+"""What Server.run() listens on by default -- matches the client's
+IRON_FRONT_NET_ADDRESS/IRON_FRONT_NET_PORT (client/main.py) so the pair
+can be repointed without touching either module's source."""
+ADMIN_HOST = os.environ.get("IRON_FRONT_ADMIN_HOST", "127.0.0.1")
+ADMIN_PORT = int(os.environ.get("IRON_FRONT_ADMIN_PORT", "8766"))
+"""The web content-admin panel (server/web_admin.py) -- localhost by
+default, unlike HOST above, so exposing it beyond this machine is an
+operator's deliberate choice (it's plain HTTP, no TLS)."""
 RESPAWN_DELAY_SECONDS = 3.0
 ATTACHMENT_KEY_SEPARATOR = "@"
 SILENCED_HEARING_RANGE = 15.0
@@ -662,8 +665,6 @@ class Server:
             await self._handle_attachment(entity_id, intent)
         elif intent.kind == "staff":
             await self._handle_staff(entity_id, intent)
-        elif intent.kind == "data_edit":
-            await self._handle_data_edit(entity_id, intent)
         elif intent.kind == "ops":
             await self._handle_ops(entity_id, intent)
         elif intent.kind == "online_players":
@@ -676,193 +677,6 @@ class Server:
             await self._handle_stats(entity_id)
         elif intent.kind == "leaderboard":
             await self._handle_leaderboard(entity_id)
-
-    async def _handle_data_edit(self, entity_id: int, intent: Intent) -> None:
-        """The wire side of the wx data editor (6.5/6.6, README §8b) --
-        ZHA's editor was a menu tree over its network protocol and this
-        keeps that shape: the server owns content/ and writes to it,
-        gated by the content_publish permission (owner in the shipped
-        catalog). Publishes are audited (5.3) before they take effect,
-        and validation is the server's own boot-time gate, so an
-        editor-published file can't be one the server would refuse on
-        the next restart."""
-        actor = self.world.entities.get(entity_id)
-        if actor is None or not self._has_permission(entity_id, "content_publish"):
-            await self._send_announce(
-                entity_id,
-                Announce(kind="data_edit_result", data={"ok": False, "errors": ["You don't have that power."]}),
-            )
-            return
-        action = str(intent.data.get("action", ""))
-        if action == "get_weapon":
-            weapon_id = str(intent.data.get("weapon_id", ""))
-            config = self.content.weapons.get(weapon_id)
-            if config is None:
-                await self._send_announce(
-                    entity_id,
-                    Announce(kind="data_edit_result", data={"ok": False, "errors": ["No such weapon."]}),
-                )
-                return
-            doc = dataclasses.asdict(config)
-            # Not authored fields: weapon_id is the filename, silenced is
-            # stamped at runtime by the Suppressor attachment (4.5).
-            doc.pop("weapon_id", None)
-            doc.pop("silenced", None)
-            await self._send_announce(
-                entity_id,
-                Announce(kind="data_edit_result", data={"ok": True, "weapon_id": weapon_id, "doc": doc}),
-            )
-            return
-        if action == "get_vehicle":
-            vehicle_id = str(intent.data.get("vehicle_id", ""))
-            config = self.content.vehicles.get(vehicle_id)
-            if config is None:
-                await self._send_announce(
-                    entity_id,
-                    Announce(kind="data_edit_result", data={"ok": False, "errors": ["No such vehicle."]}),
-                )
-                return
-            doc = dataclasses.asdict(config)
-            doc.pop("vehicle_id", None)  # derived from the filename
-            await self._send_announce(
-                entity_id,
-                Announce(kind="data_edit_result", data={"ok": True, "vehicle_id": vehicle_id, "doc": doc}),
-            )
-            return
-        if action == "publish_vehicle":
-            await self._publish_vehicle(entity_id, intent)
-            return
-        if action == "publish_weapon":
-            weapon_id = str(intent.data.get("weapon_id", "")).strip()
-            doc = intent.data.get("doc")
-            if not weapon_id or not re.fullmatch(r"[a-z0-9_]+", weapon_id):
-                await self._send_announce(
-                    entity_id,
-                    Announce(
-                        kind="data_edit_result",
-                        data={"ok": False, "errors": ["Weapon id must be lowercase letters, digits, underscores."]},
-                    ),
-                )
-                return
-            if not isinstance(doc, dict):
-                await self._send_announce(
-                    entity_id,
-                    Announce(kind="data_edit_result", data={"ok": False, "errors": ["Missing weapon document."]}),
-                )
-                return
-            errors = validate_weapon_data(doc, weapon_id)
-            if errors:
-                await self._send_announce(
-                    entity_id,
-                    Announce(kind="data_edit_result", data={"ok": False, "errors": errors[:6]}),
-                )
-                return
-            if not await self._audit(actor, f"publish weapon {weapon_id}", self._reason_of(intent) or "-", None):
-                await self._send_announce(
-                    entity_id,
-                    Announce(kind="data_edit_result", data={"ok": False, "errors": ["Staff system unavailable; not published."]}),
-                )
-                return
-            target = self.content.content_dir / "weapons" / f"{weapon_id}.json"
-            tmp = target.with_suffix(".json.new")
-            tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-            tmp.replace(target)
-            reloaded = False
-            if intent.data.get("reload"):
-                try:
-                    fresh = ContentRegistry.load(self.content.content_dir)
-                except ContentError as exc:
-                    # The written file is valid per-weapon but the whole
-                    # registry load can still fail (e.g. a duplicate
-                    # elsewhere); roll the file back rather than leave a
-                    # server that can't boot.
-                    target.unlink(missing_ok=True)
-                    await self._send_announce(
-                        entity_id,
-                        Announce(
-                            kind="data_edit_result",
-                            data={"ok": False, "errors": [f"Registry reload failed, publish rolled back: {exc}"]},
-                        ),
-                    )
-                    return
-                self.content = fresh
-                if self.content.weapons.get(self.default_weapon.weapon_id) is not None:
-                    self.default_weapon = self.content.weapons[self.default_weapon.weapon_id]
-                reloaded = True
-            await self._send_announce(
-                entity_id,
-                Announce(
-                    kind="data_edit_result",
-                    data={"ok": True, "weapon_id": weapon_id, "saved": str(target), "reloaded": reloaded},
-                ),
-            )
-            return
-        await self._send_announce(
-            entity_id,
-            Announce(kind="data_edit_result", data={"ok": False, "errors": [f"Unknown data edit action '{action}'."]}),
-        )
-
-    async def _publish_vehicle(self, entity_id: int, intent: Intent) -> None:
-        """6.6: same gates as the weapon publish, plus the roster
-        cross-check that keeps mounted-weapon assignment honest."""
-        vehicle_id = str(intent.data.get("vehicle_id", "")).strip()
-        doc = intent.data.get("doc")
-        if not vehicle_id or not re.fullmatch(r"[a-z0-9_]+", vehicle_id):
-            await self._send_announce(
-                entity_id,
-                Announce(
-                    kind="data_edit_result",
-                    data={"ok": False, "errors": ["Vehicle id must be lowercase letters, digits, underscores."]},
-                ),
-            )
-            return
-        if not isinstance(doc, dict):
-            await self._send_announce(
-                entity_id,
-                Announce(kind="data_edit_result", data={"ok": False, "errors": ["Missing vehicle document."]}),
-            )
-            return
-        errors = validate_vehicle_data(doc, vehicle_id, known_weapons=set(self.content.weapons))
-        if errors:
-            await self._send_announce(
-                entity_id,
-                Announce(kind="data_edit_result", data={"ok": False, "errors": errors[:6]}),
-            )
-            return
-        actor = self.world.entities.get(entity_id)
-        if not await self._audit(actor, f"publish vehicle {vehicle_id}", self._reason_of(intent) or "-", None):
-            await self._send_announce(
-                entity_id,
-                Announce(kind="data_edit_result", data={"ok": False, "errors": ["Staff system unavailable; not published."]}),
-            )
-            return
-        target = self.content.content_dir / "vehicles" / f"{vehicle_id}.json"
-        tmp = target.with_suffix(".json.new")
-        tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        tmp.replace(target)
-        reloaded = False
-        if intent.data.get("reload"):
-            try:
-                fresh = ContentRegistry.load(self.content.content_dir)
-            except ContentError as exc:
-                target.unlink(missing_ok=True)
-                await self._send_announce(
-                    entity_id,
-                    Announce(
-                        kind="data_edit_result",
-                        data={"ok": False, "errors": [f"Registry reload failed, publish rolled back: {exc}"]},
-                    ),
-                )
-                return
-            self.content = fresh
-            reloaded = True
-        await self._send_announce(
-            entity_id,
-            Announce(
-                kind="data_edit_result",
-                data={"ok": True, "vehicle_id": vehicle_id, "saved": str(target), "reloaded": reloaded},
-            ),
-        )
 
     async def _handle_ops(self, entity_id: int, intent: Intent) -> None:
         """The ops dashboard's data plane (6.7): live metrics, the player
@@ -3515,6 +3329,24 @@ class Server:
         server.close()
         await server.wait_closed()
 
+    async def start_web_admin(self, host: str = ADMIN_HOST, port: int = ADMIN_PORT):
+        """The content admin panel (server/web_admin.py) -- a separate
+        aiohttp listener sharing this Server instance, so a publish takes
+        effect in the live game immediately. Not called from start()/used
+        by any test fixture: only run()'s real production path starts
+        it, so existing game-protocol tests never bind this extra port."""
+        from aiohttp import web
+
+        from iron_front.server.web_admin import create_web_admin_app
+
+        app = create_web_admin_app(self)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, host, port)
+        await site.start()
+        log.info("web admin listening on %s:%d", host, port)
+        return runner
+
     async def _seed_staff_roles(self) -> None:
         """Upsert the shipped role catalog into Postgres (5.1). The file
         is the source of truth; the DB only stores per-player role ids.
@@ -3529,8 +3361,12 @@ class Server:
 
     async def run(self, host: str = HOST, port: int = PORT) -> None:
         server = await self.start(host, port)
-        async with server:
-            await server.serve_forever()
+        admin_runner = await self.start_web_admin(ADMIN_HOST, ADMIN_PORT)
+        try:
+            async with server:
+                await server.serve_forever()
+        finally:
+            await admin_runner.cleanup()
 
 
 def main() -> None:

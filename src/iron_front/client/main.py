@@ -8,12 +8,23 @@ isn't installed), see client/debug_stub.py instead.
 from __future__ import annotations
 
 import argparse
+import os
+
+GAME_NAME = os.environ.get("IRON_FRONT_GAME_NAME", "Iron Front")
+"""Shown on the main menu window/title and spoken in its opening
+announcement -- override for a reskin/whitelabel build without touching
+shell.py itself."""
+
+NET_ADDRESS = os.environ.get("IRON_FRONT_NET_ADDRESS", "127.0.0.1")
+NET_PORT = int(os.environ.get("IRON_FRONT_NET_PORT", "8765"))
+"""What the client connects to by default -- a `--host`/`--port` flag on
+the command line still overrides these, same as before."""
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Iron Front client")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8765)
+    parser = argparse.ArgumentParser(description=f"{GAME_NAME} client")
+    parser.add_argument("--host", default=NET_ADDRESS)
+    parser.add_argument("--port", type=int, default=NET_PORT)
     args = parser.parse_args()
 
     _maybe_update()
@@ -21,7 +32,7 @@ def main() -> None:
 
     from iron_front.client.ui.shell import main as shell_main
 
-    shell_main(args.host, args.port)
+    shell_main(args.host, args.port, game_name=GAME_NAME)
 
 
 def _attribution_splash() -> None:
@@ -29,11 +40,9 @@ def _attribution_splash() -> None:
     in an audio-first game the honest place is the speakers: spoken once
     before the menu, with a text fallback when there's no TTS. Skippable
     for dev runs via IRON_FRONT_NO_SPLASH."""
-    import os
-
     if os.environ.get("IRON_FRONT_NO_SPLASH"):
         return
-    line = "Iron Front. Sound engine: FMOD Studio, by Firelight Technologies."
+    line = f"{GAME_NAME}. Sound engine: FMOD Studio, by Firelight Technologies."
     try:
         from iron_front.client.speech.tts import Priority, SpeechEngine
 

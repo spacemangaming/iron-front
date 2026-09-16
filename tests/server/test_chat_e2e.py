@@ -12,16 +12,30 @@ import uuid
 from iron_front.common.crypto import send_secure_message
 from iron_front.common.protocol import Announce, Intent
 from iron_front.server.db.repo.players import PlayerRepo
+from iron_front.server.main import CHAT_RATE_LIMIT_SECONDS
 from tests.server.test_end_to_end import _register
 
 
 async def _next_announce(reader, channel, kind: str, timeout: float = 5) -> Announce:
     """Skip the tick loop's unconditional StateDelta chatter and return
-    the next Announce of the given kind."""
+    the next Announce of the given kind.
+
+    `timeout` bounds the whole wait, not each individual read: the loop
+    below discards non-matching messages (StateDelta chatter, unrelated
+    Announces) one at a time, so an unbounded per-read timeout would let
+    it spin for as long as *something* keeps arriving within every window
+    -- observed live as a ~70-minute hang (2026-09-15) when the expected
+    Announce never actually came and the tick loop's own heartbeat
+    traffic kept resetting the clock forever."""
     from iron_front.common.crypto import read_secure_message
 
+    loop = asyncio.get_event_loop()
+    deadline = loop.time() + timeout
     while True:
-        message = await asyncio.wait_for(read_secure_message(reader, channel), timeout=timeout)
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise TimeoutError(f"no {kind!r} announce within {timeout}s")
+        message = await asyncio.wait_for(read_secure_message(reader, channel), timeout=remaining)
         if isinstance(message, Announce) and message.kind == kind:
             return message
 
@@ -98,6 +112,14 @@ async def test_map_chat_reaches_only_nearby_players(running_server, db_session):
         except TimeoutError:
             unexpected = None
         assert unexpected is None
+
+        # a's own second message would otherwise land inside
+        # CHAT_RATE_LIMIT_SECONDS of the first and get silently rejected
+        # as a chat_error (not a chat) -- neither _next_announce call
+        # below would ever see it, and (before that call had its own
+        # overall deadline) that meant spinning for as long as the tick
+        # loop's own chatter kept arriving (observed live: ~70 minutes).
+        await asyncio.sleep(CHAT_RATE_LIMIT_SECONDS)
 
         # Now bring b into range -- the next map message should reach both.
         entity_b.x, entity_b.y = entity_a.x + 5.0, entity_a.y
