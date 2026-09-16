@@ -1,459 +1,634 @@
-# Central Combat Simulator — Project Plan
+# Iron Front: Central Combat Simulator
 
-## 1. Overview
+A persistent, multiplayer, audio-first tactical combat simulator designed and built from the ground up to be **fully accessible to blind and low-vision players** as a first-class audience.
 
-A persistent, single-server, massively-multiplayer combat simulator. No match/round
-structure — players join a shared, always-on world, fight, respawn, and leave on
-their own schedule. Large weapon and vehicle rosters. Built from the ground up to
-be **fully screen-reader accessible**, targeting blind and low-vision players as a
-first-class audience, not a retrofit.
+Unlike conventional games where accessibility is bolted on as an afterthought, Iron Front treats audio and speech as the primary rendering engine. Every piece of tactical data—player positioning, footsteps across varying surface materials, weapon discharges, incoming ballistic trajectories, vehicle engines, ambient acoustic zones, and environmental barriers—is delivered through real-time 3D positional audio and low-latency text-to-speech.
 
-**Stack** (per your steer):
-- **Server**: Python 3, authoritative, single host but multi-process internally so
-  it can scale to thousands of concurrent players (see §3/§4).
-- **Client**: Python 3, `wxPython` for the UI shell (menus, lobby, settings, chat),
-  `prism` for direct screen-reader speech/braille output where wx's
-  native accessibility isn't enough or where you want tighter control (e.g. rapid
-  combat callouts that shouldn't spam the screen reader's own queue). Compiled to a
-  native binary with **Nuitka** for distribution. Desktop only — no web client.
-- **Audio**: **FMOD** as the audio engine (3D positional audio, DSP/reverb,
-  occlusion — see §6), fed from your sound-dir, packed into a single sealed asset
-  archive (see §7a).
-- **Persistence**: a real database, not in-memory (see §4a).
-- **Networking**: custom lightweight protocol over TCP or WebSocket (see §5).
+---
 
-## 2. Design Pillars
+## Table of Contents
 
-1. **Audio-first, not audio-also.** Every piece of information a sighted player
-   would get from the screen (who's near you, what direction, what weapon someone
-   fired, health state, map layout) must have an audio or speech equivalent that's
-   fast enough to use in real-time combat.
-2. **Persistent shared world, not matches.** One continuous session per map. Players
-   drop in/out. Death = respawn, not "return to lobby." State (score, kills,
-   territory, economy — whatever you want) persists across a play session or longer.
-3. **Scale**: "large amounts of players on one map" — needs interest management so
-   the server and each client aren't processing/announcing everything happening
-   everywhere at once.
-4. **Depth via content, not mechanical complexity per item.** Lots of weapons and
-   vehicles implies a data-driven content pipeline (stats in config files, not
-   hardcoded per-weapon classes) so the roster can grow without rewriting the
-   engine each time.
+1. [Design Pillars](#1-design-pillars)
+2. [Complete Keyboard Commands & Controls](#2-complete-keyboard-commands--controls)
+   - [2.1 Core Movement & Locomotion](#21-core-movement--locomotion)
+   - [2.2 Aiming & Directional Orientation](#22-aiming--directional-orientation)
+   - [2.3 Combat & Weapon Handling](#23-combat--weapon-handling)
+   - [2.4 Spatial Awareness & Tactical Probing](#24-spatial-awareness--tactical-probing)
+   - [2.5 Vehicle Operations & Flight Controls](#25-vehicle-operations--flight-controls)
+   - [2.6 Progression, Equipment & Inventory](#26-progression-equipment--inventory)
+   - [2.7 Squad Tactical Communications](#27-squad-tactical-communications)
+   - [2.8 Chat, Language Channels & Text Input](#28-chat-language-channels--text-input)
+   - [2.9 Settings, Audio Mixer & Accessibility](#29-settings-audio-mixer--accessibility)
+   - [2.10 Server & Network Diagnostics](#210-server--network-diagnostics)
+   - [2.11 Modal Menu Navigation Reference](#211-modal-menu-navigation-reference)
+   - [2.12 In-Game Chat Commands Reference](#212-in-game-chat-commands-reference)
+   - [2.13 Desktop UI Shell & Editor Navigation](#213-desktop-ui-shell--editor-navigation)
+3. [System Architecture](#3-system-architecture)
+4. [Audio & Screen-Reader Technology](#4-audio--screen-reader-technology)
+5. [Combat, Ballistics & Tactical Systems](#5-combat-ballistics--tactical-systems)
+6. [Vehicle Simulation & Flight Model](#6-vehicle-simulation--flight-model)
+7. [Progression, Skills & Ranks](#7-progression-skills--ranks)
+8. [Content Rosters](#8-content-rosters)
+   - [8.1 Weapon Armory](#81-weapon-armory)
+   - [8.2 Vehicle Fleet](#82-vehicle-fleet)
+   - [8.3 Loadout Presets](#83-loadout-presets)
+   - [8.4 Weapon Attachments](#84-weapon-attachments)
+9. [Staff Moderation & Administration](#9-staff-moderation--administration)
+10. [Developer & Live-Ops Tooling](#10-developer--live-ops-tooling)
+11. [Configuration & Environment Variables](#11-configuration--environment-variables)
+12. [Installation & Quickstart Guide](#12-installation--quickstart-guide)
 
-## 3. High-Level Architecture
+---
 
-To hit "thousands of players, one server, one seamless map" you need to shard the
-simulation across CPU cores while keeping it feel like a single world to players —
-a single Python process's event loop can't push thousands of players' worth of
-combat ticks by itself.
+## 1. Design Pillars
+
+1. **Audio-First, Not Audio-Also:** Every cue a sighted player receives visually (enemy positions, compass directions, weapon discharge types, projectile whizzes, health state, physical terrain) has an immediate, unambiguous acoustic or spoken equivalent fast enough for high-stakes combat.
+2. **Persistent Single World, Not Matches:** No lobby waiting rooms or round resets. Players connect to an always-on persistent simulation, engage in combat, respawn instantly upon defeat, and log out on their own terms.
+3. **Scale Through Sharding & Interest Management:** The world is divided into contiguous spatial regions handled by dedicated worker processes. Clients only receive network state and audio updates within their immediate interest/hearing radius (~100m) or for explicitly tracked entities (such as squad mates), preventing audio feed overload.
+4. **Data-Driven Extensibility:** All weapons, vehicles, attachments, loadouts, skills, ranks, and staff permissions are defined in validated JSON files, allowing balance adjustments and roster expansions without modifying core simulation logic.
+5. **Universal Screen-Reader Support:** Integrates directly with screen readers (NVDA, JAWS, Orca, VoiceOver, SAPI) via Prism, guaranteeing zero reliance on visual focus trees during active combat.
+
+---
+
+## 2. Complete Keyboard Commands & Controls
+
+The keyboard controls in Iron Front are specifically designed for complete non-visual operation. Movement is continuous and facing-relative, turning utilizes discrete compass snapping, and aiming incorporates a forgiving client-side lock-on assist cone. All game actions are fully remappable and persist automatically to disk.
+
+### Master Keybindings Overview
+
+| Action Identifier | Default Key | Mode / Context | Description |
+| :--- | :--- | :--- | :--- |
+| `move_forward` | `Up Arrow` | Foot / Ground / Water | Walk or drive forward (held) |
+| `move_backward` | `Down Arrow` | Foot / Ground / Water | Walk or reverse backward (held) |
+| `strafe_left` | `Left Arrow` | Foot | Strafe left relative to facing (held) |
+| `strafe_right` | `Right Arrow` | Foot | Strafe right relative to facing (held) |
+| `sprint` | `Shift` (Held) | Foot | Modifier: Boosts movement speed by 1.8x |
+| `jump` | `Space` | Foot | Jump over obstacles / vertical climb |
+| `turn_left` | `Q` | All | Snap facing counter-clockwise to nearest 45° compass notch |
+| `turn_right` | `E` | All | Snap facing clockwise to nearest 45° compass notch |
+| `fire` | `Left Control` / `Right Control` | Foot / Vehicle Gunner | Fire equipped weapon / vehicle mounted gun |
+| `reload` | `R` | Foot | Reload active weapon magazine |
+| `throw` | `G` | Foot | Throw projectile / explosive / deployable alt-fire |
+| `interact` | `F` | Foot | Pick up loot piles / open resupply crates |
+| `where_am_i` | `F4` | Gameplay | Spoken orientation: zone name, coordinates, cardinal facing |
+| `radar_probe` | `F6` | Gameplay | Sonar probe: distance and surface tiletype directly ahead |
+| `enter_vehicle` | `B` | Proximity | Board nearest vehicle / Exit current vehicle seat |
+| `switch_seat` | `M` | Vehicle (Dev Build) | Cycle seats within current vehicle (driver ↔ gunner) |
+| `climb` | `Page Up` | Aircraft Pilot | Increase altitude / ascent (held) |
+| `descend` | `Page Down` | Aircraft Pilot | Decrease altitude / descent / landing (held) |
+| `weapon_select` | `V` | Gameplay Modal | Open full weapon armory selection menu |
+| `loadout_select` | `L` | Gameplay Modal | Open preset loadout selection menu |
+| `attachments` | `O` | Gameplay Modal | Open attachment purchase/equip menu for current weapon |
+| `inventory` | `I` | Gameplay | Spoken readout of carried throwables and consumables |
+| `skills` | `Z` | Gameplay Modal | Open skill tree menu to browse, buy, or activate perks |
+| `my_stats` | `F7` | Gameplay | Spoken readout of kills, deaths, K/D, XP, rank, and playtime |
+| `leaderboard` | `F8` | Gameplay | Spoken readout of top players by kill count |
+| `squad_status` | `J` | Gameplay | Spoken squad roster with relative clock-face bearings |
+| `squad_chat` | `K` | Gameplay Modal | Open dedicated squad chat compose box |
+| `squad_accept` | `Y` | Gameplay | Accept incoming squad invitation |
+| `squad_decline` | `N` | Gameplay | Decline incoming squad invitation |
+| `chat_global` | `/` (Slash) | Gameplay Modal | Open global/language chat compose box (supports slash commands) |
+| `chat_local` | `\` (Backslash) | Gameplay Modal | Open map proximity chat compose box (100m radius) |
+| `channel_select` | `F5` | Gameplay Modal | Select language channel for global chat (24 languages) |
+| `chat_settings` | `F9` | Gameplay Modal | Chat verbosity toggles (mute/unmute individual streams) |
+| `audio_settings` | `F12` | Gameplay Modal | Audio category mixer (adjust volume / mute per FMOD bus) |
+| `remap` | `F11` | Gameplay Modal | Interactive spoken keybinding remapping utility |
+| `tutorial` | `F10` | Gameplay | Replay current tutorial step or restart onboarding coach |
+| `online_players` | `F1` | Gameplay | Spoken readout of online player count and player list |
+| `server_uptime` | `F2` | Gameplay | Spoken readout of server uptime |
+| `ping` | `F3` | Gameplay | Spoken ping latency measurement (round-trip time in ms) |
+| `menu` | `Escape` | Gameplay / Modal | Cancel modal / Exit game session / Stop spectating |
+
+---
+
+### 2.1 Core Movement & Locomotion
+
+Movement on foot is continuous and calculated relative to your current facing angle:
+
+- **Move Forward (`Up Arrow`)**: Hold to jog forward at base pace (~6 m/s). Footstep audio dynamically matches the surface tile beneath your feet (grass, concrete, hardwood, water, metal, etc.).
+- **Move Backward (`Down Arrow`)**: Hold to backpedal directly opposite your current facing.
+- **Strafe Left (`Left Arrow`)**: Hold to sidestep 90° to your left without altering your facing angle.
+- **Strafe Right (`Right Arrow`)**: Hold to sidestep 90° to your right without altering your facing angle.
+- **Sprint Modifier (`Shift` Held)**: Holding Shift alongside movement keys multiplies your velocity by **1.8x** (~10.8 m/s). Sprinting drains your sprint budget unless upgraded via the skill tree.
+- **Jump (`Space`)**: Triggers an upward impulse allowing you to clear obstacles, curbs, and staircases.
+
+---
+
+### 2.2 Aiming & Directional Orientation
+
+Combat in Iron Front does not require a mouse. Facing and aiming utilize discrete compass increments combined with intelligent lock-on assistance:
+
+- **Snap Turn Left (`Q`)**: Snaps your character's facing counter-clockwise to the nearest 45° compass notch (North, Northwest, West, Southwest, South, Southeast, East, Northeast).
+- **Snap Turn Right (`E`)**: Snaps your character's facing clockwise to the nearest 45° compass notch.
+- **Client-Side Lock-On Assist**: When pressing Fire (`Control`), the client evaluates all living targets inside a **15° assist cone** along your facing vector. If a target is detected within range, your aim instantly snaps to center on the closest target, allowing forgiving, tactile non-visual aiming while server hitscan remains authoritative.
+
+---
+
+### 2.3 Combat & Weapon Handling
+
+- **Fire Active Weapon (`Control`)**: Discharges your currently equipped weapon. Automatic weapons repeat fire while held; semi-automatic and burst weapons fire discrete volleys. Firing produces stereo/3D sound cues for nearby players, an audio hitmarker upon landing a hit, or an empty chamber click when the magazine is dry.
+- **Reload (`R`)**: Initiates magazine reload. A spoken "Reloading" cue plays; upon completion, TTS confirms with "Reloaded, X rounds." Other nearby players hear your reloading sound, providing valuable tactical positioning intelligence.
+- **Throw / Alt-Fire (`G`)**: Throws grenades, tosses deployables, or hurls melee weapons (like combat knives or tomahawks). Only functions if the active weapon supports projectile or explosive behavior.
+- **Interact (`F`)**: Contextual interaction key. Gathers nearby dropped supply piles and loot crates within interaction range.
+
+---
+
+### 2.4 Spatial Awareness & Tactical Probing
+
+- **"Where Am I" Readout (`F4`)**: Instantly queries the local map topology and speaks your current orientation:
+  - Example: *"facing northeast, at 25, 42, in the courtyard"*
+- **Radar Sonar Probe (`F6`)**: Emits a directional acoustic probe along your facing vector up to 30 meters ahead:
+  - Obstacle detected: Speaks surface material and exact distance (e.g., *"wallbrick, 14 meters"*).
+  - Clear path: Speaks *"Nothing in range."*
+  - Drop-off / Ledge: Triggers an audio warning cue if the probe encounters an open ledge or pitfall.
+
+---
+
+### 2.5 Vehicle Operations & Flight Controls
+
+- **Enter / Exit Vehicle (`B`)**: If standing within vehicle boarding range, mounts the nearest vehicle and assigns you to the first open seat (driver, gunner, or passenger). If already seated, dismounts the vehicle immediately.
+- **Cycle Vehicle Seats (`M`)**: *(Dev builds only)* Cycles your seat between Driver, Gunner, and Passenger positions without dismounting.
+- **Vehicle Throttle & Steering (`Up` / `Down` / `Q` / `E`)**:
+  - In Driver seat: `Up` accelerates forward, `Down` reverses at 50% speed. `Q` and `E` turn the vehicle's chassis.
+  - In Turreted Gunner seat: `Q` and `E` independently rotate the 360° turret without turning the hull.
+  - Engine Pitch: Vehicle engine pitch scales dynamically with speed (from idle pitch 1.0 up to 1.3 at maximum velocity).
+- **Air Vehicle Altitude Controls (`Page Up` / `Page Down`)**:
+  - **Climb (`Page Up` Held)**: Drives vertical ascent up to the aircraft's configured ceiling (`max_altitude`). Transitioning above wheels-off height triggers the spoken announcement *"Airborne."*
+  - **Descend (`Page Down` Held)**: Decreases altitude. Descending past the minimum flight threshold automatically settles the landing gear and announces *"Landed."*
+  - **Fixed-Wing Cruise**: Jets automatically cruise forward in flight; pilots steer heading and manage altitude.
+
+---
+
+### 2.6 Progression, Equipment & Inventory
+
+- **Browse Weapon Roster (`V`)**: Opens the weapon selection browser:
+  - `Up Arrow` / `Down Arrow`: Browse the alphabetical roster of all 31 weapons.
+  - `Enter`: Instantly equip the highlighted weapon.
+  - `Escape`: Cancel selection.
+- **Browse Loadout Presets (`L`)**: Opens the loadout preset menu:
+  - `Up Arrow` / `Down Arrow`: Browse presets (*Rifleman*, *Breacher*, *Marksman*, *Gunner*, *Engineer*).
+  - `Enter`: Apply preset, outfitting weapons and consumables.
+  - `Escape`: Cancel.
+- **Weapon Attachments Menu (`O`)**: Opens attachment options for your current weapon:
+  - `Up Arrow` / `Down Arrow`: Browse available attachments (Suppressors, Extended Mags, Long Barrels, Chokes, Match Triggers).
+  - TTS narrates whether the attachment fits, whether you already own it, and its skill point cost.
+  - `Enter`: Purchase and equip attachment.
+  - `Escape`: Cancel.
+- **Inventory Status (`I`)**: Speaks your carried tactical equipment and consumable inventory counts (frag grenades, smoke canisters, claymores, resupply crates).
+- **Skill Tree Menu (`Z`)**: Accesses persistent character skill perks:
+  - `Up Arrow` / `Down Arrow`: Browse skills (Quick Reload, Steady Aim, Sprint Endurance, Grenade Knowledge, Sprint Burst).
+  - TTS narrates current level, maximum level, description, point cost, unlock rank, and active cooldown status.
+  - `Enter`: Purchase the next skill level, or trigger active skills (like Sprint Burst).
+  - `Escape`: Close menu.
+- **My Stats Readout (`F7`)**: Speaks comprehensive player metrics: kills, deaths, K/D ratio, lifetime XP, current military rank, XP required for next rank, and total playtime.
+- **Server Leaderboard (`F8`)**: Queries and speaks the top players on the server ranked by total kills.
+
+---
+
+### 2.7 Squad Tactical Communications
+
+Squads allow up to 6 players to coordinate with dedicated voice channels and tracking:
+
+- **Squad Status (`J`)**: Speaks all squad members along with **clock-face relative directions and distances**, eliminating the need for mental trigonometry:
+  - Example: *"Alice, 12 o'clock, 15 meters. Bob, 3 o'clock, 40 meters."*
+- **Squad Chat (`K`)**: Opens text compose mode directed exclusively to squad members.
+- **Accept Squad Invite (`Y`)**: One-touch acceptance of incoming squad invitations.
+- **Decline Squad Invite (`N`)**: One-touch rejection of incoming squad invitations.
+
+---
+
+### 2.8 Chat, Language Channels & Text Input
+
+- **Global Chat (`/`)**: Opens global chat composition. Enter message and press `Enter` to send; press `Escape` to cancel. Also serves as the command line for `/pm`, `/r`, `/sq`, and `/st` commands.
+- **Map Proximity Chat (`\`)**: Opens local area chat, audible only to players within a **100-meter radius**.
+- **Select Language Channel (`F5`)**: Global chat is partitioned into 24 language channels. Pressing `F5` opens the selector:
+  - `Up Arrow` / `Down Arrow`: Cycle available languages (English, Spanish, French, German, Portuguese, Italian, Dutch, Swedish, Polish, Czech, Romanian, Greek, Ukrainian, Russian, Turkish, Arabic, Hebrew, Hindi, Chinese, Japanese, Korean, Vietnamese, Thai, Indonesian).
+  - `Enter`: Confirm selection.
+  - `Escape`: Cancel.
+- **Chat Verbosity Settings (`F9`)**: Customizes your audio feed by muting or unmuting specific chat channels:
+  - Streams: *Global chat*, *Map chat*, *Squad chat*, *Private messages*, *Kill feed*.
+  - `Up Arrow` / `Down Arrow`: Browse streams.
+  - `Enter` / `Space`: Toggle between *Audible* and *Muted*.
+  - `Escape`: Save preferences and exit.
+
+---
+
+### 2.9 Settings, Audio Mixer & Accessibility
+
+- **Onboarding Tutorial Coach (`F10`)**: Launches or replays the interactive 6-step spoken tutorial:
+  - Step 1: Locomotion & footstep recognition
+  - Step 2: Compass-snap turning
+  - Step 3: Orientation via `F4`
+  - Step 4: Sonar probing via `F6`
+  - Step 5: Weapon firing & reloading
+  - Step 6: Text communication
+  - If finished, pressing `F10` restarts the tutorial from Step 1.
+- **Spoken Key Remapper (`F11`)**: Full in-game key remapping utility:
+  - `Up Arrow` / `Down Arrow`: Browse through all game actions and hear current assignments.
+  - `Enter`: Select action to rebind (TTS prompts: *"Press the new key for [action]"*).
+  - Press any key: Binds the new key. If the key was previously bound to another action, the conflict is automatically resolved and announced.
+  - `Escape`: Cancel rebinding or exit menu.
+- **Audio Bus Mixer (`F12`)**: Adjusts volume levels for individual FMOD audio buses:
+  - Categories: *movement*, *combat*, *ambience*, *ui*, *voice*, *vehicle*.
+  - `Up Arrow` / `Down Arrow`: Select category.
+  - `Left Arrow`: Decrease bus volume by 10%.
+  - `Right Arrow`: Increase bus volume by 10%.
+  - `Enter`: Toggle mute (switches between 0% and 100%).
+  - `Escape`: Save settings to `audio.json` and exit.
+- **Exit / Cancel (`Escape`)**: Closes any active modal dialog. In normal gameplay, prompts to exit the session. When spectating as staff, exits spectate mode.
+
+---
+
+### 2.10 Server & Network Diagnostics
+
+- **Online Players Query (`F1`)**: Sends an intent to the server and speaks the current count of connected players along with their usernames.
+- **Server Uptime Query (`F2`)**: Speaks how long the current server cluster has been continuously running.
+- **Ping Latency Check (`F3`)**: Sends a timestamped ping packet and speaks the round-trip network latency in milliseconds.
+
+---
+
+### 2.11 Modal Menu Navigation Reference
+
+When navigating modal menus in Iron Front, standard gameplay inputs are temporarily suspended in favor of modal navigation keys:
+
+| Menu Mode | Activated By | Navigation Keys | Action / Select Key | Cancel / Exit Key |
+| :--- | :--- | :--- | :--- | :--- |
+| **Global / Map / Squad Chat** | `/`, `\`, `K` | Text Typing | `Enter` (Send) | `Escape` (Cancel) |
+| **Language Channel Select** | `F5` | `Up` / `Down` | `Enter` (Confirm) | `Escape` (Cancel) |
+| **Chat Verbosity Settings** | `F9` | `Up` / `Down` | `Enter` / `Space` (Toggle) | `Escape` (Save & Close) |
+| **Weapon Selection Menu** | `V` | `Up` / `Down` | `Enter` (Equip) | `Escape` (Cancel) |
+| **Loadout Selection Menu** | `L` | `Up` / `Down` | `Enter` (Apply) | `Escape` (Cancel) |
+| **Skill Tree Menu** | `Z` | `Up` / `Down` | `Enter` (Buy / Activate) | `Escape` (Close) |
+| **Weapon Attachments Menu** | `O` | `Up` / `Down` | `Enter` (Purchase) | `Escape` (Close) |
+| **Key Remapper (Browse)** | `F11` | `Up` / `Down` | `Enter` (Choose Action) | `Escape` (Close) |
+| **Key Remapper (Press)** | `F11` → `Enter` | Any Key | Press desired key | `Escape` (Cancel) |
+| **Audio Bus Mixer** | `F12` | `Up` / `Down` (Category), `Left` / `Right` (Vol) | `Enter` (Mute / Restore) | `Escape` (Save & Close) |
+
+---
+
+### 2.12 In-Game Chat Commands Reference
+
+Chat commands are executed by pressing `/` (Global Chat), typing the command string, and pressing `Enter`.
+
+#### Private Messaging
+- `/pm <player> <message>`: Sends a private whisper to the specified player.
+- `/r <message>`: Quickly replies to the sender of the last private message received.
+
+#### Squad Management
+- `/sq create <name>`: Forms a new squad with the specified name and makes you the squad leader.
+- `/sq invite <player>`: Sends a squad invitation to the target player (leader only).
+- `/sq kick <player>`: Removes a player from your squad (leader only).
+- `/sq leave`: Leaves your current squad.
+- `/sq disband`: Disbands the squad entirely (leader only).
+
+#### Staff Administration & Moderation
+*(Permission-gated based on staff role hierarchy; unauthorized commands return a polite refusal)*
+- `/st kick <player> [reason]`: Kicks a player from the server.
+- `/st warn <player> [reason]`: Issues an official recorded warning to a player.
+- `/st mute <player> <minutes>`: Mutes a player's chat privileges for the specified duration.
+- `/st freeze <player>`: Immobilizes a player, preventing all movement and combat actions.
+- `/st unfreeze <player>`: Restores movement and actions to a frozen player.
+- `/st tempban <player> <hours> [reason]`: Issues a temporary ban for a given number of hours.
+- `/st ban <player> [reason] confirm`: Permanently bans a player. Requires explicit `confirm` suffix to avoid accidental bans.
+- `/st goto <player>`: Teleports your staff avatar directly to the target player's position.
+- `/st bring <player>`: Teleports the specified player to your current coordinates.
+- `/st invisible`: Toggles staff invisibility mode (silent observation without radar/footstep detection).
+- `/st spectate <player>`: Enters first-person audio spectating mode, hearing the simulation from the target player's audio perspective. Press `Escape` or `/st spectate` to stop.
+- `/st staffchat <message>`: Sends a message to the private, cross-server staff chat channel.
+- `/st report <player> [reason]`: Submits an incident report including recent combat and chat logs.
+- `/st reports`: Displays pending player reports in the moderation queue.
+- `/st appeals`: Displays pending ban appeals submitted by players.
+- `/st approve <appeal-id>`: Approves a ban appeal and restores player account access.
+- `/st deny <appeal-id>`: Denies a ban appeal.
+- `/st setrole <player> <role>`: Assigns a staff role (`player`, `moderator`, `admin`, `owner`).
+- `/st setoverride <player> <permission> [grant|revoke|clear]`: Overrides a specific permission flag for a player.
+- `/st serverupdate confirm`: Initiates a graceful rolling server update and worker restart.
+
+---
+
+### 2.13 Desktop UI Shell & Editor Navigation
+
+The initial launcher and administration tools utilize native Windows accessible dialogs powered by wxPython:
+
+- **Navigation**: `Tab` moves forward through controls; `Shift + Tab` moves backward.
+- **Activation**: `Space` or `Enter` activates the focused button or toggles checkboxes.
+- **Keyboard Accelerators (Mnemonics)**:
+  - `Alt + U`: Focus Username field
+  - `Alt + P`: Focus Password field
+  - `Alt + L`: Trigger Log In button
+  - `Alt + R`: Trigger Register button
+  - `Alt + B`: Trigger Back to Main Menu button
+  - `Alt + A`: Focus Appeal text input / Send Appeal button
+  - `Alt + C`: Connect in Ops Dashboard / Data Editor
+  - `Alt + S`: Search sounds / Speak metrics
+  - `Alt + T`: Run test fire / test drive in Data Editor
+
+---
+
+## 3. System Architecture
+
+To support thousands of concurrent players in a single continuous world, Iron Front employs a distributed process topology:
 
 ```
-                        ┌────────────────────────┐
-                        │   Gateway Process        │
-                        │  (accepts connections,    │
-                        │   auth, routes to shard)  │
-                        └───────────▲───────────────┘
-                                    │
-        ┌───────────────────────────┼───────────────────────────┐
-        │                           │                           │
-┌───────▼────────┐        ┌─────────▼────────┐        ┌─────────▼────────┐
-│ Zone Worker 1    │        │ Zone Worker 2     │        │ Zone Worker N     │
-│ (region A of map)│◄──IPC─►│ (region B of map) │◄──IPC─►│ (region C of map) │
-│ Entity/Physics Sim│       │                    │        │                   │
-│ Weapon/Vehicle Sim│       │                    │        │                   │
-│ Interest Mgmt      │      │                    │        │                   │
-└─────────┬─────────┘       └─────────┬──────────┘        └─────────┬─────────┘
-          │                            │                             │
-          └──────────────┬─────────────┴──────────────┬──────────────┘
-                          │                             │
-                   ┌──────▼──────┐              ┌───────▼───────┐
-                   │  PostgreSQL   │              │  Live-Ops/Dev  │
-                   │  (persistence)│              │  Control Chan. │
-                   └───────────────┘              └────────────────┘
+                            ┌────────────────────────┐
+                            │     Gateway Process    │
+                            │  (TCP Accept, Auth,    │
+                            │   Curve25519 Handshake)│
+                            └───────────▲────────────┘
+                                        │ IPC
+            ┌───────────────────────────┼───────────────────────────┐
+            │                           │                           │
+    ┌───────▼────────┐        ┌─────────▼────────┐        ┌─────────▼────────┐
+    │  Zone Worker 1  │        │  Zone Worker 2   │        │  Zone Worker N   │
+    │ (Region A Map)  │◄──IPC─►│ (Region B Map)   │◄──IPC─►│ (Region C Map)   │
+    │  Physics & Sim  │        │  Physics & Sim   │        │  Physics & Sim   │
+    │  Interest Mgmt  │        │  Interest Mgmt   │        │  Interest Mgmt   │
+    └───────┬─────────┘        └────────┬─────────┘        └────────┬─────────┘
+            │                           │                           │
+            └─────────────┬─────────────┴─────────────┬─────────────┘
+                          │                           │
+                   ┌──────▼──────┐             ┌──────▼──────┐
+                   │ PostgreSQL  │             │   Live-Ops  │
+                   │ Persistence │             │   Control   │
+                   └─────────────┘             └─────────────┘
 ```
 
-- **Gateway process**: single entry point, handles connection accept, auth/session
-  validation, then hands each client off to whichever zone worker owns the map
-  region the player is in.
-- **Zone workers**: the map is partitioned into regions, each owned by one worker
-  process (own core, own event loop — `asyncio` + `uvloop`). This is what actually
-  gets you to thousands of concurrent players on one host: N cores each carrying a
-  slice of the sim instead of one process carrying everyone.
-- **Seamless handoff**: when a player crosses a region boundary, their session is
-  handed from one zone worker to the next — invisible to the player, no loading
-  screen, no "instance" framing (matters here since it must stay a single
-  persistent world, not match-based, and not feel chopped into visible chunks).
-- **Cross-zone events** (e.g. long-range vehicle weapons, radio chat, global staff
-  spectate) go over an IPC/message bus between workers (e.g. a local ZeroMQ or
-  Redis pub/sub channel) rather than every worker talking to every other worker
-  directly.
-- Start with a **single zone worker** in early development (simpler to build/debug)
-  and don't add the gateway/sharding split until the load-testing milestone (§9)
-  proves you actually need it — but design the zone-worker boundary in from day
-  one so splitting later doesn't mean a rewrite.
+- **Gateway Process**: Serves as the single client-facing network boundary. It performs cryptographic handshakes, authenticates credentials against PostgreSQL, decrypts inbound intents, and proxies traffic to the appropriate zone worker.
+- **Zone Workers**: The persistent map is partitioned into spatial regions, each simulated by a dedicated worker on its own CPU core. Workers run at 20 Hz, simulating entity physics, vehicle mechanics, projectile trajectories, and interest management.
+- **Seamless Boundary Handoff**: When a player crosses from one region into another, the gateway re-routes their session without loading screens, disconnects, or audio interruption.
+- **Authoritative Server**: All positions, hitscan rays, ballistic arcs, blast occlusions, and damage values are computed authoritatively on the server. Clients send intent; the server broadcasts state deltas.
 
-Server is authoritative for all positions, hits, damage, and state — clients send
-intent (move, fire, enter vehicle), server resolves and broadcasts deltas. This
-matters doubly here: it also lets you keep the audio cues consistent and cheat-free,
-which matters a lot for a game where players can't visually verify anything.
+---
 
-### 3a. Running the cluster and load-testing it
+## 4. Audio & Screen-Reader Technology
 
-The topology above exists in code and can run in one process (dev default) or be
-split across processes later by moving, not rewriting, the same classes:
+### 3D Positional Audio (FMOD Studio Engine)
+The client integrates the FMOD Studio sound engine through `pyfmodex`:
+- **Listener Positioning**: Listener position, velocity, and facing orientation update each frame in 3D space.
+- **Rolloff & Attenuation Curves**: Audio categories use custom logarithmic rolloff curves:
+  - *Movement*: Attenuates over short ranges (audible up to ~25m) so players can track footsteps without clutter.
+  - *Combat*: Gunfire and detonations carry over medium-to-long distances (~100m+).
+  - *Vehicle*: Engines use wide rolloff curves (~150m+) so approaching armor or aircraft can be heard early.
+- **Footstep Material Registry**: The terrain platform underneath the player dictates footstep sound sets (dirt, grass, metal, concrete, wood, water).
+- **Acoustic Occlusion & Smoke Simulation**: When smoke grenades detonate, they generate spherical occlusion zones. Audio traveling through smoke is dynamically filtered and muffled up to a maximum cap of **75% occlusion**, maintaining spatial awareness without cutting off the player's primary sensory channel.
+- **Flash-Stun Audio Simulation**: Flashbangs trigger a disorienting tinnitus ring and a spoken stun countdown rather than a visual whiteout screen.
 
-```bash
-# in-process cluster: one hub, one gateway, N zone workers over the real map
-python -m iron_front.server.cluster --regions 4 --port 8765
+### Screen-Reader Integration (Prism)
+Screen-reader speech synthesis is handled through **Prism** (`prismatoid`):
+- **Universal Auto-Detection**: Automatically detects and connects to running screen readers (NVDA, JAWS, VoiceOver, Orca) or falls back to system TTS engines (Windows SAPI).
+- **Strict Priority Queuing**:
+  - `Priority.AMBIENT`: Chat typing echo, background notices (queued).
+  - `Priority.NORMAL`: Status queries, menu navigation, chat messages.
+  - `Priority.COMBAT`: Urgent tactical events (incoming damage, low health alerts, elimination notices, stun status) **immediately interrupt** any currently playing speech.
+- **Client-Side Localization**: Spoken announcements are translated client-side via `.lng` tables (`content/lang/`), allowing international players to hear game events in their native language without server-side overhead.
 
-# synthetic crowd over the real wire (NaCl handshake, login, movement):
-#   - a fraction of bots are "crossers" that march across every region seam;
-#     the exit criterion is that a crossing is invisible (no delta gap)
-#   - with no database, set IRON_FRONT_LOADTEST_AUTH=1 on the server and log
-#     in as lt-* (deterministic synthetic sessions, explicit opt-in only)
-IRON_FRONT_LOADTEST_AUTH=1 python -m iron_front.server.cluster --regions 4
-PYTHONPATH=src python tools/loadtest.py --port 8765 --players 1000 --seconds 120
-```
+### Sighted Player Visual HUD
+While Iron Front is audio-first, sighted playtesters and mixed teams can enable an optional 2D top-down visual HUD by setting `IRON_FRONT_VISUAL_HUD=1`. The HUD renders a 2D radar display showing map boundaries, player markers, enemy positions, vehicles, and facing indicators.
 
-`tools/loadtest.py` prints a summary (welcome rate, per-bot delta cadence, worst
-silence gap, connection survival) and PASS/FAIL against the §9 load milestone.
-The gateway is deliberately the single client-facing process; if a future run
-shows gateway relay lag at ~1000+ CCU, the first shard point is per-gateway
-relay topics (`worker:gateway:<shard>`), not a protocol change.
+---
 
-## 4. World & Scale Model
+## 5. Combat, Ballistics & Tactical Systems
 
-- **No matches.** One or more persistent zones (start with one map, design the zone
-  system so more can be added later without a rewrite).
-- **Interest management**: each client only receives state/audio-relevant events for
-  entities within some radius (audio range) or explicitly "tracked" (e.g. squad
-  mates). This is what lets "large amounts of players on one map" stay both
-  server- and client-tractable, and also keeps the screen-reader/audio feed from
-  becoming unusable noise — a sighted player can visually filter a crowded screen;
-  a blind player can't filter a crowded audio feed the same way, so range-based
-  culling is a gameplay requirement here, not just a perf optimization.
-- **Spatial partitioning** on the server (grid or quadtree) to make interest
-  queries and hit-resolution cheap as player count grows.
-- **Respawn, not restart.** Death drops the player back in at a spawn point/zone;
-  world state continues.
+Weapon behavior is split into five distinct functional classes:
 
-## 4a. Persistence (Database)
+1. **Hitscan (`hitscan`)**: Instantaneous line-of-sight raycasts along the shooter's facing cone (rifles, shotguns, handguns). Hit resolution applies linear damage falloff from `max_damage` down to `min_damage` based on target distance.
+2. **Finite Projectile (`projectile`)**: Physical projectiles that travel through world space at specified velocities (e.g., rocket-propelled grenades, guided missiles). Projectiles emit in-flight travel loops so players can hear incoming ordnance.
+3. **Explosive Detonation (`explosive`)**: Munitions that detonate upon impact, range limit, or fuse timers. Blast damage decreases linearly from the epicenter to the blast radius boundary. Map walls and solid cover occlude blast damage.
+4. **Melee (`melee`)**: Ultra-short range instant strikes (knives, tomahawks, batons). Certain melee weapons feature alternative thrown modes via `G`.
+5. **Deployables (`deployable`)**: Tactical gear anchored in world space:
+   - *Kovar Claymore*: Directional proximity mine that detonates when enemy entities enter its trip cone.
+   - *Roskam Ballistic Shield*: Portable barricade that blocks hitscan rounds and absorbs explosive shrapnel.
+   - *Falken Resupply Crate*: Stationary supply station that refills ammunition upon interaction (`F`).
 
-Score, kills/deaths, inventory/unlocks, currency (if any), staff actions, and ban
-records all need to survive server restarts.
+---
 
-- **Recommendation: PostgreSQL.** Even on a single server, Postgres gives you
-  proper concurrent writes (many players updating stats simultaneously), row-level
-  locking, and room to grow if you ever split services out later. SQLite is fine
-  for a prototype but becomes a bottleneck fast once player count and write
-  frequency go up (every kill, every death, every pickup is a write).
-- **Split hot path from persisted state.** The live sim (positions, current HP,
-  in-flight projectiles) stays in-memory on the server for speed; only durable
-  facts (final stats, inventory changes, moderation actions, account data) hit the
-  DB, batched/async so DB latency never blocks the sim tick.
-- **Core tables (starting point)**: `players` (account, credentials/auth, join
-  date), `player_stats` (kills, deaths, playtime, currency), `inventory`
-  (owned weapons/vehicles/cosmetics per player), `staff_actions` (audit log —
-  see §8a), `bans_mutes`, `sessions`.
-- **Migrations**: use a migration tool (e.g. `alembic`) from day one so schema
-  changes don't require hand-editing a live DB later.
-- **Connection pooling** (e.g. `pgbouncer` or `asyncpg` pool) is required once
-  you're at thousands of players — each zone worker (§3) holds its own pool rather
-  than opening a connection per player action.
+## 6. Vehicle Simulation & Flight Model
 
-## 5. Networking Protocol
+Iron Front features deep vehicle mechanics spanning three distinct environments:
 
-- Transport: WebSocket (simplifies client distribution, works if you ever want a
-  web-adjacent tool) or raw TCP with a custom framed protocol (lower overhead,
-  simpler for a wx desktop client). **Recommendation: TCP with length-prefixed
-  msgpack or JSON messages** — msgpack for bandwidth once player counts are large.
-- Message categories:
-  - `intent` (client→server): move, aim/turn, fire, reload, switch weapon,
-    enter/exit vehicle, use item, chat.
-  - `state_delta` (server→client): entity spawned/moved/despawned, damage events,
-    audio-trigger events (explicit "play this sound at this relative position"
-    rather than making the client infer it).
-  - `announce` (server→client): speech-priority events for prism —
-    kill feed, objective changes, low-health warnings — separated from ambient
-    audio so the client can decide what interrupts speech vs. what's just a sound.
-- Tick rate: server sim tick (e.g. 20-30Hz) decoupled from network send rate
-  (can throttle/batch deltas per client based on interest management).
+### Ground Armor & Transport
+- **Voss Scout Buggy**: Unarmored, high-speed reconnaissance vehicle with driver and passenger seats.
+- **Roskam APC**: Heavily armored personnel carrier carrying a driver, a turret gunner operating a heavy machine gun, and two infantry passengers.
+- **Stahl MBT**: Main Battle Tank featuring heavy hull plating, driver controls, and an independently aiming 360° turret cannon.
 
-## 6. Accessibility Architecture (core, not bolt-on)
+### Naval Craft
+- **Roskam Patrol Boat**: Water-restricted combat boat equipped with a mounted machine gun, driver, and passenger seating. Watercraft can only navigate water-classified platform tiles.
 
-- **wxPython** handles all menus, settings, inventory, map/lobby browsing — using
-  native wx widgets so the OS screen reader (NVDA/JAWS/VoiceOver/Narrator) gets
-  proper accessible names/roles for free.
-- **prism** handles in-combat, low-latency speech that needs to bypass
-  normal UI focus/announcement behavior — e.g., "enemy east, 15 meters," "reloading,"
-  "vehicle destroyed" — fired directly rather than routed through a UI control's
-  accessible name, since combat cues need to interrupt/queue predictably and fast.
-- **Positional/spatial audio via FMOD** as the primary "vision" substitute: FMOD's
-  3D sound engine (distance attenuation, panning, and its built-in HRTF/binaural
-  spatializer) drives direction and distance perception for gunfire, footsteps,
-  vehicles, and objectives. This is as important as the weapon roster — budget
-  real design time for it. See §6a for integration detail.
-- **Configurable verbosity**: separate toggles for movement audio, chat announce,
-  kill feed speech, radar/proximity ticks — different players will want different
-  amounts of auto-speech vs. on-demand (e.g. a "where am I" hotkey).
-- **All keybinds remappable**, and combat should be fully playable via keyboard only
-  (no mouse-required aiming — auto-aim/lock-on or angle-snap turning, since precise
-  mouse aiming isn't accessible).
-- **Sound design pipeline**: once your sound dir is ready, establish a naming/tagging
-  convention now (e.g. `weapon_<id>_fire.ogg`, `weapon_<id>_reload.ogg`,
-  `vehicle_<id>_engine_loop.ogg`, `footstep_<surface>.ogg`) so the data-driven
-  weapon/vehicle configs (see §7) can reference sounds by convention instead of
-  hand-wiring each one.
+### Rotary & Fixed-Wing Aviation
+- **Voss Attack Helicopter**: Rotary aircraft with vertical climb and hover capabilities. Piloted via `Page Up` (climb) and `Page Down` (descend); features an independent gunner seat for air-to-ground strikes.
+- **Ostmark Attack Jet**: Fixed-wing strike aircraft designed for high-speed runs. Once airborne above its wheels-off altitude threshold, the jet maintains continuous forward cruising speed. Fixed-wing flybys produce pronounced 3D Doppler engine pitch shifts.
 
-## 6a. FMOD Integration
+---
 
-FMOD is the audio engine end-to-end — not just for spatial combat cues, but for
-UI sounds, ambience, and vehicle audio too, so there's one consistent mixing/DSP
-pipeline instead of stitching together multiple audio libraries.
+## 7. Progression, Skills & Ranks
 
-- **Binding**: FMOD has no official Python bindings; use `pyfmodex` (ctypes
-  wrapper over the FMOD Core API) or generate a thin ctypes/ffi layer directly
-  against the FMOD C API if `pyfmodex` lags behind the FMOD version you target.
-  Pin an FMOD version early and track it deliberately — don't float on "latest."
-- **3D audio**: each entity that emits sound (player, weapon fire, vehicle,
-  objective beacon) maps to an FMOD 3D sound instance with position updated per
-  tick from server state; the listener is the local player's position/orientation.
-  Use FMOD's distance-rolloff curves per sound category (footsteps roll off
-  fast/short range, explosions/vehicles carry much further) so the audio range
-  matches the interest-management radius in §4 — a sound shouldn't play for
-  something the interest system already decided is out of range.
-- **Mixing**: use FMOD's channel groups/busses to separate movement, combat,
-  ambience, UI, and voice/staff-chat — this is what backs the per-category
-  verbosity toggles in §6 (a toggle just mutes/adjusts a bus, not per-sound logic).
-- **Occlusion/reverb**: FMOD's geometry API (or manual raycast-driven occlusion if
-  full geometry integration is overkill for a text/audio-first world) for
-  behind-cover muffling — reinforces the "audio is your map" design pillar (§2).
-- **Loading from the packed archive**: FMOD supports custom file-system callbacks,
-  so sounds load directly from the sealed `sounds.dat` (§7a) via FMOD's
-  `FMOD_CREATESOUNDEXINFO` custom I/O rather than ever writing decoded files to
-  disk — keeps the packing/obfuscation approach (§7a) intact under FMOD.
-- **Licensing**: FMOD is free under its indie tier up to a revenue threshold
-  (verify current terms/threshold directly on FMOD's site before shipping, since
-  license terms and dollar figures change over time), and requires a paid license
-  above that or for certain platforms/use cases. Budget for this once the project
-  has real revenue, and keep the FMOD splash/attribution requirement in mind for
-  the client's startup screen.
+### Experience & Military Ranks
+Eliminating opponents awards **100 XP** per kill. Lifetime XP accumulates monotonically and advances your military rank:
 
-## 7. Content Pipeline (Weapons, Vehicles)
+| Rank Name | Required XP | Skill Unlocks |
+| :--- | :--- | :--- |
+| **Recruit** | 0 XP | Steady Aim |
+| **Private** | 500 XP | Quick Reload, Grenade Knowledge |
+| **Corporal** | 1,500 XP | Sprint Endurance |
+| **Sergeant** | 3,000 XP | Sprint Burst (Active Skill) |
+| **Staff Sergeant** | 5,000 XP | Advanced Attachments |
+| **Gunnery Sergeant** | 7,500 XP | Mastery Perks |
+| **Lieutenant** | 10,500 XP | Squad Leadership Bonuses |
+| **Captain** | 14,000 XP | Senior Tactician Status |
+| **Major** | 18,000 XP | Elite Armory Access |
+| **Colonel** | 22,500 XP | Veteran Status |
+| **General** | 27,500 XP | Top Tier Standing |
 
-Data-driven so "lots and lots of weapons" is a content problem, not an engineering
-one per item.
+### Skill Tree
+Players earn **1 Skill Point for every 500 XP**. Points can be spent in the Skill Menu (`Z`):
+- **Quick Reload**: Passive. Decreases reload time by 15% per level (Levels 1–3).
+- **Steady Aim**: Passive. Reduces weapon bullet spread by 10% per level (Levels 1–3).
+- **Sprint Endurance**: Passive. Increases sprint stamina and efficiency by 10% per level (Levels 1–3).
+- **Grenade Knowledge**: Passive. Increases starting deployables/throwables count by +1 per level (Levels 1–2).
+- **Sprint Burst**: Active. Triggers a +50% sprint speed burst lasting 10 seconds (60-second cooldown).
 
-- Weapons defined in config (YAML/JSON), each entry declares: damage, fire rate,
-  range/falloff, magazine size, reload time, projectile vs. hitscan, spread/recoil,
-  sound keys (fire/reload/empty/switch), category (primary/secondary/heavy/etc.).
-- A small number of **weapon behavior classes** (hitscan, projectile, explosive,
-  melee, deployable) that config entries select and parameterize — avoid one bespoke
-  class per weapon.
-- Vehicles similarly: movement profile (ground/air/water), armor/HP, seats
-  (driver/gunner/passenger), mounted weapon references (reuse the weapon system),
-  sound keys (engine, movement, destruction).
-- A content-validation script that checks every config entry's referenced sound
-  keys actually exist in the sound dir — catches gaps before they're a runtime
-  "silent gun" accessibility bug.
+---
 
-## 7a. Sound Archive Packing
+## 8. Content Rosters
 
-Goal: ship the sound-dir as one sealed asset file instead of loose `.ogg`/`.wav`
-files a player could just browse and copy.
+### 8.1 Weapon Armory
 
-- Build a packer script: walks the sound dir, writes a single `.dat` containing a
-  header/index (offset + length + logical key per asset, e.g.
-  `weapon_ak_fire.ogg`) followed by the concatenated asset bytes.
-- Add a light obfuscation layer (e.g. XOR with a keyed stream, or AES if you want
-  something stronger) over each entry so the bytes aren't directly playable if
-  someone extracts the raw archive with a hex editor. Key ships baked into the
-  compiled client binary.
-- Client reads the `.dat` via an index lookup and decrypts-in-memory per asset
-  when loading — never writes decoded assets back to disk.
-- **Be realistic about what this buys you**: this deters casual copying, it does
-  not stop a determined reverse-engineer (the key has to live in the client to
-  decode audio, so it's extractable in principle). Treat it as "raises the bar,"
-  not DRM you can rely on absolutely.
-- The content-validation script from §7 should run against the *unpacked* source
-  sound dir before packing, so missing-sound errors are caught pre-build.
+| Weapon ID | Display Name | Category | Behavior | Caliber / Ammo | Mag Size |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `grenner_p9` | Grenner P9 | Handgun | Hitscan | 9x19mm | 15 |
+| `kovar_m50` | Kovar M50 | Handgun | Hitscan | .50 AE | 7 |
+| `ostmark_vp18` | Ostmark VP18 | Machine Pistol | Hitscan | 9x19mm | 18 |
+| `berkel_ar15` | Berkel AR15 | Assault Rifle | Hitscan | 5.56x45mm | 30 |
+| `berkel_cq11` | Berkel CQ11 | Carbine | Hitscan | 5.56x45mm | 30 |
+| `stahl_g36b` | Stahl G36B | Assault Rifle | Hitscan | 5.56x45mm | 30 |
+| `roskam_br10` | Roskam BR10 | Battle Rifle | Hitscan | 7.62x51mm | 20 |
+| `draeger_sc9` | Draeger SC9 | SMG | Hitscan | 9x19mm | 30 |
+| `halvorsen_sr9s`| Halvorsen SR9-S | Suppressed SMG | Hitscan | 9x19mm | 30 |
+| `voss_mx4` | Voss MX4 | Compact SMG | Hitscan | 9x19mm | 30 |
+| `falken_870p` | Falken 870P | Shotgun | Hitscan Spread | 12 Gauge | 8 |
+| `kovar_sd_compact`| Kovar SD Compact| Sawed-off Shotgun| Hitscan Spread | 12 Gauge | 2 |
+| `voss_aa12` | Voss AA12 | Auto Shotgun | Hitscan Spread | 12 Gauge | 20 |
+| `roskam_m240` | Roskam M240 | LMG | Hitscan | 7.62x51mm | 100 |
+| `stahl_mg3h` | Stahl MG3H | Heavy LMG | Hitscan | 7.62x51mm | 150 |
+| `berkel_sr25` | Berkel SR25 | Marksman Rifle | Hitscan | 7.62x51mm | 20 |
+| `halvorsen_m98` | Halvorsen M98 | Sniper Rifle | Hitscan | .338 Lapua | 5 |
+| `draeger_rpg7` | Draeger RPG7 | Rocket Launcher | Projectile Explosive| 85mm Rocket | 1 |
+| `draeger_fgm9` | Draeger FGM9 | Guided Missile | Guided Projectile | Heavy Missile | 1 |
+| `ostmark_m203` | Ostmark M203 | Grenade Launcher| Projectile Explosive| 40mm Grenade | 1 |
+| `roskam_m2hb` | Roskam M2HB | Heavy Machine Gun| Hitscan | .50 BMG | 100 |
+| `falken_combat_knife`| Combat Knife | Melee / Thrown | Melee & Thrown | Blade | N/A |
+| `kovar_tomahawk`| Kovar Tomahawk | Melee / Thrown | Melee & Thrown | Blade | N/A |
+| `halvorsen_baton`| Halvorsen Baton | Melee | Melee Non-lethal | Stun | N/A |
+| `ostmark_m67_frag`| M67 Frag Grenade| Throwable | Explosive Fuse | Shrapnel | N/A |
+| `voss_m18_smoke`| M18 Smoke | Throwable | Audio Muffling | Smoke Agent | N/A |
+| `stahl_flash_stun`| Flash-Stun Grenade| Throwable | Audio Disorient | Stun Charge | N/A |
+| `draeger_incendiary`| Incendiary Bomb | Throwable | Fire Area Damage | Thermite | N/A |
+| `kovar_claymore`| Kovar Claymore | Deployable | Proximity Explosive| Mine | N/A |
+| `roskam_ballistic_shield`| Ballistic Shield| Deployable | Cover Collider | Shield Plate | N/A |
+| `falken_resupply_crate`| Resupply Crate | Deployable | Ammo Dispenser | Supplies | N/A |
 
-## 7b. Initial Weapon Roster
+### 8.2 Vehicle Fleet
 
-Data-driven per §7 — this is the starting content list, not final balance. Exact
-numbers live in config, not here. Names use invented manufacturers with real-world
-style alphanumeric model designations (own IP, no trademark entanglement) — this
-reads like actual firearm naming conventions without being any specific real gun.
-Rename/add freely; the config system doesn't care what a weapon is called.
+| Vehicle ID | Display Name | Domain | Seats | Armament | Armor HP | Speed |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `voss_scout_buggy` | Voss Scout Buggy | Ground | 2 (Driver, Pass) | None | 250 | 22 u/s |
+| `roskam_apc` | Roskam APC | Ground | 4 (Driver, Gunner, 2 Pass)| Mounted MG (`roskam_m2hb`) | 750 | 14 u/s |
+| `stahl_mbt` | Stahl MBT | Ground | 2 (Driver, Gunner) | Turret Cannon | 1200 | 9 u/s |
+| `roskam_patrol_boat`| Patrol Boat | Water | 3 (Driver, Gunner, Pass) | Mounted MG (`roskam_m2hb`) | 500 | 16 u/s |
+| `voss_attack_helicopter`| Attack Helicopter | Air (Rotary) | 2 (Pilot, Gunner) | Rockets & Cannon | 600 | 25 u/s |
+| `ostmark_attack_jet` | Attack Jet | Air (Fixed-Wing)| 1 (Pilot) | Mounted Strike Cannon | 450 | 45 u/s |
 
-- **Pistols**: `Grenner P9` (light sidearm, fast-draw), `Kovar M50` (heavy
-  pistol, .50 cal, high damage/slow), `Ostmark VP18` (auto/machine pistol).
-- **SMGs**: `Draeger SC9` (balanced standard SMG), `Voss MX4` (compact, high
-  mobility/short range), `Halvorsen SR9-S` (integrally suppressed, stealth).
-- **Assault Rifles**: `Berkel AR15` (standard AR), `Stahl G36B` (burst-fire),
-  `Berkel CQ11` (carbine, short/mobile), `Roskam BR10` (battle rifle,
-  hard-hitting/slow).
-- **Shotguns**: `Falken 870P` (pump-action), `Voss AA12` (full-auto), `Kovar
-  SD Compact` (sawed-off, close range/high spread).
-- **LMGs**: `Roskam M240` (standard belt-fed LMG), `Stahl MG3H` (heavy barrel,
-  huge belt, high suppression, slow reload/spin-up).
-- **Sniper/Marksman**: `Halvorsen M98` (bolt-action, one-shot potential, slow),
-  `Berkel SR25` (semi-auto designated marksman rifle).
-- **Heavy/Launchers**: `Draeger RPG7` (rocket launcher), `Ostmark M203`
-  (underbarrel/standalone grenade launcher), `Roskam M2HB` (mounted/turret
-  heavy machine gun).
-- **Melee**: `Falken Combat Knife`, `Kovar Tomahawk`, `Halvorsen Baton`
-  (non-lethal/less-lethal, staff or specific modes).
-- **Throwables**: `Ostmark M67 Frag`, `Voss M18 Smoke` (audio cue: muffles/
-  distorts sound in radius — needs careful accessible design), `Stahl Flash-Stun`
-  (audio-safe flashbang equivalent, not just a visual flash), `Draeger Incendiary`.
-- **Deployables**: `Kovar Claymore` (proximity mine), `Roskam Ballistic Shield`
-  (deployable cover), `Falken Resupply Crate` (ammo crate).
+### 8.3 Loadout Presets
 
-## 7c. Initial Vehicle Roster
+- **Rifleman (`default`)**: Versatile front-line soldier.
+  - Weapons: `berkel_ar15`, `grenner_p9`, `falken_combat_knife`, `ostmark_m67_frag` (x2).
+- **Breacher (`breacher`)**: Close-quarters room clearing and tactical control.
+  - Weapons: `stahl_g36b`, `kovar_m50`, `stahl_flash_stun` (x2), `kovar_claymore` (x1).
+- **Marksman (`marksman`)**: Long-range precision reconnaissance.
+  - Weapons: `halvorsen_m98`, `kovar_sd_compact`, `voss_m18_smoke` (x2).
+- **Gunner (`gunner`)**: Heavy suppression and fire superiority.
+  - Weapons: `roskam_m240`, `grenner_p9`, `voss_aa12`, `voss_m18_smoke` (x3).
+- **Engineer (`engineer`)**: Area fortification and team ammo support.
+  - Weapons: `voss_mx4`, `ostmark_vp18`, `kovar_claymore` (x2), `falken_resupply_crate` (x1).
 
-- **Ground — light**: scout buggy (fast, unarmored, 2 seats).
-- **Ground — transport**: armored personnel carrier (multi-seat, light mounted gun).
-- **Ground — heavy**: main battle tank (driver + gunner, heavy cannon, slow turn).
-- **Air — rotary**: attack helicopter (pilot + gunner, mounted weapons).
-- **Air — fixed-wing**: light jet/attack plane (fast, bombing/strafing runs;
-  needs strong audio design — full 3D positional audio, since fixed-wing
-  awareness is the hardest accessibility case here).
-- **Water**: patrol boat (mounted gun, coastal/river maps).
+### 8.4 Weapon Attachments
 
-Each vehicle reuses the weapon system for any mounted armament (§7), and every
-vehicle needs its own engine-loop/movement/damage/destruction sound set tagged
-per the §6 naming convention.
+- **Suppressor (`suppressor`)**: Eliminates gunshot sound signature; suppresses audible combat rolloff. Compatible with primary and secondary weapons (Cost: 3 points).
+- **Extended Magazine (`extended_mag`)**: Increases magazine ammunition capacity by **25%** (Cost: 2 points).
+- **Long Barrel (`long_barrel`)**: Extends effective damage falloff range by **+8 meters** (Cost: 2 points).
+- **Choke Tube (`choke_tube`)**: Tightens pellet spread by **25%** on shotguns (`falken_870p`, `voss_aa12`) (Cost: 2 points).
+- **Match Trigger (`match_trigger`)**: Reduces magazine reload time by **25%** on handguns (Cost: 3 points).
 
-## 8a. Staff System (Moderators / Admins / Devs)
+---
 
-A tiered, permission-based staff system, driven by the DB (§4a), not hardcoded
-usernames. Every staff action is logged for accountability, and — since a chunk
-of your player base and possibly your staff are screen-reader users — every staff
-tool needs to be as accessible as the player-facing game (wx dialogs +
-prism callouts, not a visual-only overlay).
+## 9. Staff Moderation & Administration
 
-**Role hierarchy** (config-driven so it's easy to add/rename tiers):
-- **Owner/Lead Dev** — full access, including staff role assignment and server
-  config.
-- **Developer** — debug tools, spawn/despawn entities, teleport, config reload,
-  access to logs/metrics; not necessarily player-discipline actions.
-- **Admin** — full moderation powers plus economy/inventory adjustment, ban/unban,
-  staff-chat oversight.
-- **Senior Moderator** — moderation powers plus mute/kick history review, can
-  approve trial mod actions.
-- **Moderator** — kick, mute, warn, temp-ban, spectate, report review.
-- **Trial Moderator** — reduced powers (mute/warn only, no bans), actions flagged
-  for senior review — an onboarding tier.
+Iron Front implements a role-based moderation model with non-escalation guarantees:
 
-**Permissions** should be granular flags (`can_ban`, `can_teleport`,
-`can_spawn_entity`, `can_edit_economy`, `can_view_staff_chat`, `can_assign_roles`,
-…) assigned per role (or per-user override), not a single rank number — lets you
-hand a dev "spawn/teleport" without also handing them "ban," etc.
+### Role Hierarchy
+1. **Player (`level 0`)**: Standard gameplay permissions.
+2. **Moderator (`level 10`)**: Can kick, mute, warn, freeze, audio-spectate, and review incident reports.
+3. **Admin (`level 20`)**: Adds temporary and permanent bans, staff teleportation (`goto`/`bring`), invisibility, staff-only chat, and ban appeals review.
+4. **Owner (`level 30`)**: Full server authority including staff role assignment, permission overrides, live server updates, broadcast messages, and content publishing.
 
-**Core staff tooling:**
-- **Audio-accessible spectate mode**: follow a player's position and hear the
-  world through their audio perspective (or an omniscient staff mix) — critical
-  since a blind moderator can't rely on a visual spectate camera the way most
-  games assume.
-- Teleport to player / bring player to me.
-- Kick, mute (timed), warn, temp-ban, permanent-ban, IP/hardware-ID ban as
-  escalation tiers.
-- Freeze/immobilize a player (for investigation without a full kick).
-- Invisible/silent staff mode (observe without alerting nearby players).
-- In-game staff-only chat channel, separate from player chat.
-- Remote console / command access for devs (spawn entities, adjust world state,
-  hot-reload weapon/vehicle configs without a full restart).
-- **Player report system**: in-client "report player" flow feeding a staff queue,
-  with recent-event context (last N kills/deaths/chat lines) attached automatically
-  so staff aren't investigating blind.
-- **Audit log** (`staff_actions` table, §4a): every staff action — who, target,
-  timestamp, reason field (required, not optional) — queryable for later review
-  and for an appeals process.
-- **Ban appeals**: a lightweight process/table for players to contest a ban,
-  routed to Admin+ for review.
-- Staff actions rate-limited/confirmed for destructive ones (permanent ban, mass
-  actions) to avoid a mis-click or compromised account doing wide damage.
+### Audio-First Spectate Mode
+Because visual spectating is unhelpful for blind administrators, `/st spectate <player>` mirrors the target player's exact audio listener coordinates. Moderators hear positional audio, footsteps, combat, and environment exactly as experienced by the player under review.
 
-## 8b. Lead Dev Tooling (Live-Ops)
+### Auditing & Ban Appeals
+Every staff action requires an explicit reason and is permanently recorded in the `staff_actions` database table. Banned players cannot log into the world, but their client dynamically presents a ban appeal dialog that routes directly to the `/st appeals` review queue.
 
-Beyond staff moderation (§8a), Lead Dev/Developer roles get a live-ops layer for
-shipping updates to a running game without needing a full manual redeploy each
-time.
+---
 
-- **Client & server updater**: both ship with a built-in updater.
-  - Server: on startup (or via a remote-triggered command), checks for a new
-    release, downloads it, and can apply it with a controlled restart —
-    ideally per-zone-worker rolling restart (§3) so the whole world doesn't drop
-    at once as player counts grow.
-  - Client: on launch, checks version against the server/update endpoint,
-    downloads a delta patch if out of date, applies it, relaunches — the whole
-    flow narrated via prism (update found, downloading, progress,
-    restarting) so it's never a silent/invisible wait for a screen-reader user.
-  - Both driven off a signed release manifest (version, checksum, changelog) so
-    the updater can verify integrity before applying anything.
-- **Sound archive live updates**: a Lead Dev tool to add new sound files to the
-  source sound dir, re-run the packer (§7a) to rebuild `sounds.dat`, and reship
-  it through the same update channel as a normal client patch — no need to
-  reship the entire client build just to add sounds. The content-validation
-  script (§7) runs automatically as part of this repack step.
-- **Weapon creation & editing tool**: a wx-based in-app editor (Lead Dev/Dev
-  only) for the weapon config system (§7):
-  - Create a new weapon entry, set stats (damage, fire rate, range/falloff,
-    magazine, reload, spread/recoil), pick behavior class (hitscan/projectile/
-    explosive/melee/deployable), and assign sound keys from the current
-    `sounds.dat` index via a searchable picker (no need to remember exact keys).
-  - Live test-fire in a sandboxed/dev-only zone before publishing.
-  - Validates against the same content-validation checks (no missing sound keys,
-    stat ranges sane) before it can be published.
-  - Publish either hot-reloads on live zone workers (no restart) or stages for
-    the next scheduled restart, Lead Dev's choice per change.
-  - Every create/edit is versioned and logged (ties into the `staff_actions`
-    audit log, §8a) so balance history is reviewable.
-- **Vehicle creation & editing tool**: same editor pattern as weapons — movement
-  profile, armor/HP, seat layout, mounted weapon assignment (reuses the weapon
-  config, so a new weapon is immediately available to mount), sound key
-  assignment, sandboxed test-drive, validate, publish, versioned/logged.
+## 10. Developer & Live-Ops Tooling
 
-## 9. Milestones
+The repository includes a comprehensive suite of utilities for simulation testing, asset packaging, and live operations:
 
-1. **Foundation**: server skeleton (auth sim loop, entity model), Postgres schema +
-   migrations, TCP protocol, bare wx client that can connect, move, and see
-   server-echoed state as text/log — prove the network and DB loop before
-   touching audio.
-2. **Accessible core loop**: wire in prism for movement/combat speech,
-   basic positional audio, one weapon, one map zone, hit/damage/respawn working
-   end-to-end, fully playable eyes-free.
-3. **Scale-out**: gateway/zone-worker split (§3), interest management, spatial
-   partitioning, connection pooling, load-test with thousands of simulated bot
-   clients to validate the target player count before content work balloons the
-   surface area.
-4. **Content expansion**: full weapon roster (§7b), vehicle roster (§7c), sound
-   integration and packing (§7a) once your sound dir lands, config validation
-   tooling.
-5. **Staff tooling**: role/permission system, spectate, moderation actions, audit
-   log, report queue, appeals (§8a) — needs to land before any real playerbase,
-   not after.
-6. **Lead Dev live-ops tooling**: client/server updater, sound reshipping
-   pipeline, weapon/vehicle creation & editing tools (§8b) — needed before you
-   can iterate on balance/content without a full redeploy each time.
-7. **Client build & packaging**: Nuitka compile pipeline, sound `.dat` packing
-   integrated into the build, distributable installer/binary, wired into the
-   updater from §8b.
-8. **Polish/accessibility pass**: verbosity settings, remapping, onboarding/tutorial
-   that's itself screen-reader-friendly, playtesting with actual screen-reader
-   users before wider release.
+- **Cluster Server (`iron_front.server.cluster`)**: Runs an in-process simulation cluster hosting an IPC hub, gateway, and multiple zone workers:
+  ```bash
+  python -m iron_front.server.cluster --regions 4 --port 8765
+  ```
+- **Synthetic Load Tester (`tools/loadtest.py`)**: Spawns hundreds or thousands of automated bot clients over the encrypted network wire, validating boundary crossing handoffs and tick cadence:
+  ```bash
+  IRON_FRONT_LOADTEST_AUTH=1 python -m iron_front.server.cluster --regions 4
+  PYTHONPATH=src python tools/loadtest.py --port 8765 --players 500 --seconds 60
+  ```
+- **Sealed Sound Archive Utility (`tools/pack_sounds.py`)**: Packs and encrypts the raw sound directory into `sounds.dat` (`IFP1` format) using keyed XOR stream ciphers:
+  ```bash
+  python tools/pack_sounds.py --key "your-secure-sound-key"
+  ```
+- **Content Validator (`tools/validate_content.py`)**: Verifies that every weapon, vehicle, and tiletype references valid audio assets:
+  ```bash
+  python tools/validate_content.py
+  ```
+- **Client Packaging Pipeline (`tools/build_client.py`)**: Builds self-contained standalone client distributions using Nuitka and generates NSIS installers:
+  ```bash
+  python tools/build_client.py --installer
+  ```
+- **In-Game Weapon & Vehicle Editors (`src/iron_front/client/ui/weapon_editor.py`)**: Accessible wxPython frames for tuning weapon stats, inspecting damage profiles, testing motor layouts, and publishing changes directly to live zone workers.
 
-## 10. Open Questions
+---
 
-- Exact target player count (2,000? 5,000? more?) — affects how many zone
-  workers/cores to provision for and how aggressively to shard the map (§3).
-- Anti-cheat priority — since the server's authoritative this is mostly covered,
-  but worth flagging speed/rate-limit checks on intents explicitly, especially
-  once staff tooling (teleport, spawn) exists as an attack surface if an account
-  is compromised.
-- Obfuscation strength for the sound `.dat` (§7a) — simple XOR (fast, weaker) vs.
-  AES (slower, stronger) — worth deciding once you know how sensitive the asset
-  library is.
-- Economy/progression: is there anything to unlock (weapons/vehicles gated by
-  progress) or is the full roster available to everyone from the start? Affects
-  the `inventory` table design in §4a.
+## 11. Configuration & Environment Variables
+
+| Variable Name | Default Value | Description |
+| :--- | :--- | :--- |
+| `DATABASE_URL` | `postgresql+asyncpg://user:pass@localhost/iron_front` | PostgreSQL connection string for persistence |
+| `IRON_FRONT_MAP_PATH` | `content/maps/proving_ground.map` | Path to active map file |
+| `IRON_FRONT_SOUNDS_DIR`| `sounds/` | Directory containing unpacked audio files (dev mode) |
+| `IRON_FRONT_SOUNDS_DAT`| `sounds.dat` | Path to sealed encrypted sound archive |
+| `IRON_FRONT_PACK_KEY` | *(None)* | Encryption passphrase for opening `sounds.dat` |
+| `IRON_FRONT_LANG` | `en` | UI and announcement localization language code |
+| `IRON_FRONT_VISUAL_HUD`| `0` | Set to `1` to render the secondary 2D visual radar window |
+| `IRON_FRONT_NO_SPLASH` | *(Unset)* | Set to `1` to skip initial FMOD audio attribution splash |
+| `IRON_FRONT_UPDATE_URL`| *(Unset)* | Base URL for remote client auto-update manifests |
+| `IRON_FRONT_KEYMAP_SETTINGS` | `~/.iron_front/keymap.json` | Path where custom keybindings are persisted |
+| `IRON_FRONT_AUDIO_SETTINGS` | `~/.iron_front/audio.json` | Path where audio bus volumes are persisted |
+| `IRON_FRONT_CHAT_SETTINGS` | `~/.iron_front/chat_verbosity.json` | Path where chat channel mutes are persisted |
+| `IRON_FRONT_TUTORIAL_SETTINGS`| `~/.iron_front/tutorial.json` | Path where onboarding tutorial progress is saved |
+| `IRON_FRONT_LOADTEST_AUTH` | `0` | Set to `1` to bypass database authentication for `lt-*` load-test bots |
+
+---
+
+## 12. Installation & Quickstart Guide
+
+### Prerequisites
+- **Python**: Version 3.12 (`>=3.12, <3.13`)
+- **Database**: PostgreSQL 15+ (required for persistent account and stats storage)
+- **Audio Drivers**: Stereo audio output or headphones (FMOD 3D spatialization operates on both)
+- **Platform**: Windows recommended for native wxPython launcher shell and FMOD DLLs; Linux/macOS supported for server cluster, headless debug client, and toolchain.
+
+### Setup Instructions
+
+1. **Clone Repository & Install Dependencies**:
+   ```bash
+   git clone https://github.com/sadradaraby3233/iron-front.git
+   cd iron-front
+   pip install -e .
+   ```
+
+2. **Database Initialization**:
+   Create a PostgreSQL database and run Alembic migrations:
+   ```bash
+   alembic upgrade head
+   ```
+
+3. **Launch the Server Cluster**:
+   ```bash
+   # In-process cluster with 4 zone worker regions
+   python -m iron_front.server.cluster --regions 4 --port 8765
+   ```
+
+4. **Launch the Game Client**:
+   - **Windows GUI Shell (Recommended)**:
+     ```bash
+     python -m iron_front.client.main --host 127.0.0.1 --port 8765
+     ```
+   - **Headless Dev / Linux Debug Client**:
+     ```bash
+     python -m iron_front.client.debug_stub --host 127.0.0.1 --port 8765
+     ```
+
+5. **Starting Your First Session**:
+   - Select **Register** on first launch to create an account.
+   - Upon connection, the **Onboarding Coach (`F10`)** automatically introduces movement and core mechanics.
+   - Use `Up Arrow` to walk, `Q`/`E` to turn, `Control` to shoot, `F4` to check your location, and `F11` to customize keybindings.
