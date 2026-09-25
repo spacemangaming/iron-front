@@ -1,0 +1,15 @@
+{
+  "display_name": "Stahl AK-47 Assault Rifle",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 130,
+  "auto": true,
+  "range": 50,
+  "min_damage": 23,
+  "max_damage": 34,
+  "spread": 6,
+  "mag_size": 30,
+  "ammo_type": "7.62x51mm",
+  "reload_time": 2400
+}

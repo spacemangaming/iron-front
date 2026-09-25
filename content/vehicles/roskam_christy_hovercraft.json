@@ -1,0 +1,15 @@
+{
+  "display_name": "Roskam Christy Combat Hovercraft",
+  "speed": 13,
+  "turn_rate": 25,
+  "hp": 200,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger"
+  ],
+  "mounted_weapon_id": "roskam_minigun_turret",
+  "weapon_seat": "gunner",
+  "turreted": true,
+  "terrain": "water"
+}

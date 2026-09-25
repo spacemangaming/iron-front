@@ -1,0 +1,14 @@
+{
+  "display_name": "Kovar MAV Micro Surveillance Drone",
+  "speed": 12,
+  "turn_rate": 36,
+  "hp": 40,
+  "seats": [
+    "driver"
+  ],
+  "terrain": "air",
+  "fixed_wing": false,
+  "min_altitude": 2,
+  "max_altitude": 25,
+  "climb_rate": 5
+}

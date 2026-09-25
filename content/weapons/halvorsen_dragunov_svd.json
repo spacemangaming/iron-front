@@ -1,0 +1,15 @@
+{
+  "display_name": "Halvorsen Dragunov SVD Marksman Rifle",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 320,
+  "auto": false,
+  "range": 85,
+  "min_damage": 46,
+  "max_damage": 68,
+  "spread": 1.5,
+  "mag_size": 10,
+  "ammo_type": "7.62x54mmR",
+  "reload_time": 2600
+}

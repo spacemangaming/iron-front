@@ -1,0 +1,15 @@
+{
+  "display_name": "Draeger Saiga-12 Box-Fed Shotgun",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 320,
+  "auto": false,
+  "range": 23,
+  "min_damage": 38,
+  "max_damage": 85,
+  "spread": 13.0,
+  "mag_size": 10,
+  "ammo_type": "12 gauge",
+  "reload_time": 2500
+}

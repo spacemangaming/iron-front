@@ -1,0 +1,13 @@
+{
+  "display_name": "Roskam Bolte Light Tank",
+  "speed": 12,
+  "turn_rate": 24,
+  "hp": 220,
+  "seats": [
+    "driver",
+    "gunner"
+  ],
+  "mounted_weapon_id": "roskam_minigun_turret",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

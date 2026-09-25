@@ -1,0 +1,15 @@
+{
+  "display_name": "Stahl G36C Commando Carbine",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 115,
+  "auto": true,
+  "range": 46,
+  "min_damage": 20,
+  "max_damage": 29,
+  "spread": 5.5,
+  "mag_size": 30,
+  "ammo_type": "5.56x45mm",
+  "reload_time": 2100
+}

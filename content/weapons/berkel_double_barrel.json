@@ -1,0 +1,15 @@
+{
+  "display_name": "Berkel Sawed-Off Double Barrel",
+  "category": "secondary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 250,
+  "auto": false,
+  "range": 16,
+  "min_damage": 65,
+  "max_damage": 130,
+  "spread": 18.0,
+  "mag_size": 2,
+  "ammo_type": "12 gauge",
+  "reload_time": 1800
+}

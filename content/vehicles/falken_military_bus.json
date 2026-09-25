@@ -1,0 +1,14 @@
+{
+  "display_name": "Falken Heavy Military Transit Bus",
+  "speed": 8,
+  "turn_rate": 14,
+  "hp": 350,
+  "seats": [
+    "driver",
+    "passenger",
+    "passenger",
+    "passenger",
+    "passenger",
+    "passenger"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "display_name": "Kovar AS Val Suppressed Assault Rifle",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 100,
+  "auto": true,
+  "range": 42,
+  "min_damage": 19,
+  "max_damage": 27,
+  "spread": 5.8,
+  "mag_size": 20,
+  "ammo_type": "9mm",
+  "reload_time": 2150
+}

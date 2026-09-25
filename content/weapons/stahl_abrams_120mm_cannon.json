@@ -1,0 +1,17 @@
+{
+  "display_name": "Stahl 120mm Smoothbore Tank Cannon",
+  "category": "heavy",
+  "behavior": "explosive",
+  "bullet": false,
+  "fire_interval": 3500,
+  "auto": false,
+  "range": 120,
+  "min_damage": 80,
+  "max_damage": 280,
+  "spread": 1,
+  "mag_size": 1,
+  "ammo_type": "rocket",
+  "reload_time": 4000,
+  "projectile_speed": 65,
+  "blast_radius": 12
+}

@@ -1,0 +1,16 @@
+{
+  "display_name": "Stahl FNSS ZAHA Amphibious Landing Carrier",
+  "speed": 9,
+  "turn_rate": 18,
+  "hp": 280,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger",
+    "passenger"
+  ],
+  "mounted_weapon_id": "roskam_m2hb",
+  "weapon_seat": "gunner",
+  "turreted": true,
+  "terrain": "water"
+}

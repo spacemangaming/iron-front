@@ -1,0 +1,15 @@
+{
+  "display_name": "Kovar Makarov PM Concealed Pistol",
+  "category": "secondary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 210,
+  "auto": false,
+  "range": 23,
+  "min_damage": 16,
+  "max_damage": 25,
+  "spread": 5.0,
+  "mag_size": 8,
+  "ammo_type": "9mm",
+  "reload_time": 1400
+}

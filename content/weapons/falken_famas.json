@@ -1,0 +1,15 @@
+{
+  "display_name": "Falken FAMAS F1 High-RPM Bullpup",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 95,
+  "auto": true,
+  "range": 47,
+  "min_damage": 17,
+  "max_damage": 25,
+  "spread": 6.8,
+  "mag_size": 25,
+  "ammo_type": "5.56x45mm",
+  "reload_time": 2350
+}

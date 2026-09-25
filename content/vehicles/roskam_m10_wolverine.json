@@ -1,0 +1,13 @@
+{
+  "display_name": "Roskam M10 Wolverine Tank Destroyer",
+  "speed": 8,
+  "turn_rate": 16,
+  "hp": 320,
+  "seats": [
+    "driver",
+    "gunner"
+  ],
+  "mounted_weapon_id": "stahl_flak88_cannon",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

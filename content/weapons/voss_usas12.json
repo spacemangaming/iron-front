@@ -1,0 +1,15 @@
+{
+  "display_name": "Voss USAS-12 Drum Auto-Shotgun",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 260,
+  "auto": true,
+  "range": 20,
+  "min_damage": 32,
+  "max_damage": 70,
+  "spread": 14.5,
+  "mag_size": 20,
+  "ammo_type": "12 gauge",
+  "reload_time": 3800
+}

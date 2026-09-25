@@ -1,0 +1,20 @@
+{
+  "display_name": "Roskam B-17 Heavy Strategic Bomber",
+  "speed": 18,
+  "turn_rate": 10,
+  "hp": 420,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger",
+    "passenger"
+  ],
+  "mounted_weapon_id": "roskam_m2hb",
+  "weapon_seat": "gunner",
+  "turreted": true,
+  "terrain": "air",
+  "fixed_wing": true,
+  "min_altitude": 12,
+  "max_altitude": 80,
+  "climb_rate": 5
+}

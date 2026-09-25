@@ -1,0 +1,15 @@
+{
+  "display_name": "Voss MP7 Penetrator PDW",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 88,
+  "auto": true,
+  "range": 36,
+  "min_damage": 15,
+  "max_damage": 23,
+  "spread": 6.0,
+  "mag_size": 40,
+  "ammo_type": "9mm",
+  "reload_time": 2100
+}

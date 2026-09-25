@@ -1,0 +1,17 @@
+{
+  "display_name": "Stahl Panzerfaust 3 Anti-Armor",
+  "category": "heavy",
+  "behavior": "explosive",
+  "bullet": false,
+  "fire_interval": 2200,
+  "auto": false,
+  "range": 75,
+  "min_damage": 50,
+  "max_damage": 190,
+  "spread": 1.5,
+  "mag_size": 1,
+  "ammo_type": "rocket",
+  "reload_time": 4200,
+  "projectile_speed": 45,
+  "blast_radius": 9.5
+}

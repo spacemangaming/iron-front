@@ -1,0 +1,15 @@
+{
+  "display_name": "Grenner Colt SAA Peacemaker Revolver",
+  "category": "secondary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 420,
+  "auto": false,
+  "range": 30,
+  "min_damage": 30,
+  "max_damage": 46,
+  "spread": 4.0,
+  "mag_size": 6,
+  "ammo_type": "9mm",
+  "reload_time": 2600
+}

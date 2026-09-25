@@ -1,0 +1,14 @@
+{
+  "display_name": "Falken Armored Pickup Technical",
+  "speed": 11.5,
+  "turn_rate": 24,
+  "hp": 170,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger"
+  ],
+  "mounted_weapon_id": "roskam_m2hb",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

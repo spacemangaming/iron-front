@@ -1,0 +1,20 @@
+{
+  "display_name": "Voss AH-6 Little Bird Light Attack Heli",
+  "speed": 16,
+  "turn_rate": 32,
+  "hp": 160,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger",
+    "passenger"
+  ],
+  "mounted_weapon_id": "roskam_minigun_turret",
+  "weapon_seat": "gunner",
+  "turreted": true,
+  "terrain": "air",
+  "fixed_wing": false,
+  "min_altitude": 3,
+  "max_altitude": 40,
+  "climb_rate": 8
+}

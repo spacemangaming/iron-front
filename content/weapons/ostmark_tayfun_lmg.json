@@ -1,0 +1,15 @@
+{
+  "display_name": "Ostmark Tayfun Squad Support LMG",
+  "category": "heavy",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 95,
+  "auto": true,
+  "range": 54,
+  "min_damage": 20,
+  "max_damage": 30,
+  "spread": 5.8,
+  "mag_size": 75,
+  "ammo_type": "5.56x45mm",
+  "reload_time": 4200
+}

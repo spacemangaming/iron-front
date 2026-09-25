@@ -1,0 +1,15 @@
+{
+  "display_name": "Kovar Curved Talon Karambit",
+  "category": "melee",
+  "behavior": "melee",
+  "bullet": false,
+  "fire_interval": 450,
+  "auto": false,
+  "range": 2.2,
+  "min_damage": 38,
+  "max_damage": 62,
+  "spread": 38,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null
+}

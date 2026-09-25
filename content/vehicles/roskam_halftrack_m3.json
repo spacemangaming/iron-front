@@ -1,0 +1,16 @@
+{
+  "display_name": "Roskam M3 Personnel Halftrack",
+  "speed": 8.5,
+  "turn_rate": 18,
+  "hp": 250,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger",
+    "passenger",
+    "passenger"
+  ],
+  "mounted_weapon_id": "roskam_m2hb",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

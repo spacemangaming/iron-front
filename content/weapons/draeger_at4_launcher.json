@@ -1,0 +1,17 @@
+{
+  "display_name": "Draeger AT4 Disposable Anti-Tank",
+  "category": "heavy",
+  "behavior": "explosive",
+  "bullet": false,
+  "fire_interval": 2000,
+  "auto": false,
+  "range": 85,
+  "min_damage": 45,
+  "max_damage": 170,
+  "spread": 1,
+  "mag_size": 1,
+  "ammo_type": "rocket",
+  "reload_time": 4000,
+  "projectile_speed": 50,
+  "blast_radius": 9
+}

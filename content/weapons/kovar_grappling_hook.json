@@ -1,0 +1,16 @@
+{
+  "display_name": "Kovar Tactical Grappling Hook",
+  "category": "secondary",
+  "behavior": "projectile",
+  "bullet": false,
+  "fire_interval": 2000,
+  "auto": false,
+  "range": 45,
+  "min_damage": 10,
+  "max_damage": 20,
+  "spread": 2,
+  "mag_size": 1,
+  "ammo_type": "rocket",
+  "reload_time": 2500,
+  "projectile_speed": 35
+}

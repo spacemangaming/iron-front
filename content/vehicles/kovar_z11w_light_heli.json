@@ -1,0 +1,18 @@
+{
+  "display_name": "Kovar Z-11W Light Scout Helicopter",
+  "speed": 15,
+  "turn_rate": 31,
+  "hp": 150,
+  "seats": [
+    "driver",
+    "gunner"
+  ],
+  "mounted_weapon_id": "roskam_m240",
+  "weapon_seat": "gunner",
+  "turreted": true,
+  "terrain": "air",
+  "fixed_wing": false,
+  "min_altitude": 3,
+  "max_altitude": 40,
+  "climb_rate": 8.5
+}

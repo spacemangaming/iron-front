@@ -1,0 +1,15 @@
+{
+  "display_name": "Voss P90 High-Capacity PDW",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 85,
+  "auto": true,
+  "range": 36,
+  "min_damage": 14,
+  "max_damage": 22,
+  "spread": 6.2,
+  "mag_size": 50,
+  "ammo_type": "5.56x45mm",
+  "reload_time": 2600
+}

@@ -1,0 +1,17 @@
+{
+  "display_name": "Stahl Su-57 Felon Stealth Interceptor",
+  "speed": 36,
+  "turn_rate": 15,
+  "hp": 145,
+  "seats": [
+    "driver"
+  ],
+  "mounted_weapon_id": "ostmark_30mm_autocannon",
+  "weapon_seat": "driver",
+  "turreted": false,
+  "terrain": "air",
+  "fixed_wing": true,
+  "min_altitude": 8,
+  "max_altitude": 75,
+  "climb_rate": 12
+}

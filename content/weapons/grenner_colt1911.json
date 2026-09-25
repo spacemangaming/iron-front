@@ -1,0 +1,15 @@
+{
+  "display_name": "Grenner Colt 1911 .45 Classic",
+  "category": "secondary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 260,
+  "auto": false,
+  "range": 28,
+  "min_damage": 22,
+  "max_damage": 34,
+  "spread": 4.5,
+  "mag_size": 7,
+  "ammo_type": "9mm",
+  "reload_time": 1600
+}

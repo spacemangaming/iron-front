@@ -1,0 +1,9 @@
+{
+  "display_name": "Kovar EOD Recon Ground Drone",
+  "speed": 6,
+  "turn_rate": 35,
+  "hp": 70,
+  "seats": [
+    "driver"
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "display_name": "Draeger C4 Demolition Charge",
+  "category": "deployable",
+  "behavior": "deployable",
+  "bullet": false,
+  "fire_interval": 1500,
+  "auto": false,
+  "range": 2,
+  "min_damage": 80,
+  "max_damage": 250,
+  "spread": 0,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null,
+  "arm_time": 800,
+  "trigger_radius": 3,
+  "blast_radius": 12
+}

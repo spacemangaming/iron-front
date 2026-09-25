@@ -1,0 +1,15 @@
+{
+  "display_name": "Berkel Negev Suppression Machine Gun",
+  "category": "heavy",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 75,
+  "auto": true,
+  "range": 58,
+  "min_damage": 18,
+  "max_damage": 27,
+  "spread": 6.8,
+  "mag_size": 150,
+  "ammo_type": "5.56x45mm",
+  "reload_time": 5100
+}

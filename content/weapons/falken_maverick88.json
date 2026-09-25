@@ -1,0 +1,15 @@
+{
+  "display_name": "Falken Maverick 88 Tactical Shotgun",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 800,
+  "auto": false,
+  "range": 24,
+  "min_damage": 50,
+  "max_damage": 110,
+  "spread": 11.5,
+  "mag_size": 8,
+  "ammo_type": "12 gauge",
+  "reload_time": 3200
+}

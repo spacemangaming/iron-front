@@ -1,0 +1,22 @@
+{
+  "display_name": "Kovar Heavy Jungle Machete",
+  "category": "melee",
+  "behavior": "melee",
+  "bullet": false,
+  "fire_interval": 650,
+  "auto": false,
+  "range": 2.8,
+  "min_damage": 48,
+  "max_damage": 78,
+  "spread": 30,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null,
+  "thrown": {
+    "range": 16,
+    "min_damage": 55,
+    "max_damage": 95,
+    "speedtime": 35,
+    "spread": 4
+  }
+}

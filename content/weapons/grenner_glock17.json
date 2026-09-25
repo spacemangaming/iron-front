@@ -1,0 +1,15 @@
+{
+  "display_name": "Grenner Glock 17 Combat Handgun",
+  "category": "secondary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 185,
+  "auto": false,
+  "range": 27,
+  "min_damage": 17,
+  "max_damage": 26,
+  "spread": 4.4,
+  "mag_size": 17,
+  "ammo_type": "9mm",
+  "reload_time": 1450
+}

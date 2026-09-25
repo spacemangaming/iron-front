@@ -1,0 +1,20 @@
+{
+  "display_name": "Ostmark Condor Tilt-Rotor Heavy Gunship",
+  "speed": 20,
+  "turn_rate": 18,
+  "hp": 360,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger",
+    "passenger"
+  ],
+  "mounted_weapon_id": "roskam_minigun_turret",
+  "weapon_seat": "gunner",
+  "turreted": true,
+  "terrain": "air",
+  "fixed_wing": false,
+  "min_altitude": 6,
+  "max_altitude": 60,
+  "climb_rate": 7
+}

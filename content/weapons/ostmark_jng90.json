@@ -1,0 +1,15 @@
+{
+  "display_name": "Ostmark JNG-90 Precision Sniper Rifle",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 1200,
+  "auto": false,
+  "range": 95,
+  "min_damage": 70,
+  "max_damage": 105,
+  "spread": 0.6,
+  "mag_size": 10,
+  "ammo_type": "7.62x51mm",
+  "reload_time": 3100
+}

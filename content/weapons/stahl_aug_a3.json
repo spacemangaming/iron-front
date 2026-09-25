@@ -1,0 +1,15 @@
+{
+  "display_name": "Stahl AUG A3 Modular Bullpup",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 120,
+  "auto": true,
+  "range": 53,
+  "min_damage": 21,
+  "max_damage": 29,
+  "spread": 4.7,
+  "mag_size": 30,
+  "ammo_type": "5.56x45mm",
+  "reload_time": 2300
+}

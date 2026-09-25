@@ -1,0 +1,13 @@
+{
+  "display_name": "Stahl Panzer IV Medium Tank",
+  "speed": 7,
+  "turn_rate": 14,
+  "hp": 380,
+  "seats": [
+    "driver",
+    "gunner"
+  ],
+  "mounted_weapon_id": "stahl_flak88_cannon",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

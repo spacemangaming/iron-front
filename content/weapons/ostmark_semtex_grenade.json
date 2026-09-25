@@ -1,0 +1,18 @@
+{
+  "display_name": "Ostmark Semtex Sticky Grenade",
+  "category": "throwable",
+  "behavior": "explosive",
+  "bullet": false,
+  "fire_interval": 1200,
+  "auto": false,
+  "range": 24,
+  "min_damage": 40,
+  "max_damage": 135,
+  "spread": 0,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null,
+  "projectile_speed": 18,
+  "blast_radius": 8.5,
+  "fuse_time": 1800
+}

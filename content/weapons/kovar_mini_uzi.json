@@ -1,0 +1,15 @@
+{
+  "display_name": "Kovar Mini Uzi Rapid SMG",
+  "category": "secondary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 75,
+  "auto": true,
+  "range": 30,
+  "min_damage": 13,
+  "max_damage": 20,
+  "spread": 7.5,
+  "mag_size": 32,
+  "ammo_type": "9mm",
+  "reload_time": 1800
+}

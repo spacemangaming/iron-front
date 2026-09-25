@@ -1,0 +1,19 @@
+{
+  "display_name": "Draeger FGM-148 Javelin ATGM",
+  "category": "heavy",
+  "behavior": "explosive",
+  "bullet": false,
+  "fire_interval": 4000,
+  "auto": false,
+  "range": 120,
+  "min_damage": 60,
+  "max_damage": 220,
+  "spread": 10,
+  "mag_size": 1,
+  "ammo_type": "guided_missile",
+  "reload_time": 5500,
+  "projectile_speed": 28,
+  "blast_radius": 11,
+  "guided": true,
+  "turn_rate": 80
+}

@@ -1,0 +1,13 @@
+{
+  "display_name": "Ostmark T-14 Armata Super-MBT",
+  "speed": 7,
+  "turn_rate": 14,
+  "hp": 520,
+  "seats": [
+    "driver",
+    "gunner"
+  ],
+  "mounted_weapon_id": "stahl_abrams_120mm_cannon",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

@@ -1,0 +1,15 @@
+{
+  "display_name": "Draeger TT-33 High-Velocity Pistol",
+  "category": "secondary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 230,
+  "auto": false,
+  "range": 29,
+  "min_damage": 20,
+  "max_damage": 30,
+  "spread": 4.6,
+  "mag_size": 8,
+  "ammo_type": "9mm",
+  "reload_time": 1550
+}

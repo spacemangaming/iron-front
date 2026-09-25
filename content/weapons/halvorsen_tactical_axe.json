@@ -1,0 +1,22 @@
+{
+  "display_name": "Halvorsen Tactical Breaching Axe",
+  "category": "melee",
+  "behavior": "melee",
+  "bullet": false,
+  "fire_interval": 750,
+  "auto": false,
+  "range": 2.7,
+  "min_damage": 55,
+  "max_damage": 88,
+  "spread": 32,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null,
+  "thrown": {
+    "range": 18,
+    "min_damage": 65,
+    "max_damage": 105,
+    "speedtime": 34,
+    "spread": 3
+  }
+}

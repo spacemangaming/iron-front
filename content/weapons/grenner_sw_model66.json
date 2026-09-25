@@ -1,0 +1,15 @@
+{
+  "display_name": "Grenner S&W Model 66 Magnum Revolver",
+  "category": "secondary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 380,
+  "auto": false,
+  "range": 32,
+  "min_damage": 36,
+  "max_damage": 54,
+  "spread": 3.5,
+  "mag_size": 6,
+  "ammo_type": ".50",
+  "reload_time": 2400
+}

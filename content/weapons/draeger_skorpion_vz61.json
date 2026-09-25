@@ -1,0 +1,15 @@
+{
+  "display_name": "Draeger Skorpion Vz.61 Machine Pistol",
+  "category": "secondary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 80,
+  "auto": true,
+  "range": 28,
+  "min_damage": 14,
+  "max_damage": 21,
+  "spread": 7.0,
+  "mag_size": 20,
+  "ammo_type": "9mm",
+  "reload_time": 1700
+}

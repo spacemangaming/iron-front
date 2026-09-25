@@ -1,0 +1,15 @@
+{
+  "display_name": "Kovar VSS Vintorez Suppressed DMR",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 140,
+  "auto": true,
+  "range": 60,
+  "min_damage": 28,
+  "max_damage": 42,
+  "spread": 2.8,
+  "mag_size": 10,
+  "ammo_type": "9mm",
+  "reload_time": 2200
+}

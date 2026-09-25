@@ -1,0 +1,17 @@
+{
+  "display_name": "Draeger 60mm Field Mortar",
+  "category": "heavy",
+  "behavior": "explosive",
+  "bullet": false,
+  "fire_interval": 3200,
+  "auto": false,
+  "range": 100,
+  "min_damage": 50,
+  "max_damage": 160,
+  "spread": 8,
+  "mag_size": 1,
+  "ammo_type": "rocket",
+  "reload_time": 3800,
+  "projectile_speed": 30,
+  "blast_radius": 10
+}

@@ -1,0 +1,20 @@
+{
+  "display_name": "Stahl Mi-24 Hind Assault Gunship",
+  "speed": 12,
+  "turn_rate": 22,
+  "hp": 340,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger",
+    "passenger"
+  ],
+  "mounted_weapon_id": "roskam_minigun_turret",
+  "weapon_seat": "gunner",
+  "turreted": true,
+  "terrain": "air",
+  "fixed_wing": false,
+  "min_altitude": 4,
+  "max_altitude": 45,
+  "climb_rate": 6
+}

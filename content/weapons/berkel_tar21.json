@@ -1,0 +1,15 @@
+{
+  "display_name": "Berkel TAR-21 Bullpup Rifle",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 110,
+  "auto": true,
+  "range": 50,
+  "min_damage": 20,
+  "max_damage": 29,
+  "spread": 5.2,
+  "mag_size": 30,
+  "ammo_type": "5.56x45mm",
+  "reload_time": 2250
+}

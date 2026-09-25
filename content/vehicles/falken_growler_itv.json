@@ -1,0 +1,14 @@
+{
+  "display_name": "Falken Growler ITV Tactical Transport",
+  "speed": 12.5,
+  "turn_rate": 27,
+  "hp": 150,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger"
+  ],
+  "mounted_weapon_id": "roskam_m240",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

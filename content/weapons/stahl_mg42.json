@@ -1,0 +1,15 @@
+{
+  "display_name": "Stahl MG42 High-RPM Machine Gun",
+  "category": "heavy",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 50,
+  "auto": true,
+  "range": 60,
+  "min_damage": 19,
+  "max_damage": 29,
+  "spread": 7.5,
+  "mag_size": 150,
+  "ammo_type": "7.62x51mm",
+  "reload_time": 5500
+}

@@ -1,0 +1,15 @@
+{
+  "display_name": "Roskam M249 SAW Squad Automatic Weapon",
+  "category": "heavy",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 85,
+  "auto": true,
+  "range": 56,
+  "min_damage": 19,
+  "max_damage": 28,
+  "spread": 6.5,
+  "mag_size": 100,
+  "ammo_type": "5.56x45mm",
+  "reload_time": 4800
+}

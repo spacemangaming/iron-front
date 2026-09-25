@@ -1,0 +1,15 @@
+{
+  "display_name": "Ostmark Yavuz 16 Standard Sidearm",
+  "category": "secondary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 190,
+  "auto": false,
+  "range": 26,
+  "min_damage": 17,
+  "max_damage": 26,
+  "spread": 4.5,
+  "mag_size": 15,
+  "ammo_type": "9mm",
+  "reload_time": 1500
+}

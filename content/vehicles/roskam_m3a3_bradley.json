@@ -1,0 +1,15 @@
+{
+  "display_name": "Roskam M3A3 Bradley IFV",
+  "speed": 8.5,
+  "turn_rate": 18,
+  "hp": 280,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger",
+    "passenger"
+  ],
+  "mounted_weapon_id": "ostmark_30mm_autocannon",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

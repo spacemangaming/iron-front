@@ -1,0 +1,13 @@
+{
+  "display_name": "Kovar Drone-Dog Autonomous Quadruped",
+  "speed": 8,
+  "turn_rate": 30,
+  "hp": 95,
+  "seats": [
+    "driver",
+    "gunner"
+  ],
+  "mounted_weapon_id": "roskam_m240",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

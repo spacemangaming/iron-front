@@ -1,0 +1,15 @@
+{
+  "display_name": "Stahl BMP-2 Infantry Fighting Vehicle",
+  "speed": 9,
+  "turn_rate": 19,
+  "hp": 260,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger",
+    "passenger"
+  ],
+  "mounted_weapon_id": "ostmark_30mm_autocannon",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

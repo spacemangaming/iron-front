@@ -1,0 +1,15 @@
+{
+  "display_name": "Stahl MP40 Historic Submachine Gun",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 125,
+  "auto": true,
+  "range": 35,
+  "min_damage": 18,
+  "max_damage": 26,
+  "spread": 5.8,
+  "mag_size": 32,
+  "ammo_type": "9mm",
+  "reload_time": 2200
+}

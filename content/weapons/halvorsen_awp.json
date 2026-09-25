@@ -1,0 +1,15 @@
+{
+  "display_name": "Halvorsen AWP Heavy Bolt Sniper Rifle",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 1400,
+  "auto": false,
+  "range": 100,
+  "min_damage": 80,
+  "max_damage": 125,
+  "spread": 0.5,
+  "mag_size": 5,
+  "ammo_type": "7.62x51mm",
+  "reload_time": 3400
+}

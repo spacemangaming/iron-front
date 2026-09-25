@@ -1,0 +1,18 @@
+{
+  "display_name": "Ostmark Tactical UAV Predator",
+  "speed": 20,
+  "turn_rate": 22,
+  "hp": 80,
+  "seats": [
+    "driver",
+    "gunner"
+  ],
+  "mounted_weapon_id": "draeger_vehicle_rocket_pod",
+  "weapon_seat": "gunner",
+  "turreted": true,
+  "terrain": "air",
+  "fixed_wing": true,
+  "min_altitude": 5,
+  "max_altitude": 50,
+  "climb_rate": 8
+}

@@ -1,0 +1,15 @@
+{
+  "display_name": "Roskam UMP-45 Heavy Tactical SMG",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 115,
+  "auto": true,
+  "range": 37,
+  "min_damage": 21,
+  "max_damage": 30,
+  "spread": 5.4,
+  "mag_size": 25,
+  "ammo_type": "9mm",
+  "reload_time": 2100
+}

@@ -1,0 +1,15 @@
+{
+  "display_name": "Roskam M16A4 Burst Rifle",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 135,
+  "auto": false,
+  "range": 58,
+  "min_damage": 22,
+  "max_damage": 31,
+  "spread": 3.5,
+  "mag_size": 30,
+  "ammo_type": "5.56x45mm",
+  "reload_time": 2200
+}

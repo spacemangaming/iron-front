@@ -1,0 +1,15 @@
+{
+  "display_name": "Kovar SCAR-H Heavy Battle Rifle",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 150,
+  "auto": true,
+  "range": 58,
+  "min_damage": 27,
+  "max_damage": 39,
+  "spread": 4.8,
+  "mag_size": 20,
+  "ammo_type": "7.62x51mm",
+  "reload_time": 2600
+}

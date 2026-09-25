@@ -1,0 +1,22 @@
+{
+  "display_name": "Falken Carbon Survival Spear",
+  "category": "melee",
+  "behavior": "melee",
+  "bullet": false,
+  "fire_interval": 850,
+  "auto": false,
+  "range": 3.4,
+  "min_damage": 54,
+  "max_damage": 86,
+  "spread": 15,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null,
+  "thrown": {
+    "range": 24,
+    "min_damage": 70,
+    "max_damage": 120,
+    "speedtime": 40,
+    "spread": 2
+  }
+}

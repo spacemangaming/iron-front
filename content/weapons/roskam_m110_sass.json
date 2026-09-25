@@ -1,0 +1,15 @@
+{
+  "display_name": "Roskam M110 SASS Marksman System",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 280,
+  "auto": false,
+  "range": 82,
+  "min_damage": 44,
+  "max_damage": 65,
+  "spread": 1.6,
+  "mag_size": 20,
+  "ammo_type": "7.62x51mm",
+  "reload_time": 2500
+}

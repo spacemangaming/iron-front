@@ -1,0 +1,15 @@
+{
+  "display_name": "Halvorsen M24 Sniper Weapon System",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 1250,
+  "auto": false,
+  "range": 95,
+  "min_damage": 68,
+  "max_damage": 102,
+  "spread": 0.7,
+  "mag_size": 5,
+  "ammo_type": "7.62x51mm",
+  "reload_time": 3000
+}

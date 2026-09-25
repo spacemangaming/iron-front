@@ -1,0 +1,15 @@
+{
+  "display_name": "Kovar MP5A3 Tactical SMG",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 90,
+  "auto": true,
+  "range": 38,
+  "min_damage": 16,
+  "max_damage": 24,
+  "spread": 5.8,
+  "mag_size": 30,
+  "ammo_type": "9mm",
+  "reload_time": 1950
+}

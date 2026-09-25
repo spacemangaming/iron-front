@@ -1,0 +1,17 @@
+{
+  "display_name": "Roskam Spitfire Historic Dogfighter",
+  "speed": 25,
+  "turn_rate": 21,
+  "hp": 115,
+  "seats": [
+    "driver"
+  ],
+  "mounted_weapon_id": "roskam_m240",
+  "weapon_seat": "driver",
+  "turreted": false,
+  "terrain": "air",
+  "fixed_wing": true,
+  "min_altitude": 6,
+  "max_altitude": 55,
+  "climb_rate": 9.5
+}

@@ -1,0 +1,14 @@
+{
+  "display_name": "Roskam M4 Sherman Tank",
+  "speed": 7.5,
+  "turn_rate": 15,
+  "hp": 360,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger"
+  ],
+  "mounted_weapon_id": "roskam_m2hb",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

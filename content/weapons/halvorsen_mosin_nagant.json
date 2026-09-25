@@ -1,0 +1,15 @@
+{
+  "display_name": "Halvorsen Mosin Nagant Bolt-Action Rifle",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 1300,
+  "auto": false,
+  "range": 90,
+  "min_damage": 65,
+  "max_damage": 98,
+  "spread": 0.9,
+  "mag_size": 5,
+  "ammo_type": "7.62x54mmR",
+  "reload_time": 3200
+}

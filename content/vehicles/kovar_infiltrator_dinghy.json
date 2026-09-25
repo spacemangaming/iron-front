@@ -1,0 +1,11 @@
+{
+  "display_name": "Kovar Infiltrator Stealth Dinghy",
+  "speed": 12,
+  "turn_rate": 30,
+  "hp": 110,
+  "seats": [
+    "driver",
+    "passenger"
+  ],
+  "terrain": "water"
+}

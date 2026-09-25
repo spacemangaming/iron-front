@@ -1,0 +1,15 @@
+{
+  "display_name": "Berkel M4A1 Tactical Carbine",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 110,
+  "auto": true,
+  "range": 52,
+  "min_damage": 19,
+  "max_damage": 28,
+  "spread": 5,
+  "mag_size": 30,
+  "ammo_type": "5.56x45mm",
+  "reload_time": 2100
+}

@@ -1,0 +1,15 @@
+{
+  "display_name": "Falken FNP-40 Service Pistol",
+  "category": "secondary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 200,
+  "auto": false,
+  "range": 26,
+  "min_damage": 18,
+  "max_damage": 27,
+  "spread": 4.8,
+  "mag_size": 14,
+  "ammo_type": "9mm",
+  "reload_time": 1500
+}

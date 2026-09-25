@@ -1,0 +1,15 @@
+{
+  "display_name": "Voss P318 Pocket Pistol",
+  "category": "secondary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 175,
+  "auto": false,
+  "range": 22,
+  "min_damage": 15,
+  "max_damage": 23,
+  "spread": 5.5,
+  "mag_size": 10,
+  "ammo_type": "9mm",
+  "reload_time": 1350
+}

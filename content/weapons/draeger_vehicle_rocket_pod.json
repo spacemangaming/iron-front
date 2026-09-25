@@ -1,0 +1,17 @@
+{
+  "display_name": "Draeger 57mm Aerial Rocket Pod",
+  "category": "heavy",
+  "behavior": "explosive",
+  "bullet": false,
+  "fire_interval": 350,
+  "auto": true,
+  "range": 90,
+  "min_damage": 35,
+  "max_damage": 95,
+  "spread": 5,
+  "mag_size": 8,
+  "ammo_type": "rocket",
+  "reload_time": 4200,
+  "projectile_speed": 48,
+  "blast_radius": 7
+}

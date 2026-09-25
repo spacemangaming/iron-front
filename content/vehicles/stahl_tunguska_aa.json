@@ -1,0 +1,13 @@
+{
+  "display_name": "Stahl 2K22 Tunguska AA Vehicle",
+  "speed": 8,
+  "turn_rate": 18,
+  "hp": 300,
+  "seats": [
+    "driver",
+    "gunner"
+  ],
+  "mounted_weapon_id": "stahl_zpu_aa_cannon",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

@@ -1,0 +1,15 @@
+{
+  "display_name": "Stahl AK-74U Compact Carbine",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 105,
+  "auto": true,
+  "range": 44,
+  "min_damage": 20,
+  "max_damage": 29,
+  "spread": 6.5,
+  "mag_size": 30,
+  "ammo_type": "5.56x45mm",
+  "reload_time": 2000
+}

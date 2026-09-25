@@ -1,0 +1,15 @@
+{
+  "display_name": "Halvorsen M14 DMR Battle Rifle",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 180,
+  "auto": false,
+  "range": 65,
+  "min_damage": 30,
+  "max_damage": 45,
+  "spread": 3.8,
+  "mag_size": 20,
+  "ammo_type": "7.62x51mm",
+  "reload_time": 2600
+}

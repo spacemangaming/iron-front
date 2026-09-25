@@ -1,0 +1,17 @@
+{
+  "display_name": "Stahl Su-35 Air Superiority Fighter",
+  "speed": 35,
+  "turn_rate": 16,
+  "hp": 160,
+  "seats": [
+    "driver"
+  ],
+  "mounted_weapon_id": "ostmark_30mm_autocannon",
+  "weapon_seat": "driver",
+  "turreted": false,
+  "terrain": "air",
+  "fixed_wing": true,
+  "min_altitude": 8,
+  "max_altitude": 70,
+  "climb_rate": 11
+}

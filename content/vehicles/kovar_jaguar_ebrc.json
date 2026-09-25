@@ -1,0 +1,13 @@
+{
+  "display_name": "Kovar Jaguar EBRC Recon Tank",
+  "speed": 11,
+  "turn_rate": 22,
+  "hp": 240,
+  "seats": [
+    "driver",
+    "gunner"
+  ],
+  "mounted_weapon_id": "ostmark_30mm_autocannon",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

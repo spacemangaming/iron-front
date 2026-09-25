@@ -1,0 +1,15 @@
+{
+  "display_name": "Falken FNP-45 Tactical Handgun",
+  "category": "secondary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 220,
+  "auto": false,
+  "range": 27,
+  "min_damage": 22,
+  "max_damage": 32,
+  "spread": 4.6,
+  "mag_size": 15,
+  "ammo_type": "9mm",
+  "reload_time": 1650
+}

@@ -1,0 +1,15 @@
+{
+  "display_name": "Grenner Glock 18C Full-Auto Machine Pistol",
+  "category": "secondary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 65,
+  "auto": true,
+  "range": 24,
+  "min_damage": 12,
+  "max_damage": 18,
+  "spread": 8.0,
+  "mag_size": 33,
+  "ammo_type": "9mm",
+  "reload_time": 1900
+}

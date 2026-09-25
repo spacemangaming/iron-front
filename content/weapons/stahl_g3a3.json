@@ -1,0 +1,15 @@
+{
+  "display_name": "Stahl G3A3 Heavy Battle Rifle",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 160,
+  "auto": true,
+  "range": 60,
+  "min_damage": 28,
+  "max_damage": 42,
+  "spread": 5,
+  "mag_size": 20,
+  "ammo_type": "7.62x51mm",
+  "reload_time": 2700
+}

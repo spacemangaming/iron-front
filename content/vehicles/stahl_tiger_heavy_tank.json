@@ -1,0 +1,13 @@
+{
+  "display_name": "Stahl Tiger Heavy Tank",
+  "speed": 5,
+  "turn_rate": 10,
+  "hp": 550,
+  "seats": [
+    "driver",
+    "gunner"
+  ],
+  "mounted_weapon_id": "stahl_flak88_cannon",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

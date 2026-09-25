@@ -1,0 +1,15 @@
+{
+  "display_name": "Stahl ZPU Twin 23mm Autocannon",
+  "category": "heavy",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 110,
+  "auto": true,
+  "range": 95,
+  "min_damage": 22,
+  "max_damage": 38,
+  "spread": 4,
+  "mag_size": 100,
+  "ammo_type": ".50",
+  "reload_time": 4500
+}

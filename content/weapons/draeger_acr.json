@@ -1,0 +1,15 @@
+{
+  "display_name": "Draeger ACR Adaptive Combat Rifle",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 115,
+  "auto": true,
+  "range": 52,
+  "min_damage": 20,
+  "max_damage": 28,
+  "spread": 4.6,
+  "mag_size": 30,
+  "ammo_type": "5.56x45mm",
+  "reload_time": 2100
+}

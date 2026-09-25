@@ -1,0 +1,15 @@
+{
+  "display_name": "Falken M4 Super 90 Tactical Shotgun",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 400,
+  "auto": false,
+  "range": 26,
+  "min_damage": 46,
+  "max_damage": 100,
+  "spread": 10.5,
+  "mag_size": 7,
+  "ammo_type": "12 gauge",
+  "reload_time": 2900
+}

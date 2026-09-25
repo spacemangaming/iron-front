@@ -1,0 +1,15 @@
+{
+  "display_name": "Kovar MP5SD Suppressed SMG",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 95,
+  "auto": true,
+  "range": 35,
+  "min_damage": 15,
+  "max_damage": 23,
+  "spread": 5.2,
+  "mag_size": 30,
+  "ammo_type": "9mm",
+  "reload_time": 1950
+}

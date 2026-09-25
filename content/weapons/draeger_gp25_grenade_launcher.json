@@ -1,0 +1,17 @@
+{
+  "display_name": "Draeger GP-25 Underbarrel 40mm Launcher",
+  "category": "heavy",
+  "behavior": "explosive",
+  "bullet": false,
+  "fire_interval": 2500,
+  "auto": false,
+  "range": 60,
+  "min_damage": 30,
+  "max_damage": 120,
+  "spread": 2,
+  "mag_size": 1,
+  "ammo_type": "40mm",
+  "reload_time": 3000,
+  "projectile_speed": 35,
+  "blast_radius": 8
+}

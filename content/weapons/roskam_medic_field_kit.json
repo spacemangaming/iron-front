@@ -1,0 +1,17 @@
+{
+  "display_name": "Roskam Field Medic Trauma Crate",
+  "category": "deployable",
+  "behavior": "deployable",
+  "deployable_kind": "resupply",
+  "bullet": false,
+  "fire_interval": 2500,
+  "auto": false,
+  "range": 1,
+  "min_damage": 0,
+  "max_damage": 0,
+  "spread": 0,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null,
+  "uses": 5
+}

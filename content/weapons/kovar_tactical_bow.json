@@ -1,0 +1,16 @@
+{
+  "display_name": "Kovar Silent Compound Hunter Bow",
+  "category": "primary",
+  "behavior": "projectile",
+  "bullet": false,
+  "fire_interval": 950,
+  "auto": false,
+  "range": 55,
+  "min_damage": 45,
+  "max_damage": 85,
+  "spread": 1.2,
+  "mag_size": 1,
+  "ammo_type": "rocket",
+  "reload_time": 1100,
+  "projectile_speed": 40
+}

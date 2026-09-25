@@ -1,0 +1,15 @@
+{
+  "display_name": "Roskam M134 Gatling Rotary Cannon",
+  "category": "heavy",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 60,
+  "auto": true,
+  "range": 85,
+  "min_damage": 18,
+  "max_damage": 30,
+  "spread": 6,
+  "mag_size": 200,
+  "ammo_type": "7.62x51mm",
+  "reload_time": 5000
+}

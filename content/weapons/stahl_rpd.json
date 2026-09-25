@@ -1,0 +1,15 @@
+{
+  "display_name": "Stahl RPD Squad Machine Gun",
+  "category": "heavy",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 115,
+  "auto": true,
+  "range": 55,
+  "min_damage": 23,
+  "max_damage": 33,
+  "spread": 6.2,
+  "mag_size": 100,
+  "ammo_type": "7.62x51mm",
+  "reload_time": 4600
+}

@@ -1,0 +1,15 @@
+{
+  "display_name": "Falken Weighted Trench Warfare Club",
+  "category": "melee",
+  "behavior": "melee",
+  "bullet": false,
+  "fire_interval": 700,
+  "auto": false,
+  "range": 2.5,
+  "min_damage": 50,
+  "max_damage": 80,
+  "spread": 30,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null
+}

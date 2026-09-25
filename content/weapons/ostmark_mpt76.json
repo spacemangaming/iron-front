@@ -1,0 +1,15 @@
+{
+  "display_name": "Ostmark MPT-76 Service Battle Rifle",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 140,
+  "auto": true,
+  "range": 55,
+  "min_damage": 26,
+  "max_damage": 38,
+  "spread": 5.5,
+  "mag_size": 20,
+  "ammo_type": "7.62x51mm",
+  "reload_time": 2500
+}

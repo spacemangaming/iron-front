@@ -1,0 +1,18 @@
+{
+  "display_name": "Stahl Ka-52 Alligator Attack Rotorcraft",
+  "speed": 14,
+  "turn_rate": 27,
+  "hp": 270,
+  "seats": [
+    "driver",
+    "gunner"
+  ],
+  "mounted_weapon_id": "ostmark_30mm_autocannon",
+  "weapon_seat": "gunner",
+  "turreted": true,
+  "terrain": "air",
+  "fixed_wing": false,
+  "min_altitude": 4,
+  "max_altitude": 50,
+  "climb_rate": 8
+}

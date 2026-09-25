@@ -1,0 +1,10 @@
+{
+  "display_name": "Voss Polaris ATV Quadbike",
+  "speed": 15,
+  "turn_rate": 32,
+  "hp": 90,
+  "seats": [
+    "driver",
+    "passenger"
+  ]
+}

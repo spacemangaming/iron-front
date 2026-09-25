@@ -1,0 +1,16 @@
+{
+  "display_name": "Roskam RHIB Fast Assault Boat",
+  "speed": 11,
+  "turn_rate": 28,
+  "hp": 160,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger",
+    "passenger"
+  ],
+  "mounted_weapon_id": "roskam_m2hb",
+  "weapon_seat": "gunner",
+  "turreted": true,
+  "terrain": "water"
+}

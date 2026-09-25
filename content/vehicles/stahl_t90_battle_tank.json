@@ -1,0 +1,13 @@
+{
+  "display_name": "Stahl T-90 Main Battle Tank",
+  "speed": 6.5,
+  "turn_rate": 13,
+  "hp": 480,
+  "seats": [
+    "driver",
+    "gunner"
+  ],
+  "mounted_weapon_id": "stahl_abrams_120mm_cannon",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

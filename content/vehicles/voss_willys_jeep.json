@@ -1,0 +1,14 @@
+{
+  "display_name": "Voss Willys Utility Recon",
+  "speed": 12,
+  "turn_rate": 26,
+  "hp": 130,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger"
+  ],
+  "mounted_weapon_id": "roskam_m240",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

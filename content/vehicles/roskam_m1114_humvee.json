@@ -1,0 +1,15 @@
+{
+  "display_name": "Roskam M1114 Armored Humvee",
+  "speed": 11,
+  "turn_rate": 22,
+  "hp": 190,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger",
+    "passenger"
+  ],
+  "mounted_weapon_id": "roskam_m2hb",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

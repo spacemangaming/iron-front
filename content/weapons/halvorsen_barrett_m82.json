@@ -1,0 +1,15 @@
+{
+  "display_name": "Halvorsen Barrett M82 .50 Anti-Materiel Rifle",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 800,
+  "auto": false,
+  "range": 110,
+  "min_damage": 85,
+  "max_damage": 145,
+  "spread": 0.8,
+  "mag_size": 5,
+  "ammo_type": ".50",
+  "reload_time": 3800
+}

@@ -49,5 +49,405 @@
     "destroyed": [
       "motorexplode.ogg"
     ]
+  },
+  "stahl_panzer_iv": {
+    "engine": [
+      "panzeriv_bf02_vehicles_idle_loop_02_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "stahl_tiger_heavy_tank": {
+    "engine": [
+      "tiger_bf02_vehicles_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "roskam_m4_sherman": {
+    "engine": [
+      "m4sherman_bf02_vehicles_idle_eng_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "roskam_m10_wolverine": {
+    "engine": [
+      "m10_wolverine_bf02_vehicles_engine_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "stahl_t90_battle_tank": {
+    "engine": [
+      "t90_bf02_vehicles_idle_exh_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "ostmark_t14_armata": {
+    "engine": [
+      "t14armata_bf01_vehicles_exhaust_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "stahl_tunguska_aa": {
+    "engine": [
+      "tunguska_bf02_vehicles_idle_exhaust_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "roskam_m3a3_bradley": {
+    "engine": [
+      "m3a3bradley_bf02_vehicles_idle_eng_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "stahl_bmp2_ifv": {
+    "engine": [
+      "bmp_2_bf02_vehicles_engine_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "kovar_jaguar_ebrc": {
+    "engine": [
+      "jaguarebrc_bf01_vehicles_turret_traverse_fast_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "roskam_bolte_light_tank": {
+    "engine": [
+      "bolte_bf01_vehicles_engine_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "voss_willys_jeep": {
+    "engine": [
+      "willysjeep_bf02_vehicles_engine_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "roskam_m1114_humvee": {
+    "engine": [
+      "m1114_bf02_vehicles_engine_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "stahl_kubelwagen": {
+    "engine": [
+      "kubelwagen_bf02_vehicles_engine_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "roskam_halftrack_m3": {
+    "engine": [
+      "halftrack_m3_bf02_vehicles_engine_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "stahl_hanomag_halftrack": {
+    "engine": [
+      "halftrack_hanomag_bf02_vehicles_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "voss_polaris_quadbike": {
+    "engine": [
+      "quadbike_polaris_bf01_vehicles_engine_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "voss_vdv_buggy": {
+    "engine": [
+      "vdvbuggy_bf02_vehicles_engine_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "draeger_hdt_storm": {
+    "engine": [
+      "hdtstorm_bf01_vehicles_idle_exh_loop_02_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "falken_growler_itv": {
+    "engine": [
+      "growleritv_bf02_vehicles_idle_exh_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "falken_pickup_technical": {
+    "engine": [
+      "pickuptruck_bf01_vehicles_engine_idle_loop_04_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "kovar_gaz_vodnik": {
+    "engine": [
+      "gaz_vodnik_bf02_vehicles_exhaust_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "falken_military_bus": {
+    "engine": [
+      "bus_engine.ogg"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "voss_tuktuk_courier": {
+    "engine": [
+      "tuktuk_bf01_vehicles_engine_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "kovar_eod_bot": {
+    "engine": [
+      "eodbot_bf02_vehicles_idle_wave_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "kovar_dronedog_ugv": {
+    "engine": [
+      "dronedog_bf01_gadgets_engineactive_loop_01.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "roskam_rhib_assault_boat": {
+    "engine": [
+      "rhib_bf01_vehicles_water_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "roskam_christy_hovercraft": {
+    "engine": [
+      "christy_hovercraft_bf01_vehicles_engine_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "stahl_fnss_amphibious": {
+    "engine": [
+      "fnss_zaha_bf01_vehicles_engine_idle_loop_08_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "roskam_heavy_river_gunboat": {
+    "engine": [
+      "rhib_bf01_vehicles_water_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "kovar_infiltrator_dinghy": {
+    "engine": [
+      "rhib_bf01_vehicles_water_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "voss_ah6_littlebird": {
+    "engine": [
+      "ah6ilittlebird_bf01_vehicles_rotor_main_swish_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "ostmark_ah64_apache": {
+    "engine": [
+      "apache_bf01_vehicles_cockpit_loop_02_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "stahl_ka52_alligator": {
+    "engine": [
+      "ka52_alligator_bf01_vehicles_distant_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "stahl_mi24_hind": {
+    "engine": [
+      "mi24_bf01_vehicles_rotor_main_loop_03_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "stahl_mi28_havoc": {
+    "engine": [
+      "mi28_havoc_bf02_vehicles_cockpit_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "roskam_uh60_blackhawk": {
+    "engine": [
+      "uh60_bf02_vehicles_rotor_main_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "kovar_z11w_light_heli": {
+    "engine": [
+      "z_11w_bf02_vehicles_rotor_distant_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "ostmark_f35_lightning": {
+    "engine": [
+      "f35_lightning_ii_bf01_vehicles_engine_tone_0_6_loop_01.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "ostmark_fa18_hornet": {
+    "engine": [
+      "fa18hornet_bf02_vehicles_engine_tone_1_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "stahl_su57_felon": {
+    "engine": [
+      "su57_bf01_vehicles_engine_turbine_tone_0_3_loop_01.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "stahl_su35_flanker": {
+    "engine": [
+      "su358me_bf02_vehicles_su35bme_engine_tone_1_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "roskam_b17_flying_fortress": {
+    "engine": [
+      "b_17bomber_bf02_vehicles_engine_idle_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "stahl_bf109_fighter": {
+    "engine": [
+      "bf_109_bf02_vehicles_distant_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "roskam_spitfire_fighter": {
+    "engine": [
+      "spitfire_bf02_vehicles_distant_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "stahl_stuka_dive_bomber": {
+    "engine": [
+      "stuka_bf02_vehicles_engine_low_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "ostmark_condor_gunship": {
+    "engine": [
+      "condor_bf01_vehicles_pulse_distant_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "kovar_recon_drone": {
+    "engine": [
+      "recondrone_bf01_gadgets_enginenoisebuzz_loop_01.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "ostmark_uav_strike_drone": {
+    "engine": [
+      "uav_bf02_vehicles_interior_loop_01_0.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
+  },
+  "kovar_mav_scout_drone": {
+    "engine": [
+      "mav_bf01_gadgets_enginedistant_loop_01.wav"
+    ],
+    "destroyed": [
+      "motorexplode.ogg"
+    ]
   }
 }

@@ -1,0 +1,14 @@
+{
+  "display_name": "Draeger HDT Storm Raider",
+  "speed": 13,
+  "turn_rate": 28,
+  "hp": 160,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger"
+  ],
+  "mounted_weapon_id": "draeger_vehicle_rocket_pod",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

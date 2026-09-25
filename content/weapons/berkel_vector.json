@@ -1,0 +1,15 @@
+{
+  "display_name": "Berkel Vector High-Speed SMG",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 68,
+  "auto": true,
+  "range": 32,
+  "min_damage": 13,
+  "max_damage": 19,
+  "spread": 6.8,
+  "mag_size": 30,
+  "ammo_type": "9mm",
+  "reload_time": 1850
+}

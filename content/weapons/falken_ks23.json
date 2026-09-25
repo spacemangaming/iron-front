@@ -1,0 +1,15 @@
+{
+  "display_name": "Falken KS-23 Heavy Bore Shotgun",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 1100,
+  "auto": false,
+  "range": 26,
+  "min_damage": 75,
+  "max_damage": 150,
+  "spread": 10.0,
+  "mag_size": 4,
+  "ammo_type": "12 gauge",
+  "reload_time": 3400
+}

@@ -1,0 +1,18 @@
+{
+  "display_name": "Draeger S-Mine Bouncing Betty",
+  "category": "deployable",
+  "behavior": "deployable",
+  "bullet": false,
+  "fire_interval": 1800,
+  "auto": false,
+  "range": 1,
+  "min_damage": 50,
+  "max_damage": 140,
+  "spread": 0,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null,
+  "arm_time": 1200,
+  "trigger_radius": 3.5,
+  "blast_radius": 8
+}

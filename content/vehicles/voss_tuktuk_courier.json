@@ -1,0 +1,10 @@
+{
+  "display_name": "Voss Armored Tuk-Tuk Courier",
+  "speed": 11,
+  "turn_rate": 34,
+  "hp": 80,
+  "seats": [
+    "driver",
+    "passenger"
+  ]
+}

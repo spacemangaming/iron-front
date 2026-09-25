@@ -1,0 +1,14 @@
+{
+  "display_name": "Kovar Micro Recon Drone",
+  "speed": 14,
+  "turn_rate": 35,
+  "hp": 50,
+  "seats": [
+    "driver"
+  ],
+  "terrain": "air",
+  "fixed_wing": false,
+  "min_altitude": 2,
+  "max_altitude": 30,
+  "climb_rate": 6
+}

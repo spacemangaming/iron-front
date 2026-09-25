@@ -1,0 +1,16 @@
+{
+  "display_name": "Stahl Hanomag Armored Halftrack",
+  "speed": 8,
+  "turn_rate": 17,
+  "hp": 260,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger",
+    "passenger",
+    "passenger"
+  ],
+  "mounted_weapon_id": "roskam_m240",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

@@ -1,0 +1,15 @@
+{
+  "display_name": "Falken Ithaca 37 Trench Shotgun",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 850,
+  "auto": false,
+  "range": 22,
+  "min_damage": 55,
+  "max_damage": 115,
+  "spread": 12.0,
+  "mag_size": 6,
+  "ammo_type": "12 gauge",
+  "reload_time": 3000
+}

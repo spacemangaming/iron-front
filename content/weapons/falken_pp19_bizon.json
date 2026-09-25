@@ -1,0 +1,15 @@
+{
+  "display_name": "Falken PP-19 Bizon Helical SMG",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 98,
+  "auto": true,
+  "range": 34,
+  "min_damage": 14,
+  "max_damage": 21,
+  "spread": 6.5,
+  "mag_size": 64,
+  "ammo_type": "9mm",
+  "reload_time": 2800
+}

@@ -1,0 +1,15 @@
+{
+  "display_name": "Roskam SPAS-12 Combat Shotgun",
+  "category": "primary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 450,
+  "auto": false,
+  "range": 25,
+  "min_damage": 45,
+  "max_damage": 95,
+  "spread": 11.0,
+  "mag_size": 8,
+  "ammo_type": "12 gauge",
+  "reload_time": 3300
+}

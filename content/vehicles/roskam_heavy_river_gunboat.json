@@ -1,0 +1,15 @@
+{
+  "display_name": "Roskam Armored Riverine Gunboat",
+  "speed": 8,
+  "turn_rate": 20,
+  "hp": 320,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger"
+  ],
+  "mounted_weapon_id": "stahl_flak88_cannon",
+  "weapon_seat": "gunner",
+  "turreted": true,
+  "terrain": "water"
+}

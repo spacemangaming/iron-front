@@ -1,0 +1,15 @@
+{
+  "display_name": "Grenner Desert Eagle .50 Heavy Pistol",
+  "category": "secondary",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 350,
+  "auto": false,
+  "range": 35,
+  "min_damage": 40,
+  "max_damage": 62,
+  "spread": 3.8,
+  "mag_size": 7,
+  "ammo_type": ".50",
+  "reload_time": 2100
+}

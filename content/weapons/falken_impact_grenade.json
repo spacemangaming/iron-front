@@ -1,0 +1,18 @@
+{
+  "display_name": "Falken Quick-Detonation Impact Grenade",
+  "category": "throwable",
+  "behavior": "explosive",
+  "bullet": false,
+  "fire_interval": 1100,
+  "auto": false,
+  "range": 22,
+  "min_damage": 35,
+  "max_damage": 110,
+  "spread": 0,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null,
+  "projectile_speed": 22,
+  "blast_radius": 7,
+  "fuse_time": 600
+}

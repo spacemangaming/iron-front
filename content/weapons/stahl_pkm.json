@@ -1,0 +1,15 @@
+{
+  "display_name": "Stahl PKM General Purpose Machine Gun",
+  "category": "heavy",
+  "behavior": "hitscan",
+  "bullet": true,
+  "fire_interval": 108,
+  "auto": true,
+  "range": 64,
+  "min_damage": 27,
+  "max_damage": 40,
+  "spread": 6.4,
+  "mag_size": 100,
+  "ammo_type": "7.62x54mmR",
+  "reload_time": 5000
+}

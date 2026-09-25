@@ -1,0 +1,11 @@
+{
+  "display_name": "Stahl K\u00fcbelwagen Scout",
+  "speed": 13,
+  "turn_rate": 28,
+  "hp": 120,
+  "seats": [
+    "driver",
+    "passenger",
+    "passenger"
+  ]
+}

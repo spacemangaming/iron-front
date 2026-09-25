@@ -1,0 +1,13 @@
+{
+  "display_name": "Voss VDV Airborne Combat Buggy",
+  "speed": 14,
+  "turn_rate": 30,
+  "hp": 140,
+  "seats": [
+    "driver",
+    "gunner"
+  ],
+  "mounted_weapon_id": "roskam_m240",
+  "weapon_seat": "gunner",
+  "turreted": true
+}

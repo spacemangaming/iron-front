@@ -1,0 +1,21 @@
+{
+  "display_name": "Roskam UH-60 Tactical Transport Heli",
+  "speed": 13,
+  "turn_rate": 24,
+  "hp": 320,
+  "seats": [
+    "driver",
+    "gunner",
+    "passenger",
+    "passenger",
+    "passenger"
+  ],
+  "mounted_weapon_id": "roskam_m240",
+  "weapon_seat": "gunner",
+  "turreted": true,
+  "terrain": "air",
+  "fixed_wing": false,
+  "min_altitude": 4,
+  "max_altitude": 45,
+  "climb_rate": 6.5
+}

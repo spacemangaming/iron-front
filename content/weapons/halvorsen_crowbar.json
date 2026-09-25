@@ -1,0 +1,15 @@
+{
+  "display_name": "Halvorsen Heavy Steel Breaching Crowbar",
+  "category": "melee",
+  "behavior": "melee",
+  "bullet": false,
+  "fire_interval": 800,
+  "auto": false,
+  "range": 2.6,
+  "min_damage": 52,
+  "max_damage": 82,
+  "spread": 28,
+  "mag_size": null,
+  "ammo_type": null,
+  "reload_time": null
+}
