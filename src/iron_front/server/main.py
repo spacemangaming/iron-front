@@ -2217,6 +2217,34 @@ class Server:
         for connected in list(self.clients):
             await self._send_announce(connected, Announce(kind="staff", text=text))
 
+    async def broadcast_restart(
+        self,
+        version: str = "",
+        text: str = "",
+        update_url: str = "",
+        restart_client: bool = True,
+    ) -> None:
+        """Send a server restart announce packet to all connected clients.
+        Triggers client-side automatic updater upon client relaunch."""
+        if not text:
+            v_str = f" to version {version}" if version else ""
+            text = f"The server is restarting for an update{v_str}. Your client will now update and restart."
+        announce = Announce(
+            kind="server_restart",
+            text=text,
+            priority="critical",
+            data={"version": version, "update_url": update_url, "restart_client": restart_client},
+        )
+        for connected in list(self.clients):
+            await self._send_announce(connected, announce)
+
+    def schedule_restart(self, delay: float = 2.0) -> None:
+        """Schedule a process re-exec after a delay to flush pending network packets."""
+        from iron_front.common.release import relaunch_process
+
+        loop = asyncio.get_event_loop()
+        loop.call_later(delay, relaunch_process)
+
     async def _staff_serverupdate(self, entity_id: int, intent: Intent) -> None:
         """Owner-triggered server update (6.3). The flow itself is
         fail-closed (a bad manifest keeps the current build serving);

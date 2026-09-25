@@ -981,6 +981,13 @@ class GameSession:
             # closes it -- a menu with nothing to select is a trap.
             self.chat_mode = ChatMode.NONE
             self._speak(announce.text, Priority.NORMAL)
+        elif announce.kind == "server_restart":
+            self._speak(announce.text, Priority.COMBAT)
+            if announce.data.get("restart_client", True):
+                self._running = False
+                from iron_front.common.release import relaunch_process
+
+                relaunch_process()
         elif announce.kind in (
             "auth_error",
             "online_players",

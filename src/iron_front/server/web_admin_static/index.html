@@ -2,25 +2,31 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Iron Front Content Admin</title>
+<title>Iron Front Admin Panel</title>
 <style>
   body { font-family: system-ui, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; color: #111; }
   h1 { font-size: 1.3rem; }
   fieldset { border: 1px solid #999; border-radius: 6px; margin-bottom: 1rem; }
   label { display: block; margin-top: 0.5rem; font-weight: bold; }
-  input[type=text], input[type=password], select, textarea {
+  input[type=text], input[type=password], input[type=number], input[type=file], select, textarea {
     width: 100%; box-sizing: border-box; font-family: inherit; font-size: 1rem;
     padding: 0.3rem; margin-top: 0.2rem;
   }
-  textarea { font-family: ui-monospace, monospace; min-height: 320px; }
-  button { margin-top: 0.75rem; margin-right: 0.5rem; padding: 0.4rem 0.9rem; font-size: 1rem; }
-  #errors { color: #b00020; white-space: pre-wrap; }
-  #report { white-space: pre-wrap; background: #f4f4f4; padding: 0.5rem; border-radius: 4px; }
+  textarea { font-family: ui-monospace, monospace; min-height: 240px; }
+  button { margin-top: 0.75rem; margin-right: 0.5rem; padding: 0.4rem 0.9rem; font-size: 1rem; cursor: pointer; }
+  .tab-btn { background: #eee; border: 1px solid #ccc; border-radius: 4px; padding: 0.5rem 1rem; }
+  .tab-btn.active { background: #0066cc; color: white; border-color: #0055aa; font-weight: bold; }
+  .checkbox-label { display: flex; align-items: center; gap: 0.5rem; font-weight: normal; margin-top: 0.5rem; }
+  .checkbox-label input { width: auto; margin: 0; }
+  .field-row { display: flex; gap: 1rem; }
+  .field-row > div { flex: 1; }
+  #errors { color: #b00020; white-space: pre-wrap; margin-top: 1rem; font-weight: bold; }
+  #report { white-space: pre-wrap; background: #f4f4f4; padding: 0.75rem; border-radius: 4px; margin-top: 1rem; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-<h1>Iron Front Content Admin</h1>
+<h1>Iron Front Administration</h1>
 
 <section id="login-section">
   <form id="login-form">
@@ -35,33 +41,198 @@
   </form>
 </section>
 
-<section id="editor-section" hidden>
+<section id="main-section" hidden>
   <p>Logged in as <strong id="whoami"></strong>. <button type="button" id="logout-button">Log out</button></p>
 
-  <fieldset>
-    <legend>Pick an item</legend>
-    <label for="kind-select">Content type</label>
-    <select id="kind-select">
-      <option value="weapons">Weapon</option>
-      <option value="vehicles">Vehicle</option>
-    </select>
-    <label for="id-select">Existing id</label>
-    <select id="id-select"><option value="">-- select --</option></select>
-    <button type="button" id="load-button">Load</button>
-    <button type="button" id="new-button">New</button>
-  </fieldset>
+  <div role="tablist" style="margin-bottom: 1.5rem; display: flex; gap: 0.5rem;">
+    <button type="button" id="tab-editor-btn" role="tab" aria-selected="true" class="tab-btn active">Content Editor</button>
+    <button type="button" id="tab-updates-btn" role="tab" aria-selected="false" class="tab-btn">Publish Updates (FTP)</button>
+    <button type="button" id="tab-settings-btn" role="tab" aria-selected="false" class="tab-btn">Server &amp; FTP Settings</button>
+  </div>
 
-  <fieldset>
-    <legend>Document</legend>
-    <label for="id-input">Id (lowercase letters, digits, underscores -- this is the filename)</label>
-    <input type="text" id="id-input" pattern="[a-z0-9_]+">
-    <label for="doc-textarea">JSON</label>
-    <textarea id="doc-textarea" spellcheck="false"></textarea>
-    <label for="reason-input">Reason (audit log)</label>
-    <input type="text" id="reason-input" placeholder="why this change">
-    <button type="button" id="preview-button">Validate &amp; preview</button>
-    <button type="button" id="publish-button">Publish</button>
-  </fieldset>
+  <!-- Tab 1: Content Editor -->
+  <div id="tab-editor-view">
+    <fieldset>
+      <legend>Pick an item</legend>
+      <label for="kind-select">Content type</label>
+      <select id="kind-select">
+        <option value="weapons">Weapon</option>
+        <option value="vehicles">Vehicle</option>
+      </select>
+      <label for="id-select">Existing id</label>
+      <select id="id-select"><option value="">-- select --</option></select>
+      <button type="button" id="load-button">Load</button>
+      <button type="button" id="new-button">New</button>
+    </fieldset>
+
+    <fieldset>
+      <legend>Document</legend>
+      <label for="id-input">Id (lowercase letters, digits, underscores -- this is the filename)</label>
+      <input type="text" id="id-input" pattern="[a-z0-9_]+">
+      <label for="doc-textarea">JSON</label>
+      <textarea id="doc-textarea" spellcheck="false"></textarea>
+      <label for="reason-input">Reason (audit log)</label>
+      <input type="text" id="reason-input" placeholder="why this change">
+      <button type="button" id="preview-button">Validate &amp; preview</button>
+      <button type="button" id="publish-button">Publish</button>
+    </fieldset>
+  </div>
+
+  <!-- Tab 2: Publish Updates via FTP -->
+  <div id="tab-updates-view" hidden>
+    <form id="update-form">
+      <fieldset>
+        <legend>Release Information</legend>
+        <label for="update-type">Update Type</label>
+        <select id="update-type">
+          <option value="client">Client Application (zip package)</option>
+          <option value="soundpack">Sound Archive (sounds.dat)</option>
+          <option value="server">Game Server Package (zip package)</option>
+        </select>
+
+        <label for="update-version">Target Version</label>
+        <input type="text" id="update-version" placeholder="e.g. 0.2.0" required>
+
+        <label for="update-file">Update Package File</label>
+        <input type="file" id="update-file" required>
+
+        <label for="update-changelog">Changelog (narrated to players over TTS upon update)</label>
+        <textarea id="update-changelog" style="min-height: 80px;" placeholder="e.g. Added 3 new combined-arms maps, vehicle recoil balancing"></textarea>
+
+        <label for="update-package-url">Public Download URL (optional, defaults to Base URL/filename)</label>
+        <input type="text" id="update-package-url" placeholder="https://updates.ironfront.net/if-0.2.0.zip">
+
+        <label for="update-seed-hex">Signing Seed (optional if saved in Server Settings)</label>
+        <input type="password" id="update-seed-hex" placeholder="64 hex characters (32 bytes Ed25519 seed)">
+      </fieldset>
+
+      <fieldset>
+        <legend>Remote FTP Server (Pre-filled from Settings)</legend>
+        <label for="ftp-host">FTP Host / IP</label>
+        <input type="text" id="ftp-host" placeholder="ftp.updates.ironfront.net" required>
+
+        <div class="field-row">
+          <div style="flex: 1;">
+            <label for="ftp-port">FTP Port</label>
+            <input type="number" id="ftp-port" value="21">
+          </div>
+          <div style="flex: 2;">
+            <label for="ftp-dir">Remote Directory</label>
+            <input type="text" id="ftp-dir" value="/">
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div>
+            <label for="ftp-user">Username</label>
+            <input type="text" id="ftp-user" value="anonymous">
+          </div>
+          <div>
+            <label for="ftp-password">Password</label>
+            <input type="password" id="ftp-password">
+          </div>
+        </div>
+
+        <label class="checkbox-label">
+          <input type="checkbox" id="ftp-tls"> Use FTPS (FTP over TLS)
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Restart &amp; Updater Triggers</legend>
+        <label class="checkbox-label">
+          <input type="checkbox" id="update-restart-clients" checked>
+          <strong>Broadcast restart packet to connected clients (triggers client-side updater &amp; relaunch)</strong>
+        </label>
+
+        <label class="checkbox-label">
+          <input type="checkbox" id="update-restart-server">
+          <strong>Restart game server process (re-exec server binary)</strong>
+        </label>
+
+        <label for="update-reason" style="margin-top: 0.8rem;">Reason (Audit Log)</label>
+        <input type="text" id="update-reason" placeholder="e.g. Scheduled release v0.2.0">
+
+        <button type="submit" id="update-publish-btn" style="background:#0066cc; color:white; font-weight:bold; margin-top:1rem;">
+          Upload &amp; Publish Update via FTP
+        </button>
+      </fieldset>
+    </form>
+  </div>
+
+  <!-- Tab 3: Server & FTP Persistent Settings -->
+  <div id="tab-settings-view" hidden>
+    <form id="settings-form">
+      <fieldset>
+        <legend>Distribution &amp; Update Settings</legend>
+        <label for="setting-update-url">Public Update Base URL</label>
+        <input type="text" id="setting-update-url" placeholder="https://updates.ironfront.net">
+
+        <label for="setting-update-seed">Ed25519 Signing Seed (64 hex characters / 32 bytes)</label>
+        <div style="display:flex; gap:0.5rem; align-items:center;">
+          <input type="password" id="setting-update-seed" placeholder="Keep secret! Used to sign update manifests">
+          <button type="button" id="btn-toggle-seed" style="margin-top:0.2rem; padding:0.3rem 0.6rem;">Show</button>
+          <button type="button" id="btn-generate-seed" style="margin-top:0.2rem; padding:0.3rem 0.6rem; white-space:nowrap;">Generate New</button>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Persistent FTP Credentials</legend>
+        <label for="setting-ftp-host">FTP Host / IP</label>
+        <input type="text" id="setting-ftp-host" placeholder="ftp.updates.ironfront.net">
+
+        <div class="field-row">
+          <div style="flex:1;">
+            <label for="setting-ftp-port">FTP Port</label>
+            <input type="number" id="setting-ftp-port" value="21">
+          </div>
+          <div style="flex:2;">
+            <label for="setting-ftp-dir">Remote Directory</label>
+            <input type="text" id="setting-ftp-dir" value="/">
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div>
+            <label for="setting-ftp-user">Username</label>
+            <input type="text" id="setting-ftp-user" value="anonymous">
+          </div>
+          <div>
+            <label for="setting-ftp-password">Password (Leave blank to keep current)</label>
+            <input type="password" id="setting-ftp-password" placeholder="******">
+          </div>
+        </div>
+
+        <label class="checkbox-label">
+          <input type="checkbox" id="setting-ftp-tls"> Use FTPS (FTP over TLS)
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Staff &amp; Game Server Defaults</legend>
+        <label for="setting-owner-usernames">Owner Usernames (comma-separated, granted full emergency permissions)</label>
+        <input type="text" id="setting-owner-usernames" placeholder="e.g. henry, admin">
+
+        <div class="field-row">
+          <div>
+            <label for="setting-default-map">Default Map</label>
+            <input type="text" id="setting-default-map" value="proving_ground">
+          </div>
+          <div>
+            <label for="setting-default-weapon">Default Weapon</label>
+            <input type="text" id="setting-default-weapon" value="grenner_p9">
+          </div>
+        </div>
+
+        <label for="setting-reason" style="margin-top:0.8rem;">Reason (Audit Log)</label>
+        <input type="text" id="setting-reason" placeholder="e.g. Configured production FTP host">
+
+        <button type="submit" id="btn-save-settings" style="background:#28a745; color:white; font-weight:bold; margin-top:1rem;">
+          Save Persistent Settings (server_config.json)
+        </button>
+      </fieldset>
+    </form>
+  </div>
 
   <div id="errors" role="alert"></div>
   <div id="report"></div>
@@ -70,13 +241,20 @@
 <script>
 const $ = (id) => document.getElementById(id);
 
-async function api(method, path, body) {
-  const resp = await fetch(path, {
+async function api(method, path, body, isFormData = false) {
+  const options = {
     method,
-    headers: body ? { "Content-Type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
     credentials: "same-origin",
-  });
+  };
+  if (body) {
+    if (isFormData) {
+      options.body = body;
+    } else {
+      options.headers = { "Content-Type": "application/json" };
+      options.body = JSON.stringify(body);
+    }
+  }
+  const resp = await fetch(path, options);
   const data = await resp.json().catch(() => ({ ok: false, errors: ["Malformed server response."] }));
   return { status: resp.status, data };
 }
@@ -88,6 +266,115 @@ function showErrors(errors) {
 function showReport(text) {
   $("report").textContent = text || "";
 }
+
+function selectTab(activeTab) {
+  const tabs = [
+    { btn: "tab-editor-btn", view: "tab-editor-view" },
+    { btn: "tab-updates-btn", view: "tab-updates-view" },
+    { btn: "tab-settings-btn", view: "tab-settings-view" },
+  ];
+  for (const t of tabs) {
+    const isAct = t.btn === activeTab;
+    $(t.btn).classList.toggle("active", isAct);
+    $(t.btn).setAttribute("aria-selected", isAct ? "true" : "false");
+    $(t.view).hidden = !isAct;
+  }
+  showErrors([]);
+  showReport("");
+}
+
+$("tab-editor-btn").addEventListener("click", () => selectTab("tab-editor-btn"));
+
+$("tab-updates-btn").addEventListener("click", async () => {
+  selectTab("tab-updates-btn");
+  await loadUpdateConfig();
+});
+
+$("tab-settings-btn").addEventListener("click", async () => {
+  selectTab("tab-settings-btn");
+  await loadSettings();
+});
+
+async function loadUpdateConfig() {
+  const { data } = await api("GET", "/api/updates/config");
+  if (data.ok) {
+    if (data.ftp_host && !$("ftp-host").value) $("ftp-host").value = data.ftp_host;
+    if (data.ftp_port) $("ftp-port").value = data.ftp_port;
+    if (data.ftp_user && !$("ftp-user").value) $("ftp-user").value = data.ftp_user;
+    if (data.ftp_dir && $("ftp-dir").value === "/") $("ftp-dir").value = data.ftp_dir;
+    if (data.ftp_tls) $("ftp-tls").checked = data.ftp_tls;
+    if (data.update_url && !$("update-package-url").value) $("update-package-url").placeholder = data.update_url;
+  }
+}
+
+async function loadSettings() {
+  const { data } = await api("GET", "/api/settings");
+  if (data.ok && data.settings) {
+    const s = data.settings;
+    $("setting-update-url").value = s.update_url || "";
+    $("setting-update-seed").value = s.update_seed || "";
+    $("setting-ftp-host").value = s.ftp_host || "";
+    $("setting-ftp-port").value = s.ftp_port || 21;
+    $("setting-ftp-user").value = s.ftp_user || "anonymous";
+    $("setting-ftp-password").value = "";
+    $("setting-ftp-dir").value = s.ftp_dir || "/";
+    $("setting-ftp-tls").checked = !!s.ftp_tls;
+    $("setting-owner-usernames").value = (s.owner_usernames || []).join(", ");
+    $("setting-default-map").value = s.default_map || "proving_ground";
+    $("setting-default-weapon").value = s.default_weapon || "grenner_p9";
+  }
+}
+
+$("btn-toggle-seed").addEventListener("click", () => {
+  const inp = $("setting-update-seed");
+  if (inp.type === "password") {
+    inp.type = "text";
+    $("btn-toggle-seed").textContent = "Hide";
+  } else {
+    inp.type = "password";
+    $("btn-toggle-seed").textContent = "Show";
+  }
+});
+
+$("btn-generate-seed").addEventListener("click", async () => {
+  const { data } = await api("POST", "/api/settings/generate-seed");
+  if (data.ok && data.seed) {
+    $("setting-update-seed").value = data.seed;
+    $("setting-update-seed").type = "text";
+    $("btn-toggle-seed").textContent = "Hide";
+    showReport("Generated new 32-byte Ed25519 signing seed. Remember to click 'Save Persistent Settings' below!");
+  }
+});
+
+$("settings-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  showErrors([]);
+  showReport("Saving settings...");
+
+  const owners = $("setting-owner-usernames").value.split(",").map(s => s.trim()).filter(Boolean);
+  const payload = {
+    update_url: $("setting-update-url").value.trim(),
+    update_seed: $("setting-update-seed").value.trim(),
+    ftp_host: $("setting-ftp-host").value.trim(),
+    ftp_port: parseInt($("setting-ftp-port").value, 10) || 21,
+    ftp_user: $("setting-ftp-user").value.trim(),
+    ftp_password: $("setting-ftp-password").value,
+    ftp_dir: $("setting-ftp-dir").value.trim() || "/",
+    ftp_tls: $("setting-ftp-tls").checked,
+    owner_usernames: owners,
+    default_map: $("setting-default-map").value.trim() || "proving_ground",
+    default_weapon: $("setting-default-weapon").value.trim() || "grenner_p9",
+    reason: $("setting-reason").value.trim() || "modify server settings",
+  };
+
+  const { data } = await api("POST", "/api/settings", payload);
+  if (!data.ok) {
+    showErrors(data.errors || ["Failed to save settings."]);
+    showReport("");
+    return;
+  }
+  showReport("SUCCESS: Server settings saved and persisted to server_config.json!");
+});
 
 async function refreshIdList() {
   const kind = $("kind-select").value;
@@ -115,13 +402,13 @@ $("login-form").addEventListener("submit", async (event) => {
   }
   $("whoami").textContent = data.username;
   $("login-section").hidden = true;
-  $("editor-section").hidden = false;
+  $("main-section").hidden = false;
   refreshIdList();
 });
 
 $("logout-button").addEventListener("click", async () => {
   await api("POST", "/api/logout");
-  $("editor-section").hidden = true;
+  $("main-section").hidden = true;
   $("login-section").hidden = false;
   $("login-password").value = "";
 });
@@ -189,6 +476,69 @@ $("publish-button").addEventListener("click", async () => {
   }
   showReport(`Published to ${data.saved}`);
   refreshIdList();
+});
+
+// Update Form Submission (FTP Upload & Broadcast Restart)
+$("update-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const fileInput = $("update-file");
+  if (!fileInput.files || fileInput.files.length === 0) {
+    showErrors(["Please select an update package file to upload."]);
+    return;
+  }
+
+  showErrors([]);
+  showReport("Packaging, generating signature, and connecting to FTP server...");
+  $("update-publish-btn").disabled = true;
+
+  const formData = new FormData();
+  formData.append("file", fileInput.files[0]);
+  formData.append("version", $("update-version").value);
+  formData.append("update_type", $("update-type").value);
+  formData.append("changelog", $("update-changelog").value);
+  formData.append("package_url", $("update-package-url").value);
+  formData.append("seed_hex", $("update-seed-hex").value);
+
+  formData.append("ftp_host", $("ftp-host").value);
+  formData.append("ftp_port", $("ftp-port").value);
+  formData.append("ftp_user", $("ftp-user").value);
+  formData.append("ftp_password", $("ftp-password").value);
+  formData.append("ftp_dir", $("ftp-dir").value);
+  formData.append("ftp_tls", $("ftp-tls").checked ? "true" : "false");
+
+  formData.append("restart_clients", $("update-restart-clients").checked ? "true" : "false");
+  formData.append("restart_server", $("update-restart-server").checked ? "true" : "false");
+  formData.append("reason", $("update-reason").value);
+
+  try {
+    const { status, data } = await api("POST", "/api/updates/publish", formData, true);
+    if (!data.ok) {
+      showErrors(data.errors || ["Update publish failed."]);
+      showReport("");
+      return;
+    }
+
+    const res = data.result || {};
+    const reportLines = [
+      `SUCCESS: Published update v${res.version} (${res.update_type})`,
+      `Remote Package: ${res.remote_filename}`,
+      `Manifest: ${res.manifest_name}`,
+      `Signature: ${res.sig_name}`,
+      `Uploaded to FTP: ${(res.uploaded_files || []).join(", ")}`,
+      `Public URL: ${res.package_url}`,
+    ];
+    if ($("update-restart-clients").checked) {
+      reportLines.push("Notice: Sent server restart packet to all connected clients.");
+    }
+    if ($("update-restart-server").checked) {
+      reportLines.push("Notice: Server process scheduled to restart in 2 seconds.");
+    }
+    showReport(reportLines.join("\n"));
+  } catch (err) {
+    showErrors(["Network error during upload: " + err.message]);
+  } finally {
+    $("update-publish-btn").disabled = false;
+  }
 });
 </script>
 </body>

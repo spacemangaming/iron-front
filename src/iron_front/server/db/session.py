@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 DATABASE_URL = os.environ.get(
     "IRON_FRONT_DATABASE_URL", "postgresql+asyncpg://iron_front:iron_front@localhost:5432/iron_front"
 )
+DB_TIMEOUT = float(os.environ.get("IRON_FRONT_DB_TIMEOUT", "0.5"))
 
-engine = create_async_engine(DATABASE_URL)
+engine = create_async_engine(DATABASE_URL, connect_args={"timeout": DB_TIMEOUT})
 async_session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+

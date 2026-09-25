@@ -21,9 +21,11 @@ an operator's deliberate choice, not the default.
 """
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import logging
+import os
 import re
 import secrets
 import time
@@ -35,6 +37,12 @@ from typing import TYPE_CHECKING
 from aiohttp import web
 
 from iron_front.common.data_editor import test_drive_report, test_fire_report
+from iron_front.server.config import (
+    ServerConfig,
+    generate_new_signing_seed,
+    load_server_config,
+    save_server_config,
+)
 from iron_front.server.content.loader import (
     ContentError,
     ContentRegistry,
@@ -44,6 +52,7 @@ from iron_front.server.content.loader import (
 from iron_front.server.db.repo.players import PlayerRepo
 from iron_front.server.db.repo.staff import StaffRepo
 from iron_front.server.db.session import async_session
+from iron_front.server.ftp_publisher import FtpConfig, package_and_publish_update
 from iron_front.server.staff import StaffProfile, effective_permissions
 
 if TYPE_CHECKING:
@@ -74,12 +83,15 @@ async def _resolve_staff_profile(
     connection-shaped (writes `self.staff[entity_id]`) and there's no
     game entity for an HTTP session. Imports OWNER_USERNAMES lazily to
     avoid a module cycle (main.py imports this module to wire the
-    admin server in)."""
+    admin server in). Also checks owner_usernames in server_config.json."""
     from iron_front.server.main import OWNER_USERNAMES
+
+    cfg = load_server_config()
+    all_owners = OWNER_USERNAMES | set(cfg.owner_usernames)
 
     profile = StaffProfile(player_id=str(player_id))
     roles = server.content.roles
-    if username in OWNER_USERNAMES and "owner" in roles.roles:
+    if username in all_owners and "owner" in roles.roles:
         role = roles.roles["owner"]
         profile.role_id, profile.role_name, profile.level = role.id, role.name, role.level
         profile.permissions = effective_permissions(role, set(), set())
@@ -331,6 +343,161 @@ def create_web_admin_app(server: Server) -> web.Application:
         server.content = fresh
         return web.json_response({"ok": True, "vehicle_id": vehicle_id, "saved": str(target)})
 
+    # -- updates & publishing -----------------------------------------
+
+    async def get_update_config(_request: web.Request) -> web.Response:
+        return web.json_response({
+            "ok": True,
+            "update_url": os.environ.get("IRON_FRONT_UPDATE_URL", ""),
+            "ftp_host": os.environ.get("IRON_FRONT_FTP_HOST", ""),
+            "ftp_port": int(os.environ.get("IRON_FRONT_FTP_PORT", "21") or 21),
+            "ftp_user": os.environ.get("IRON_FRONT_FTP_USER", "anonymous"),
+            "ftp_dir": os.environ.get("IRON_FRONT_FTP_DIR", "/"),
+            "ftp_tls": os.environ.get("IRON_FRONT_FTP_TLS", "").strip().lower() in ("1", "true", "yes"),
+            "has_seed": bool(os.environ.get("IRON_FRONT_UPDATE_SEED", "").strip()),
+            "has_ftp_pass": bool(os.environ.get("IRON_FRONT_FTP_PASS", "").strip()),
+        })
+
+    async def publish_update(request: web.Request) -> web.Response:
+        session: _Session = request[SESSION_KEY]
+        profile = await _resolve_staff_profile(server, session.player_id, session.username)
+        if not (profile.has("content_publish") or profile.has("server_update")):
+            return web.json_response(
+                {"ok": False, "errors": ["You do not have permission to publish updates."]},
+                status=403,
+            )
+
+        post = await request.post()
+        file_field = post.get("file")
+        if file_field is None:
+            return web.json_response({"ok": False, "errors": ["No update file uploaded."]}, status=400)
+
+        filename = "update.zip"
+        if hasattr(file_field, "filename") and file_field.filename:
+            filename = file_field.filename
+        if hasattr(file_field, "file"):
+            file_bytes = file_field.file.read()
+        elif isinstance(file_field, (bytes, bytearray)):
+            file_bytes = bytes(file_field)
+        else:
+            return web.json_response({"ok": False, "errors": ["Invalid file payload."]}, status=400)
+
+        if not file_bytes:
+            return web.json_response({"ok": False, "errors": ["Uploaded file is empty."]}, status=400)
+
+        version = str(post.get("version", "")).strip()
+        if not version:
+            return web.json_response({"ok": False, "errors": ["Target version is required."]}, status=400)
+
+        update_type = str(post.get("update_type", "client")).strip().lower()
+        changelog = str(post.get("changelog", "")).strip()
+        package_url = str(post.get("package_url", "")).strip()
+        base_url = str(post.get("base_url", "")).strip()
+        seed_hex = str(post.get("seed_hex", "")).strip()
+        reason = str(post.get("reason", "")).strip() or f"publish {update_type} update {version}"
+
+        restart_clients = str(post.get("restart_clients", "true")).lower() in ("1", "true", "yes", "on")
+        restart_server = str(post.get("restart_server", "false")).lower() in ("1", "true", "yes", "on")
+
+        ftp_host = str(post.get("ftp_host", "")).strip() or os.environ.get("IRON_FRONT_FTP_HOST", "").strip()
+        if not ftp_host:
+            return web.json_response({"ok": False, "errors": ["FTP host is required."]}, status=400)
+
+        ftp_port = int(str(post.get("ftp_port", "")).strip() or os.environ.get("IRON_FRONT_FTP_PORT", "21") or 21)
+        ftp_user = str(post.get("ftp_user", "")).strip() or os.environ.get("IRON_FRONT_FTP_USER", "anonymous").strip() or "anonymous"
+        ftp_pass = str(post.get("ftp_password", "")).strip() or os.environ.get("IRON_FRONT_FTP_PASS", "").strip()
+        ftp_dir = str(post.get("ftp_dir", "")).strip() or os.environ.get("IRON_FRONT_FTP_DIR", "/").strip() or "/"
+        ftp_tls = str(post.get("ftp_tls", "")).lower() in ("1", "true", "yes", "on") or os.environ.get("IRON_FRONT_FTP_TLS", "").lower() in ("1", "true", "yes")
+
+        ftp_config = FtpConfig(
+            host=ftp_host,
+            port=ftp_port,
+            user=ftp_user,
+            password=ftp_pass,
+            remote_dir=ftp_dir,
+            use_tls=ftp_tls,
+        )
+
+        if not await _audit(session.player_id, f"publish update {version} ({update_type})", reason):
+            return web.json_response(
+                {"ok": False, "errors": ["Staff audit failed; publish refused."]}, status=503
+            )
+
+        try:
+            result = await asyncio.to_thread(
+                package_and_publish_update,
+                file_bytes=file_bytes,
+                filename=filename,
+                version=version,
+                update_type=update_type,
+                changelog=changelog,
+                package_url=package_url,
+                base_url=base_url,
+                seed_hex=seed_hex,
+                ftp_config=ftp_config,
+            )
+        except Exception as exc:
+            log.exception("ftp update publish failed")
+            return web.json_response(
+                {"ok": False, "errors": [f"Update publish failed: {exc}"]}, status=400
+            )
+
+        # Broadcast restart announcement packet to all connected clients so they trigger updaters
+        if restart_clients:
+            await server.broadcast_restart(
+                version=version,
+                update_url=result.get("package_url", ""),
+                restart_client=True,
+            )
+
+        # Schedule server process restart if requested
+        if restart_server:
+            server.schedule_restart(delay=2.0)
+
+        return web.json_response({"ok": True, "result": result})
+
+    # -- settings management ------------------------------------------
+
+    async def get_settings(_request: web.Request) -> web.Response:
+        cfg = load_server_config()
+        return web.json_response({"ok": True, "settings": cfg.to_dict(redact_secrets=False)})
+
+    async def save_settings(request: web.Request) -> web.Response:
+        session: _Session = request[SESSION_KEY]
+        profile = await _resolve_staff_profile(server, session.player_id, session.username)
+        if not (profile.has("roles_manage") or profile.has("content_publish") or profile.level >= 100):
+            return web.json_response(
+                {"ok": False, "errors": ["You do not have permission to manage server settings."]},
+                status=403,
+            )
+
+        body = await request.json()
+        if not isinstance(body, dict):
+            return web.json_response({"ok": False, "errors": ["Invalid settings body."]}, status=400)
+
+        current = load_server_config()
+        data = dict(body)
+
+        # Preserve secret values if left blank or masked in UI
+        if data.get("ftp_password") in ("", "******") and current.ftp_password:
+            data["ftp_password"] = current.ftp_password
+        if not data.get("update_seed") or str(data.get("update_seed", "")).startswith("***"):
+            data["update_seed"] = current.update_seed
+
+        new_cfg = ServerConfig.from_dict(data)
+
+        reason = str(body.get("reason", "")).strip() or "modify server settings"
+        if not await _audit(session.player_id, "modify server settings", reason):
+            return web.json_response(
+                {"ok": False, "errors": ["Staff audit failed; settings not saved."]}, status=503
+            )
+
+        save_server_config(new_cfg)
+        return web.json_response({"ok": True, "saved": True, "settings": new_cfg.to_dict(redact_secrets=False)})
+
+    async def api_generate_seed(_request: web.Request) -> web.Response:
+        return web.json_response({"ok": True, "seed": generate_new_signing_seed()})
+
     app.router.add_get("/", index)
     app.router.add_post("/api/login", login)
     app.router.add_post("/api/logout", logout)
@@ -342,4 +509,9 @@ def create_web_admin_app(server: Server) -> web.Application:
     app.router.add_get("/api/vehicles/{vehicle_id}", get_vehicle)
     app.router.add_post("/api/vehicles/{vehicle_id}", publish_vehicle)
     app.router.add_post("/api/vehicles/{vehicle_id}/preview", preview_vehicle)
+    app.router.add_get("/api/updates/config", get_update_config)
+    app.router.add_post("/api/updates/publish", publish_update)
+    app.router.add_get("/api/settings", get_settings)
+    app.router.add_post("/api/settings", save_settings)
+    app.router.add_post("/api/settings/generate-seed", api_generate_seed)
     return app

@@ -239,3 +239,53 @@ async def test_preview_vehicle_includes_mounted_weapon_report(server, client, db
     data = await resp.json()
     assert "Test drive" in data["report"]
     assert "Test fire" in data["report"]  # the mounted weapon's own report, appended
+
+
+async def test_get_update_config(server, client, db_session, monkeypatch):
+    monkeypatch.setenv("IRON_FRONT_FTP_HOST", "ftp.example.com")
+    monkeypatch.setenv("IRON_FRONT_UPDATE_URL", "https://updates.example.com")
+    client = await _logged_in_client(server, client, db_session)
+    resp = await client.get("/api/updates/config")
+    assert resp.status == 200
+    data = await resp.json()
+    assert data["ok"] is True
+    assert data["ftp_host"] == "ftp.example.com"
+    assert data["update_url"] == "https://updates.example.com"
+
+
+async def test_publish_update_flow(server, client, db_session):
+    from unittest.mock import AsyncMock, patch
+    from aiohttp import FormData
+
+    client = await _logged_in_client(server, client, db_session)
+
+    server.broadcast_restart = AsyncMock()
+
+    form = FormData()
+    form.add_field("file", b"dummy-zip-bytes", filename="if-0.2.0.zip", content_type="application/zip")
+    form.add_field("version", "0.2.0")
+    form.add_field("update_type", "client")
+    form.add_field("changelog", "Added updates through web panel")
+    form.add_field("ftp_host", "ftp.example.com")
+    form.add_field("restart_clients", "true")
+
+    mock_result = {
+        "ok": True,
+        "version": "0.2.0",
+        "update_type": "client",
+        "uploaded_files": ["if-0.2.0.zip", "manifest.json", "manifest.json.sig"],
+        "package_url": "https://updates.example.com/if-0.2.0.zip",
+    }
+
+    with patch("iron_front.server.web_admin.package_and_publish_update", return_value=mock_result):
+        resp = await client.post("/api/updates/publish", data=form)
+        assert resp.status == 200
+        data = await resp.json()
+        assert data["ok"] is True
+        assert data["result"]["version"] == "0.2.0"
+        server.broadcast_restart.assert_awaited_once_with(
+            version="0.2.0",
+            update_url="https://updates.example.com/if-0.2.0.zip",
+            restart_client=True,
+        )
+

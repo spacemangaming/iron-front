@@ -5,7 +5,7 @@ exercised here (same as Server.run()); verified by hand instead.
 """
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pygame
 import pytest
@@ -1705,3 +1705,19 @@ def test_chat_settings_escape_closes(session):
     session.handle_keydown(pygame.K_F9)
     session.handle_keydown(pygame.K_ESCAPE)
     assert session.chat_mode is ChatMode.NONE
+
+
+def test_server_restart_announce_triggers_relaunch(session):
+    with patch("iron_front.common.release.relaunch_process") as mock_relaunch:
+        session.process_message(
+            Announce(
+                kind="server_restart",
+                text="Server restarting for update.",
+                priority="critical",
+                data={"restart_client": True, "version": "1.0.0"},
+            )
+        )
+        assert session._running is False
+        mock_relaunch.assert_called_once()
+        assert "Server restarting" in session.speech.output.call_args[0][0]
+
