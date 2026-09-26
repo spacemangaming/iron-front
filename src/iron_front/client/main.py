@@ -25,6 +25,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=f"{GAME_NAME} client")
     parser.add_argument("--host", default=NET_ADDRESS)
     parser.add_argument("--port", type=int, default=NET_PORT)
+    parser.add_argument(
+        "--no-auto-login",
+        action="store_true",
+        help="Skip auto-login and open main menu directly",
+    )
     args = parser.parse_args()
 
     _maybe_update()
@@ -32,7 +37,12 @@ def main() -> None:
 
     from iron_front.client.ui.shell import main as shell_main
 
-    shell_main(args.host, args.port, game_name=GAME_NAME)
+    shell_main(
+        args.host,
+        args.port,
+        game_name=GAME_NAME,
+        allow_auto_login=not args.no_auto_login,
+    )
 
 
 def _attribution_splash() -> None:

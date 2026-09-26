@@ -1755,8 +1755,13 @@ class GameSession:
             except Exception:
                 log.exception("visual HUD unavailable; continuing without it")
 
+        from iron_front.client.config import ClientConfig, resolve_output_device_driver_id
+
+        client_cfg = ClientConfig.load()
+        driver_id = resolve_output_device_driver_id(client_cfg)
+
         self.engine = AudioEngine()
-        self.engine.init()
+        self.engine.init(driver_id=driver_id)
         self.pool = SoundPool(self.engine)
 
         # The sealed library (Phase 2.7), when configured -- file I/O is

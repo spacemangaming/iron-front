@@ -63,3 +63,18 @@ def test_vehicle_category_rolls_off_far_beyond_movement():
     rolloff = DEFAULT_ROLLOFF
     assert rolloff[SoundCategory.VEHICLE].max_distance > rolloff[SoundCategory.COMBAT].max_distance
     assert rolloff[SoundCategory.VEHICLE].max_distance > rolloff[SoundCategory.MOVEMENT].max_distance
+
+
+def test_audio_engine_driver_id_selection():
+    if not FMOD_AVAILABLE:
+        pytest.skip("FMOD is not available on this platform")
+    from iron_front.client.dll_bootstrap import bootstrap
+    bootstrap()
+    from iron_front.client.audio.engine import AudioEngine
+
+    engine = AudioEngine()
+    engine.init(driver_id=0)
+    assert engine.system is not None
+    assert engine.system.driver == 0
+    engine.system.close()
+    engine.system.release()

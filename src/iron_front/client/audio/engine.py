@@ -99,8 +99,10 @@ class AudioEngine:
         self.limiter_dsp: Any = None
         self._sound_cache: dict[str, Any] = {}
 
-    def init(self, max_channels: int = 1024) -> None:
+    def init(self, max_channels: int = 1024, driver_id: int | None = None) -> None:
         self.system = pyfmodex.System(header_version=self._header_version)
+        if driver_id is not None and 0 <= driver_id < self.system.num_drivers:
+            self.system.driver = driver_id
         self.system.software_format = Structobject(
             sample_rate=48000, speaker_mode=SPEAKERMODE.STEREO, raw_speakers=0
         )
