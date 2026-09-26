@@ -39,8 +39,6 @@ class ClientConfig:
     auto_login: bool = False
     output_device_name: str | None = None
     output_device_id: int | None = None
-    host: str | None = None
-    port: int | None = None
 
     @classmethod
     def load(cls, path: Path | None = None) -> ClientConfig:
@@ -56,8 +54,6 @@ class ClientConfig:
                 auto_login=bool(data.get("auto_login", False)),
                 output_device_name=data.get("output_device_name"),
                 output_device_id=data.get("output_device_id"),
-                host=data.get("host"),
-                port=data.get("port"),
             )
         except Exception:
             log.exception("failed to load client config from %s; using defaults", config_path)

@@ -43,8 +43,6 @@ def test_client_config_save_and_load(tmp_path):
         auto_login=True,
         output_device_name="Headphones (Realtek(R) Audio)",
         output_device_id=1,
-        host="game.ironfront.net",
-        port=9999,
     )
     cfg.save(config_file)
 
@@ -56,8 +54,6 @@ def test_client_config_save_and_load(tmp_path):
     assert loaded.auto_login is True
     assert loaded.output_device_name == "Headphones (Realtek(R) Audio)"
     assert loaded.output_device_id == 1
-    assert loaded.host == "game.ironfront.net"
-    assert loaded.port == 9999
 
 
 def test_client_config_load_nonexistent_returns_defaults(tmp_path):

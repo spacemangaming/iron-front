@@ -530,10 +530,6 @@ def main(
     from iron_front.client.config import ClientConfig
 
     config = ClientConfig.load()
-    if config.host:
-        host = config.host
-    if config.port:
-        port = config.port
 
     network = NetworkThread()
     network.start()
