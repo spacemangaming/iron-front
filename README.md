@@ -519,6 +519,15 @@ Players earn **1 Skill Point for every 500 XP**. Points can be spent in the Skil
 - **Choke Tube (`choke_tube`)**: Tightens pellet spread by **25%** on shotguns (`falken_870p`, `voss_aa12`) (Cost: 2 points).
 - **Match Trigger (`match_trigger`)**: Reduces magazine reload time by **25%** on handguns (Cost: 3 points).
 
+### 8.5 Maps
+
+- **Proving Ground**: Compact systems-training map with mixed surfaces, a building, water, and every vehicle domain.
+- **River Crossing**: Medium combined-arms battlefield with two bridges, an infantry ford, defended compounds, observation posts, armor lanes, boats, and aircraft.
+- **Old Quarter**: Dense infantry map built around a central market, four enterable city blocks, alleys, surface-based navigation cues, and light transports.
+- **Storm Archipelago**: Large air/naval battlefield spanning an airfield, harbor, radar island, open sea lanes, piers, aircraft, boats, and island transports.
+
+All maps are discovered from `content/maps/`, validated at startup, and offered in the accessible post-login map menu. Map validation checks bounds, safe player spawns, walkable terrain, vehicle terrain compatibility, surface audio, ambience assets, and vehicle IDs.
+
 ---
 
 ## 9. Staff Moderation & Administration

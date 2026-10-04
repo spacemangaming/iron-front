@@ -202,3 +202,45 @@ class TestProvingGround:
 
     def test_no_skipped_directives(self, data):
         assert data.skipped_directives == []
+
+
+@pytest.mark.parametrize(
+    ("filename", "name", "minimum_spawns"),
+    [
+        ("river_crossing.map", "River Crossing", 4),
+        ("old_quarter.map", "Old Quarter", 4),
+        ("storm_archipelago.map", "Storm Archipelago", 6),
+    ],
+)
+def test_production_maps_have_navigation_and_audio(filename, name, minimum_spawns):
+    data = parse_map_file(str(PROVING_GROUND.parent / filename))
+    assert data.name == name
+    assert len(data.spawns) >= minimum_spawns
+    assert len(data.zones) >= 5
+    assert data.sounds
+    assert data.skipped_directives == []
+    for spawn in data.spawns:
+        surface = data.platform_at(spawn.x, spawn.y)
+        assert surface is not None and not surface.is_wall
+
+
+def test_river_crossing_has_two_bridges_and_water_routes():
+    data = parse_map_file(str(PROVING_GROUND.parent / "river_crossing.map"))
+    assert data.platform_at(160, 55).tiletype == "bridge"
+    assert data.platform_at(160, 181).tiletype == "bridge"
+    assert data.platform_at(160, 92).tiletype == "deepwater"
+    assert data.platform_at(160, 120).tiletype == "water"
+
+
+def test_old_quarter_buildings_and_market_create_collision_lanes():
+    data = parse_map_file(str(PROVING_GROUND.parent / "old_quarter.map"))
+    assert data.platform_at(90, 90).tiletype == "cement"
+    assert data.is_blocked(42, 130, 2)
+    assert not data.is_blocked(67, 135, 2)
+
+
+def test_storm_archipelago_separates_islands_from_open_ocean():
+    data = parse_map_file(str(PROVING_GROUND.parent / "storm_archipelago.map"))
+    assert data.platform_at(82, 64).tiletype == "concrete"
+    assert data.platform_at(328, 214).tiletype == "deepwater"
+    assert data.platform_at(310, 330).tiletype == "concrete"

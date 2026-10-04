@@ -15,11 +15,12 @@ import argparse
 import sys
 from pathlib import Path
 
-from iron_front.common.mapformat import parse_map_file
+from iron_front.common.mapformat import BoundingBox, MapData, parse_map_file
 from iron_front.common.soundmap import DEFAULT_WEAPON_KEY, SoundRegistry
 from iron_front.common.soundpack import SoundPack, SoundPackError
 from iron_front.server.combat.behavior import WeaponBehavior, behavior_for, is_throwable
 from iron_front.server.content.loader import DEFAULT_CONTENT_DIR, ContentRegistry
+from iron_front.server.vehicle import WATER_TILETYPES
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOUNDS_DIR = REPO_ROOT / "sounds"
@@ -41,6 +42,94 @@ DEPLOYABLE_KIND_SOUNDS: dict[str, tuple[str, ...]] = {
 }
 """Extra sounds a deployable needs for its kind. Only mines detonate --
 requiring an explosion from a ballistic shield would be nonsense."""
+
+
+def validate_map_geometry(
+    map_name: str, map_data: MapData, registry: ContentRegistry
+) -> list[str]:
+    """Catch map defects that would strand players or vehicles at runtime."""
+    prefix = f"map '{map_name}'"
+    problems: list[str] = []
+    if not map_data.name.strip():
+        problems.append(f"{prefix}: mapname is empty")
+    if map_data.maxx <= 0 or map_data.maxy <= 0 or map_data.maxz <= 0:
+        problems.append(f"{prefix}: maxx, maxy, and maxz must all be positive")
+
+    def check_bounds(kind: str, index: int, bounds: BoundingBox) -> None:
+        if (
+            bounds.minx > bounds.maxx
+            or bounds.miny > bounds.maxy
+            or bounds.minz > bounds.maxz
+        ):
+            problems.append(f"{prefix}: {kind} {index} has inverted bounds")
+            return
+        if (
+            bounds.minx < 0
+            or bounds.maxx > map_data.maxx
+            or bounds.miny < 0
+            or bounds.maxy > map_data.maxy
+            or bounds.minz < 0
+            or bounds.maxz > map_data.maxz
+        ):
+            problems.append(f"{prefix}: {kind} {index} extends outside map bounds")
+
+    bounded = (
+        ("platform", map_data.platforms),
+        ("staircase", map_data.staircases),
+        ("door", map_data.doors),
+        ("sound", map_data.sounds),
+        ("zone", map_data.zones),
+    )
+    for kind, entries in bounded:
+        for index, entry in enumerate(entries, start=1):
+            check_bounds(kind, index, entry.bounds)
+
+    def point_problem(kind: str, index: int, x: float, y: float, z: float) -> bool:
+        if not (
+            0 <= x <= map_data.maxx
+            and 0 <= y <= map_data.maxy
+            and 0 <= z <= map_data.maxz
+        ):
+            problems.append(f"{prefix}: {kind} {index} is outside map bounds")
+            return True
+        return False
+
+    if len(map_data.spawns) < 2:
+        problems.append(f"{prefix}: at least two player spawns are required")
+    for index, spawn in enumerate(map_data.spawns, start=1):
+        if point_problem("spawn", index, spawn.x, spawn.y, spawn.z):
+            continue
+        surface = map_data.platform_at(spawn.x, spawn.y)
+        if surface is None or surface.is_wall:
+            problems.append(f"{prefix}: spawn {index} is not on walkable terrain")
+        elif abs(surface.bounds.maxz - spawn.z) > 0.01:
+            problems.append(
+                f"{prefix}: spawn {index} z={spawn.z:g} does not match "
+                f"terrain height {surface.bounds.maxz:g}"
+            )
+
+    for index, sign in enumerate(map_data.signs, start=1):
+        point_problem("sign", index, sign.x, sign.y, sign.z)
+
+    for index, vehicle_spawn in enumerate(map_data.vehicle_spawns, start=1):
+        if point_problem(
+            "vehicle spawn", index, vehicle_spawn.x, vehicle_spawn.y, vehicle_spawn.z
+        ):
+            continue
+        surface = map_data.platform_at(vehicle_spawn.x, vehicle_spawn.y)
+        if surface is None or surface.is_wall:
+            problems.append(f"{prefix}: vehicle spawn {index} is not on terrain")
+            continue
+        config = registry.vehicles.get(vehicle_spawn.vehicle_id)
+        if config is None or config.terrain == "air":
+            continue
+        on_water = surface.tiletype in WATER_TILETYPES
+        if config.terrain == "water" and not on_water:
+            problems.append(f"{prefix}: water vehicle spawn {index} is not on water")
+        elif config.terrain == "ground" and on_water:
+            problems.append(f"{prefix}: ground vehicle spawn {index} is on water")
+
+    return problems
 
 
 def validate(content_dir: Path, sounds_dir: Path, pack: SoundPack | None = None) -> list[str]:
@@ -112,6 +201,7 @@ def validate(content_dir: Path, sounds_dir: Path, pack: SoundPack | None = None)
             problems.append(f"map '{map_name}': cannot parse: {exc}")
             continue
 
+        problems.extend(validate_map_geometry(map_name, map_data, registry))
         for tiletype in sorted({p.tiletype for p in map_data.platforms if not p.is_wall}):
             if sounds.resolve_footstep(tiletype) is None:
                 problems.append(

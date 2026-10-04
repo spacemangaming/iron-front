@@ -5,13 +5,16 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
-from validate_content import validate
+from validate_content import validate, validate_map_geometry
+
+from iron_front.common.mapformat import parse_map
 
 CONTENT_DIR = REPO_ROOT / "content"
 SOUNDS_DIR = REPO_ROOT / "sounds"
@@ -167,6 +170,43 @@ spawn:5:5:0
     sounds = build_sounds(tmp_path, ["bang.ogg", "step.ogg"])
     problems = validate(content, sounds)
     assert any("missing_ambience.ogg" in p for p in problems)
+
+
+def test_map_geometry_rejects_unusable_player_spawns():
+    data = parse_map(
+        "mapname:test\nmaxx:20\nmaxy:20\nmaxz:10\n"
+        "platform:0:20:0:20:0:concrete\n"
+        "platform:8:12:8:12:0:5:wallbrick\n"
+        "spawn:10:10:0\n"
+    )
+    problems = validate_map_geometry(
+        "test", data, SimpleNamespace(vehicles={})  # type: ignore[arg-type]
+    )
+    assert any("at least two player spawns" in problem for problem in problems)
+    assert any("spawn 1 is not on walkable terrain" in problem for problem in problems)
+
+
+def test_map_geometry_rejects_vehicle_terrain_mismatch():
+    data = parse_map(
+        "mapname:test\nmaxx:20\nmaxy:20\nmaxz:10\n"
+        "platform:0:20:0:20:0:water\n"
+        "spawn:2:2:0\nspawn:18:18:0\nvehicle:10:10:0:truck\n"
+    )
+    registry = SimpleNamespace(vehicles={"truck": SimpleNamespace(terrain="ground")})
+    problems = validate_map_geometry("test", data, registry)  # type: ignore[arg-type]
+    assert any("ground vehicle spawn 1 is on water" in problem for problem in problems)
+
+
+def test_map_geometry_rejects_out_of_bounds_content():
+    data = parse_map(
+        "mapname:test\nmaxx:20\nmaxy:20\nmaxz:10\n"
+        "platform:0:25:0:20:0:concrete\nspawn:2:2:0\nspawn:22:18:0\n"
+    )
+    problems = validate_map_geometry(
+        "test", data, SimpleNamespace(vehicles={})  # type: ignore[arg-type]
+    )
+    assert any("platform 1 extends outside map bounds" in problem for problem in problems)
+    assert any("spawn 2 is outside map bounds" in problem for problem in problems)
 
 
 def test_walls_do_not_need_footstep_sounds(tmp_path):

@@ -1,0 +1,82 @@
+// Storm Archipelago -- large air/naval map with three traversable islands.
+// Aircraft own the long distances, boats connect the islands, and infantry
+// fight through the runway base, harbor, and radar station.
+
+mapname:Storm Archipelago
+maxx:640
+maxy:420
+maxz:90
+
+// Ocean base, then islands painted over it.
+platform:0:640:0:420:0:deepwater
+platform:24:292:24:176:0:sand
+platform:356:616:34:190:0:grass
+platform:170:470:264:396:0:gravel
+
+// Western runway island.
+platform:42:274:52:78:0:concrete
+platform:42:274:82:96:0:gravel
+platform:54:112:112:160:0:metal
+platform:54:112:158:160:0:9:wallmetal
+platform:54:56:112:160:0:9:wallmetal
+platform:110:112:112:132:0:9:wallmetal
+platform:110:112:142:160:0:9:wallmetal
+platform:54:76:112:114:0:9:wallmetal
+platform:86:112:112:114:0:9:wallmetal
+zone:24:292:24:176:0:15:West Airfield Island
+zone:42:274:52:78:0:8:Runway Zero Four
+zone:54:112:112:160:0:9:Airfield Hangar
+sign:48:86:0:Runway east and west. Hangar to the northwest.
+
+// Eastern harbor island with piers extending into the ocean.
+platform:372:600:52:172:0:grass
+platform:384:584:108:128:0:concrete
+platform:344:410:116:124:0:deck
+platform:566:626:116:124:0:deck
+platform:470:528:58:102:0:woodenfloor
+platform:470:528:100:102:0:8:wallwood
+platform:526:528:58:102:0:8:wallwood
+platform:470:472:58:76:0:8:wallwood
+platform:470:472:86:102:0:8:wallwood
+zone:356:616:34:190:0:15:East Harbor Island
+zone:344:626:104:132:0:8:Naval Harbor
+zone:470:528:58:102:0:8:Harbor Office
+sign:454:118:0:Naval harbor. Piers extend east and west.
+
+// Northern radar island and an elevated metal platform.
+platform:188:452:282:382:0:gravel
+platform:272:350:314:360:0:concrete
+staircase:292:304:300:314:0:6:metal:y:0
+platform:282:340:286:300:6:metal
+platform:282:340:286:288:6:10:wallmetal
+platform:282:284:286:300:6:10:wallmetal
+platform:338:340:286:300:6:10:wallmetal
+zone:170:470:264:396:0:20:North Radar Island
+zone:272:350:314:360:0:8:Radar Compound
+zone:282:340:286:300:6:12:Radar Gantry
+sign:310:320:0:Radar compound. Gantry stairs are to the south.
+
+// Ocean and local ambience give every island a recognizable sound bed.
+amb:0:640:0:420:0:90:deepocean.ogg:0.38
+amb:24:292:24:176:0:20:airport.ogg:0.32
+amb:356:616:34:190:0:20:city_ambience4.ogg:0.24
+amb:170:470:264:396:0:24:desert_wind_whistle.ogg:0.28
+zone:0:640:0:420:0:90:Tempest Sea
+
+// Spawns rotate across all three islands.
+spawn:38:146:0
+spawn:278:146:0
+spawn:378:70:0
+spawn:594:160:0
+spawn:206:344:0
+spawn:434:344:0
+
+// Air wing, island transports, and a naval group on open water.
+vehicle:82:64:0:ostmark_attack_jet
+vehicle:132:64:0:ostmark_f35_lightning
+vehicle:218:64:0:voss_attack_helicopter
+vehicle:404:82:0:roskam_m1114_humvee
+vehicle:230:336:0:voss_scout_buggy
+vehicle:328:214:0:roskam_patrol_boat
+vehicle:402:226:0:roskam_rhib_assault_boat
+vehicle:250:220:0:roskam_heavy_river_gunboat

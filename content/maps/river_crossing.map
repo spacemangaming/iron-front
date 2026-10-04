@@ -1,0 +1,92 @@
+// River Crossing -- medium combined-arms battlefield.
+// Two defended banks, two bridges, a ford, elevated observation posts,
+// infantry compounds, armor lanes, patrol boats, and air support.
+
+mapname:River Crossing
+maxx:320
+maxy:240
+maxz:60
+
+// Terrain and main water obstacle.
+platform:0:320:0:240:0:grass
+platform:135:185:0:240:0:deepwater
+
+// Roads stop at the river except where authored bridges cross it.
+platform:0:135:112:128:0:concrete
+platform:185:320:112:128:0:concrete
+platform:0:320:48:62:0:bridge
+platform:0:320:174:188:0:bridge
+
+// A shallow, noisy infantry ford between the bridges.
+platform:135:185:112:128:0:water
+
+// West depot, with doors in the east and south walls.
+platform:28:88:146:210:0:concrete
+platform:28:88:208:210:0:8:wallbrick
+platform:28:30:146:210:0:8:wallbrick
+platform:86:88:146:172:0:8:wallbrick
+platform:86:88:182:210:0:8:wallbrick
+platform:28:52:146:148:0:8:wallbrick
+platform:62:88:146:148:0:8:wallbrick
+zone:28:88:146:210:0:8:West Bank Depot
+sign:57:150:0:West depot. East door leads toward the river.
+
+// East village: two small enterable buildings around a gravel square.
+platform:232:305:28:98:0:gravel
+platform:238:270:34:66:0:hardwood
+platform:238:270:64:66:0:7:wallbrick
+platform:238:240:34:66:0:7:wallbrick
+platform:268:270:34:48:0:7:wallbrick
+platform:268:270:56:66:0:7:wallbrick
+platform:238:250:34:36:0:7:wallbrick
+platform:258:270:34:36:0:7:wallbrick
+platform:274:300:68:94:0:woodenfloor
+platform:274:300:92:94:0:7:wallbrick
+platform:274:276:68:94:0:7:wallbrick
+platform:298:300:68:80:0:7:wallbrick
+platform:298:300:88:94:0:7:wallbrick
+platform:274:284:68:70:0:7:wallbrick
+platform:292:300:68:70:0:7:wallbrick
+zone:232:305:28:98:0:8:East Bank Village
+zone:238:270:34:66:0:7:Village Storehouse
+zone:274:300:68:94:0:7:Village Workshop
+
+// Raised observation posts, reached by ramps.
+staircase:92:104:24:34:0:5:metal:x:0
+platform:104:122:20:38:5:metal
+platform:104:122:20:22:5:9:wallmetal
+platform:104:106:20:38:5:9:wallmetal
+zone:104:122:20:38:5:10:West Observation Post
+
+staircase:216:228:202:212:0:5:metal:x:1
+platform:198:216:198:216:5:metal
+platform:198:216:214:216:5:9:wallmetal
+platform:214:216:198:216:5:9:wallmetal
+zone:198:216:198:216:5:10:East Observation Post
+
+// Audio landmarks and named navigation regions.
+amb:0:320:0:240:0:60:desert_wind_day.ogg:0.28
+amb:135:185:0:240:0:10:deepocean.ogg:0.34
+amb:225:310:20:105:0:12:city_ambience.ogg:0.30
+zone:0:135:0:240:0:60:West Bank
+zone:135:185:0:240:0:60:Kestrel River
+zone:185:320:0:240:0:60:East Bank
+zone:135:185:48:62:0:8:North Bridge
+zone:135:185:112:128:0:8:Central Ford
+zone:135:185:174:188:0:8:South Bridge
+
+// Alternating bank spawns, clear of walls and vehicles.
+spawn:16:120:0
+spawn:304:120:0
+spawn:18:28:0
+spawn:302:212:0
+
+// Ground, river, and air vehicles begin on compatible terrain.
+vehicle:48:120:0:roskam_apc
+vehicle:272:120:0:stahl_bmp2_ifv
+vehicle:72:76:0:voss_scout_buggy
+vehicle:248:160:0:falken_pickup_technical
+vehicle:160:92:0:roskam_patrol_boat
+vehicle:160:150:0:roskam_rhib_assault_boat
+vehicle:112:82:0:voss_attack_helicopter
+vehicle:220:138:0:ostmark_attack_jet

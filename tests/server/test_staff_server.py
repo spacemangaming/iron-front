@@ -148,10 +148,11 @@ async def test_freeze_blocks_movement_only(server: Server):
     from iron_front.server.entity import EntityState
 
     crook.state = EntityState.ALIVE
+    spawn_position = (crook.x, crook.y)
     await server.handle_intent(
         crook.entity_id, Intent(kind="move", data={"dx": 1.0, "dy": 0.0})
     )
-    assert (crook.x, crook.y) == (55.0, 5.0)  # frozen: the move never applied
+    assert (crook.x, crook.y) == spawn_position  # frozen: the move never applied
     # chat still works frozen: send one (cop must be on the channel to hear it)
     server.chat_channels[cop.entity_id] = "en"
     await server._handle_chat(
