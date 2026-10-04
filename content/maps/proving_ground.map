@@ -3,6 +3,8 @@
 // walled building with a doorway gap, one ambience zone, two spawns.
 
 mapname:proving_ground
+description:A compact training field for learning infantry combat, navigation, and every vehicle domain.
+style:Training and mixed combat
 maxx:60
 maxy:60
 maxz:10

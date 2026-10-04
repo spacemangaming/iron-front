@@ -264,6 +264,8 @@ class GameSession:
         self.engine: AudioEngine | None = None
         self.pool: SoundPool | None = None
         self._running = False
+        self.map_catalog: Announce | None = None
+        self._switch_requested = False
         self.chat_mode: ChatMode = ChatMode.NONE
         self.chat_verbosity = ChatVerbosity()
         """Per-stream hear/hide toggles (Phase 4.6), loaded best-effort
@@ -305,6 +307,11 @@ class GameSession:
                 self.incoming.put(None)
                 return
             self.incoming.put(message)
+            # The selector takes ownership of reading after this catalog.
+            # Stop this session's background reader before that happens so
+            # two coroutines never read from the same StreamReader.
+            if isinstance(message, Announce) and message.kind == "map_list":
+                return
 
     def send_intent(self, intent: Intent) -> None:
         writer = self.writer
@@ -505,6 +512,10 @@ class GameSession:
             for event in message.events:
                 self._handle_event(event)
         elif isinstance(message, Announce):
+            if message.kind == "map_list":
+                self.map_catalog = message
+                self._running = False
+                return
             self._handle_announce(message)
 
     def _handle_event(self, event: dict) -> None:
@@ -529,6 +540,10 @@ class GameSession:
             self._handle_switched_seat(event)
         elif etype == "vehicle_destroyed":
             self._handle_vehicle_destroyed(event)
+        elif etype == "vehicle_respawned":
+            config = self.vehicle_registry.get(str(event.get("vehicle_type", "")))
+            name = config.display_name if config is not None else "Vehicle"
+            self._speak(f"{name} is available again.", Priority.NORMAL)
         elif etype == "took_off":
             self._handle_took_off(event)
         elif etype == "landed":
@@ -1083,7 +1098,10 @@ class GameSession:
                 self.spectating = False
                 self.send_intent(Intent(kind="staff", data={"action": "spectate", "stop": True}))
                 return
-            self._running = False
+            if not self._switch_requested:
+                self._switch_requested = True
+                self._speak("Returning to map selection.", Priority.NORMAL)
+                self.send_intent(Intent(kind="leave_map"))
             return
         if action is Action.WHERE_AM_I:
             info = describe_location(
@@ -1728,7 +1746,7 @@ class GameSession:
 
     # -- main loop ------------------------------------------------------
 
-    def run(self) -> None:
+    def run(self) -> Announce | None:
         from iron_front.client.audio.pack_file_system import open_server_from_env
         from iron_front.client.dll_bootstrap import bootstrap
 
@@ -1844,6 +1862,7 @@ class GameSession:
                 clock.tick(FRAME_RATE)
         finally:
             self._cleanup()
+        return self.map_catalog
 
     def _drain_incoming(self) -> None:
         while True:
@@ -1863,6 +1882,9 @@ class GameSession:
         if self.engine is not None:
             self.engine.close()
         pygame.quit()
+
+        if self.map_catalog is not None:
+            return
 
         writer = self.writer
 
@@ -1888,7 +1910,7 @@ def run_game_session(
     map_id: str,
     speech: SpeechEngine | None,
     keymap: KeyMap | None = None,
-) -> None:
+) -> Announce | None:
     content = ContentRegistry.load(DEFAULT_CONTENT_DIR)
     map_data = content.map(map_id)
     session = GameSession(
@@ -1920,4 +1942,4 @@ def run_game_session(
         first = session.tutorial.current_instruction()
         if first is not None:
             session._speak(first, Priority.NORMAL)
-    session.run()
+    return session.run()

@@ -3,6 +3,8 @@
 // infantry compounds, armor lanes, patrol boats, and air support.
 
 mapname:River Crossing
+description:Fight across two defended riverbanks using bridges, a shallow ford, armor, patrol boats, and air support.
+style:Combined arms
 maxx:320
 maxy:240
 maxz:60

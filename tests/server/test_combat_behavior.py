@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -569,6 +570,35 @@ def test_a_destroyed_vehicle_ejects_its_crew_into_a_fall():
     assert vehicle.destroyed
     server._vacate_seat(entity)
     assert entity.airborne
+
+
+def test_destroyed_map_vehicle_respawns_at_its_authored_home():
+    from iron_front.server.main import Server
+
+    server = Server(vehicle_respawn_delay=0)
+    vehicle = next(iter(server.vehicles.vehicles.values()))
+    original_id = vehicle.vehicle_id
+    home = server._vehicle_spawn_for[original_id]
+    outcome = SimpleNamespace(
+        x=vehicle.x,
+        y=vehicle.y,
+        z=vehicle.z,
+        projectile=SimpleNamespace(
+            blast_radius=1.0,
+            min_damage=vehicle.config.hp * 2,
+            max_damage=vehicle.config.hp * 2,
+        ),
+    )
+
+    server._damage_nearby_vehicles(outcome)
+    assert original_id in server._vehicle_respawn_at
+    server._process_vehicle_respawns()
+
+    assert original_id not in server.vehicles.vehicles
+    replacement = server.vehicles.vehicles[max(server.vehicles.vehicles)]
+    assert replacement.config.vehicle_id == home.vehicle_id
+    assert (replacement.x, replacement.y, replacement.z) == (home.x, home.y, home.z)
+    assert any(event["type"] == "vehicle_respawned" for event in server._pending_events)
 
 
 # --- progression: XP, ranks, stats (Phase 4.1) -------------------------------

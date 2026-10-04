@@ -32,7 +32,7 @@ from iron_front.common.ipc import (
 )
 from iron_front.common.protocol import Intent
 from iron_front.server.main import Server
-from iron_front.server.map_selection import await_map_selection, map_display_name
+from iron_front.server.map_selection import await_map_selection, map_catalog_entry
 from iron_front.server.region import RegionGrid
 from iron_front.server.worker import GATEWAY_NAME, ZoneWorker, worker_name_for_region
 
@@ -93,37 +93,49 @@ class Gateway:
             writer.close()
             return
         player_id, username = auth
-        selected = await await_map_selection(
-            reader,
-            writer,
-            channel,
-            {
-                self.auth_server.map_id: (
-                    map_display_name(
-                        self.auth_server.map_id,
-                        self.auth_server.world.map_data.name,
-                    )
-                )
-            },
-        )
-        if selected is None:
-            writer.close()
-            return
         key = str(player_id)
-        self.clients[key] = (writer, channel)
         worker = self._worker_for(player_id)
-        self.routes[key] = worker.name
-        log.info("gateway routed %s to %s", username, worker.name)
-        await self.ipc.publish(
-            topic_for_worker(worker.name),
-            {"type": "attach", "player_id": str(player_id), "username": username},
-        )
         try:
             while True:
-                message = await read_secure_message(reader, channel)
-                if message is None:
-                    break
-                if isinstance(message, Intent):
+                selected = await await_map_selection(
+                    reader,
+                    writer,
+                    channel,
+                    {
+                        self.auth_server.map_id: map_catalog_entry(
+                            self.auth_server.map_id,
+                            self.auth_server.world.map_data,
+                            self.auth_server.content.vehicles,
+                            player_count=len(self.clients),
+                        )
+                    },
+                )
+                if selected is None:
+                    return
+                self.clients[key] = (writer, channel)
+                self.routes[key] = worker.name
+                log.info("gateway routed %s to %s", username, worker.name)
+                await self.ipc.publish(
+                    topic_for_worker(worker.name),
+                    {"type": "attach", "player_id": key, "username": username},
+                )
+                while True:
+                    message = await read_secure_message(reader, channel)
+                    if message is None:
+                        return
+                    if not isinstance(message, Intent):
+                        continue
+                    if message.kind == "leave_map":
+                        route = self.routes.get(key, worker.name)
+                        # Stop worker frames reaching this socket before
+                        # the selector starts writing its catalog.
+                        self.clients.pop(key, None)
+                        self.routes.pop(key, None)
+                        await self.ipc.publish(
+                            topic_for_worker(route),
+                            {"type": "client_lost", "player_id": key},
+                        )
+                        break
                     await self.ipc.publish(
                         topic_for_worker(self.routes.get(key, worker.name)),
                         {
@@ -136,10 +148,11 @@ class Gateway:
             pass
         finally:
             log.info("gateway lost client %s", username)
-            await self.ipc.publish(
-                topic_for_worker(self.routes.get(key, worker.name)),
-                {"type": "client_lost", "player_id": key},
-            )
+            if key in self.clients:
+                await self.ipc.publish(
+                    topic_for_worker(self.routes.get(key, worker.name)),
+                    {"type": "client_lost", "player_id": key},
+                )
             self.clients.pop(key, None)
             self.routes.pop(key, None)
             writer.close()

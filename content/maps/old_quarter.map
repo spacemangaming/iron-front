@@ -3,6 +3,8 @@
 // make each route distinguishable without sight.
 
 mapname:Old Quarter
+description:Close-quarters infantry fighting through a central market, enterable city blocks, and narrow alleys.
+style:Urban infantry
 maxx:180
 maxy:180
 maxz:24

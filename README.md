@@ -97,7 +97,7 @@ The keyboard controls in Iron Front are specifically designed for complete non-v
 | `online_players` | `F1` | Gameplay | Spoken readout of online player count and player list |
 | `server_uptime` | `F2` | Gameplay | Spoken readout of server uptime |
 | `ping` | `F3` | Gameplay | Spoken ping latency measurement (round-trip time in ms) |
-| `menu` | `Escape` | Gameplay / Modal | Cancel modal / Exit game session / Stop spectating |
+| `menu` | `Escape` | Gameplay / Modal | Cancel modal / Return to map selection / Stop spectating |
 
 ---
 
@@ -235,7 +235,7 @@ Squads allow up to 6 players to coordinate with dedicated voice channels and tra
   - `Right Arrow`: Increase bus volume by 10%.
   - `Enter`: Toggle mute (switches between 0% and 100%).
   - `Escape`: Save settings to `audio.json` and exit.
-- **Exit / Cancel (`Escape`)**: Closes any active modal dialog. In normal gameplay, prompts to exit the session. When spectating as staff, exits spectate mode.
+- **Map Menu / Cancel (`Escape`)**: Closes any active modal dialog. In normal gameplay, returns to the live map selector without another login. When spectating as staff, exits spectate mode.
 
 ---
 
@@ -526,7 +526,7 @@ Players earn **1 Skill Point for every 500 XP**. Points can be spent in the Skil
 - **Old Quarter**: Dense infantry map built around a central market, four enterable city blocks, alleys, surface-based navigation cues, and light transports.
 - **Storm Archipelago**: Large air/naval battlefield spanning an airfield, harbor, radar island, open sea lanes, piers, aircraft, boats, and island transports.
 
-All maps are discovered from `content/maps/`, validated at startup, and offered in the accessible post-login map menu. Map validation checks bounds, safe player spawns, walkable terrain, vehicle terrain compatibility, surface audio, ambience assets, and vehicle IDs.
+All maps are discovered from `content/maps/`, validated at startup, and offered in the accessible post-login map menu. Each menu row reports its live player count, authored combat style and briefing, dimensions, supported vehicle roster, and vehicle domains. Pressing `Escape` during normal gameplay returns to this selector over the same authenticated connection. Map validation checks bounds, safe player spawns, walkable terrain, vehicle terrain compatibility, surface audio, ambience assets, and vehicle IDs. Destroyed authored vehicles return at their original spawn after the configured cooldown.
 
 ---
 
@@ -598,12 +598,15 @@ The repository includes a comprehensive suite of utilities for simulation testin
 | `IRON_FRONT_SERVER_SIGNING_SEED` | ephemeral development identity | Server Ed25519 identity seed; production deployments must set this to 64 hex characters |
 | `IRON_FRONT_SERVER_PUBKEY` | accepts presented development identity | Pinned Ed25519 server public key used by clients; production clients must set this to 64 hex characters |
 | `IRON_FRONT_CONFIG_FILE` | per-machine configuration directory | Override the server settings file location |
+| `IRON_FRONT_VEHICLE_RESPAWN_SECONDS` | `90` | Seconds before a destroyed authored map vehicle returns at its home spawn |
 
 Production deployments must configure matching server signing and client public keys. Generate a seed with `python -c "from nacl.signing import SigningKey; k=SigningKey.generate(); print(k.encode().hex()); print(k.verify_key.encode().hex())"`. Network and IPC frames are size-limited and malformed oversized frames are rejected before allocation. Saved Windows client passwords are protected with the current user's DPAPI key rather than written as plaintext. Server configuration defaults to `%PROGRAMDATA%/SpacemanProductions/IronFront` on Windows and the user's XDG configuration directory elsewhere.
 
 After authentication, the server advertises every map under `content/maps/` and the client
-shows an accessible map-selection menu. The player is not spawned until the server validates
-their selection; there is no client-side active-map environment variable.
+shows an accessible map-selection menu with live population and gameplay metadata. The player
+is not spawned until the server validates their selection. Returning to the selector and moving
+between maps preserves the authenticated connection; there is no client-side active-map
+environment variable.
 
 ---
 

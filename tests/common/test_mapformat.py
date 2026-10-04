@@ -12,8 +12,13 @@ PROVING_GROUND = REPO_ROOT / "content" / "maps" / "proving_ground.map"
 
 
 def test_basic_metadata():
-    data = parse_map("mapname:test\nmaxx:100\nmaxy:200\nmaxz:30\n")
+    data = parse_map(
+        "mapname:test\ndescription:A test arena.\nstyle:Infantry\n"
+        "maxx:100\nmaxy:200\nmaxz:30\n"
+    )
     assert data.name == "test"
+    assert data.description == "A test arena."
+    assert data.style == "Infantry"
     assert data.maxx == 100
     assert data.maxy == 200
     assert data.maxz == 30
@@ -215,6 +220,8 @@ class TestProvingGround:
 def test_production_maps_have_navigation_and_audio(filename, name, minimum_spawns):
     data = parse_map_file(str(PROVING_GROUND.parent / filename))
     assert data.name == name
+    assert data.description
+    assert data.style
     assert len(data.spawns) >= minimum_spawns
     assert len(data.zones) >= 5
     assert data.sounds

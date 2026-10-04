@@ -4,7 +4,8 @@ syntax. Shared between client (local rendering/audio) and server
 
 v1 directives: mapname, maxx/maxy/maxz, platform (incl. wall* colliders),
 staircase, zone, amb, src, door, sign, spawn, vehicle. Comments start with
-`//`.
+`//`. Maps may also declare a short `description` and `style` used by
+the accessible post-login map browser.
 """
 from __future__ import annotations
 
@@ -108,6 +109,8 @@ class VehicleSpawn:
 @dataclass(slots=True)
 class MapData:
     name: str = ""
+    description: str = ""
+    style: str = ""
     maxx: float = 0.0
     maxy: float = 0.0
     maxz: float = 0.0
@@ -269,6 +272,10 @@ def parse_map(text: str) -> MapData:
             match directive:
                 case "mapname":
                     data.name = ":".join(args)
+                case "description":
+                    data.description = ":".join(args)
+                case "style":
+                    data.style = ":".join(args)
                 case "maxx":
                     data.maxx = float(args[0])
                 case "maxy":

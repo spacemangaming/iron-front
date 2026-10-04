@@ -12,7 +12,7 @@ from iron_front.common.paths import DEFAULT_CONTENT_DIR
 from iron_front.common.protocol import Announce
 from iron_front.server.content.loader import ContentRegistry
 from iron_front.server.main import Server
-from iron_front.server.map_selection import await_map_selection, map_display_name
+from iron_front.server.map_selection import await_map_selection, map_catalog_entry, map_display_name
 from iron_front.server.runtime_config import ADMIN_HOST, ADMIN_PORT, HOST, PORT
 
 log = logging.getLogger(__name__)
@@ -38,6 +38,18 @@ class MapLobby:
         self.auth_server = next(iter(self.servers.values()))
         self._listener: asyncio.Server | None = None
 
+    def map_catalog(self) -> dict[str, dict[str, object]]:
+        """Return a fresh catalog so player counts reflect this instant."""
+        return {
+            map_id: map_catalog_entry(
+                map_id,
+                server.world.map_data,
+                server.content.vehicles,
+                player_count=len(server.clients),
+            )
+            for map_id, server in self.servers.items()
+        }
+
     async def _relay_global_chat(
         self, source_map: str, channel: str, announce: Announce
     ) -> None:
@@ -58,14 +70,23 @@ class MapLobby:
         if auth is None:
             writer.close()
             return
-        map_id = await await_map_selection(reader, writer, channel, self.map_names)
-        if map_id is None:
-            writer.close()
-            return
         player_id, username = auth
-        await self.servers[map_id]._serve_authenticated_client(
-            reader, writer, channel, player_id, username
-        )
+        while True:
+            map_id = await await_map_selection(reader, writer, channel, self.map_catalog())
+            if map_id is None:
+                writer.close()
+                return
+            switch_requested = await self.servers[map_id]._serve_authenticated_client(
+                reader,
+                writer,
+                channel,
+                player_id,
+                username,
+                close_writer=False,
+            )
+            if not switch_requested:
+                writer.close()
+                return
 
     async def start(self, host: str = HOST, port: int = PORT) -> asyncio.Server:
         self._listener = await asyncio.start_server(self.handle_client, host, port)

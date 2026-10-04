@@ -86,6 +86,29 @@ async def select_map(
     return response if isinstance(response, Announce) else None
 
 
+def map_entry_summary(entry: dict[str, object]) -> str:
+    """One screen-reader-friendly briefing for a server catalog row."""
+    name = str(entry.get("name", "Unknown map"))
+    players = int(entry.get("player_count", 0))
+    player_label = "player" if players == 1 else "players"
+    width = float(entry.get("width", 0))
+    height = float(entry.get("height", 0))
+    size = f"{width:g} by {height:g} meters"
+    style = str(entry.get("style") or "Open combat")
+    description = str(entry.get("description") or "No briefing available.")
+    vehicles = entry.get("vehicles", [])
+    vehicle_text = ", ".join(str(item) for item in vehicles) if isinstance(vehicles, list) else ""
+    if not vehicle_text:
+        vehicle_text = "none"
+    domains = entry.get("domains", [])
+    domain_text = ", ".join(str(item) for item in domains) if isinstance(domains, list) else ""
+    domain_clause = f" Domains: {domain_text}." if domain_text else ""
+    return (
+        f"{name}. {players} {player_label}. {style}. {size}. {description} "
+        f"Vehicles: {vehicle_text}.{domain_clause}"
+    )
+
+
 async def send_appeal(
     reader: Any, writer: Any, channel: SecureChannel, username: str, text: str
 ) -> Announce:
@@ -149,25 +172,35 @@ if WX_AVAILABLE:
             sizer = wx.BoxSizer(wx.VERTICAL)
             sizer.Add(wx.StaticText(panel, label="Choose a map to spawn on"), 0, wx.ALL, 5)
             self.map_list = wx.ListBox(
-                panel, choices=[str(entry["name"]) for entry in self.maps]
+                panel,
+                choices=[
+                    f"{entry['name']} — {entry.get('player_count', 0)} players — "
+                    f"{entry.get('style', 'Open combat')}"
+                    for entry in self.maps
+                ],
             )
+            self.details_ctrl = wx.StaticText(panel, label="")
             self.spawn_button = wx.Button(panel, label="&Spawn")
             self.back_button = wx.Button(panel, label="&Disconnect")
             self.status_ctrl = wx.StaticText(panel, label="")
             self.spawn_button.Bind(wx.EVT_BUTTON, lambda _event: self._spawn())
             self.map_list.Bind(wx.EVT_LISTBOX_DCLICK, lambda _event: self._spawn())
+            self.map_list.Bind(wx.EVT_LISTBOX, lambda _event: self._describe_selection())
             self.back_button.Bind(wx.EVT_BUTTON, lambda _event: self._disconnect())
-            for control in (self.map_list, self.spawn_button, self.back_button, self.status_ctrl):
+            for control in (
+                self.map_list,
+                self.details_ctrl,
+                self.spawn_button,
+                self.back_button,
+                self.status_ctrl,
+            ):
                 sizer.Add(control, 0, wx.ALL | wx.EXPAND, 5)
             panel.SetSizer(sizer)
             self.Fit()
             if self.maps:
                 self.map_list.SetSelection(0)
                 self.map_list.SetFocus()
-                self._speak(
-                    "Choose a map to spawn on. "
-                    + ", ".join(str(entry["name"]) for entry in self.maps)
-                )
+                self._describe_selection(prefix=f"Choose from {len(self.maps)} maps. ")
             else:
                 self.spawn_button.Disable()
                 self._speak("The server has no maps available.")
@@ -201,6 +234,8 @@ if WX_AVAILABLE:
                 self._speak(reason)
                 return
             if self.on_success is not None:
+                self.Hide()
+                self.Close()
                 self.on_success(
                     self.reader,
                     self.writer,
@@ -216,7 +251,17 @@ if WX_AVAILABLE:
             self.writer.close()
             if self.parent_frame is not None:
                 self.parent_frame.Show()
+            else:
+                wx.GetApp().ExitMainLoop()
             self.Close()
+
+        def _describe_selection(self, prefix: str = "") -> None:
+            selection = self.map_list.GetSelection()
+            if selection == wx.NOT_FOUND:
+                return
+            summary = map_entry_summary(self.maps[selection])
+            self.details_ctrl.SetLabel(summary)
+            self._speak(prefix + summary)
 
         def _speak(self, text: str) -> None:
             if self.speech is not None:
@@ -902,18 +947,36 @@ def main(
     if login_result:
         from iron_front.client.game.session import run_game_session
 
-        run_game_session(
-            network,
-            login_result["reader"],
-            login_result["writer"],
-            login_result["channel"],
-            login_result["entity_id"],
-            login_result["x"],
-            login_result["y"],
-            login_result["z"],
-            login_result["map_id"],
-            speech,
-        )
+        while login_result:
+            catalog = run_game_session(
+                network,
+                login_result["reader"],
+                login_result["writer"],
+                login_result["channel"],
+                login_result["entity_id"],
+                login_result["x"],
+                login_result["y"],
+                login_result["z"],
+                login_result["map_id"],
+                speech,
+            )
+            if catalog is None:
+                break
+            reader = login_result["reader"]
+            writer = login_result["writer"]
+            channel = login_result["channel"]
+            login_result.clear()
+            switch_frame = MapSelectionFrame(
+                network,
+                speech,
+                reader=reader,
+                writer=writer,
+                channel=channel,
+                catalog=catalog,
+                on_success=on_login_success,
+            )
+            switch_frame.Show()
+            app.MainLoop()
 
     network.stop()
 

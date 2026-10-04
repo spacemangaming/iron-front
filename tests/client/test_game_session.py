@@ -568,9 +568,17 @@ class TestKeydownHandling:
         session.handle_keydown(pygame.K_LCTRL)
         assert len(session.network.submitted) == 1
 
-    def test_menu_key_stops_the_session(self, session):
+    def test_menu_key_requests_map_selection_and_waits_for_catalog(self, session):
         session._running = True
-        session.handle_keydown(pygame.K_ESCAPE)
+        with patch.object(session, "send_intent") as send:
+            session.handle_keydown(pygame.K_ESCAPE)
+        send.assert_called_once_with(Intent(kind="leave_map"))
+        assert session._running is True
+        assert session._switch_requested is True
+
+        catalog = Announce(kind="map_list", data={"maps": []})
+        session.process_message(catalog)
+        assert session.map_catalog is catalog
         assert session._running is False
 
     def test_where_am_i_key_speaks_and_sends_no_intent(self, session):

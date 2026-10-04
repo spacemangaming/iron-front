@@ -37,7 +37,7 @@ from iron_front.common.crypto import (
     send_secure_message,
     server_signing_key_from_env,
 )
-from iron_front.common.mapformat import parse_map_file
+from iron_front.common.mapformat import VehicleSpawn, parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.common.ranks import promotion_message
 from iron_front.common.rotation import clock_position, get_2d_distance
@@ -63,7 +63,7 @@ from iron_front.server.entity import Entity, EntityState, World
 from iron_front.server.interest import InterestGrid
 from iron_front.server.inventory import Inventory
 from iron_front.server.loot import LootPile, LootSim
-from iron_front.server.map_selection import await_map_selection, map_display_name
+from iron_front.server.map_selection import await_map_selection, map_catalog_entry
 from iron_front.server.runtime_config import (
     ADMIN_HOST,
     ADMIN_PORT,
@@ -82,6 +82,7 @@ from iron_front.server.runtime_config import (
     RESPAWN_DELAY_SECONDS,
     TICK_HZ,
     VEHICLE_ENTER_RANGE,
+    VEHICLE_RESPAWN_SECONDS,
 )
 from iron_front.server.skills import (
     SkillsConfig,
@@ -108,6 +109,7 @@ class Server:
         content_dir: Path = CONTENT_DIR,
         default_weapon_id: str = DEFAULT_WEAPON_ID,
         respawn_delay: float = RESPAWN_DELAY_SECONDS,
+        vehicle_respawn_delay: float = VEHICLE_RESPAWN_SECONDS,
     ) -> None:
         # Validates the whole roster at startup (Phase 2.1) -- a bad
         # content file must fail here, not mid-fight.
@@ -117,6 +119,7 @@ class Server:
                 raise ValueError(f"no maps found in {content_dir / 'maps'}")
             map_path = next(iter(sorted(self.content.map_paths.values())))
         self.respawn_delay = respawn_delay
+        self.vehicle_respawn_delay = max(0.0, vehicle_respawn_delay)
         self.map_id = map_path.stem
         self.server_signing_key = server_signing_key_from_env()
         self.world = World(map_data=parse_map_file(str(map_path)))
@@ -135,6 +138,8 @@ class Server:
         self.projectiles = ProjectileSim()
         self.deployables = DeployableSim()
         self.vehicles = VehicleSim()
+        self._vehicle_spawn_for: dict[int, VehicleSpawn] = {}
+        self._vehicle_respawn_at: dict[int, float] = {}
         self._spawn_map_vehicles()
         self.smoke: list[SmokeCloud] = []
         self._next_cloud_id = 1
@@ -257,21 +262,47 @@ class Server:
         return None
 
     def _spawn_map_vehicles(self) -> None:
-        """One Vehicle per `vehicle:` directive in the map, once at
-        startup (Phase 2.4). Vehicles don't respawn on destruction in
-        Tier 1 -- simplest behavior that still proves the mechanic."""
+        """Create each authored map vehicle and remember its home spawn."""
         for spawn in self.world.map_data.vehicle_spawns:
-            config = self.content.vehicles.get(spawn.vehicle_id)
-            if config is None:
-                log.warning(
-                    "map vehicle spawn references unknown vehicle %r, skipping",
-                    spawn.vehicle_id,
-                )
+            self._spawn_map_vehicle(spawn)
+
+    def _spawn_map_vehicle(self, spawn: VehicleSpawn) -> int | None:
+        config = self.content.vehicles.get(spawn.vehicle_id)
+        if config is None:
+            log.warning(
+                "map vehicle spawn references unknown vehicle %r, skipping",
+                spawn.vehicle_id,
+            )
+            return None
+        mounted_weapon = None
+        if config.mounted_weapon_id is not None:
+            mounted_weapon = self.content.weapons.get(config.mounted_weapon_id)
+        vehicle = self.vehicles.spawn(config, spawn.x, spawn.y, spawn.z, mounted_weapon)
+        self._vehicle_spawn_for[vehicle.vehicle_id] = spawn
+        return vehicle.vehicle_id
+
+    def _process_vehicle_respawns(self) -> None:
+        now = time.monotonic()
+        for vehicle_id, ready_at in list(self._vehicle_respawn_at.items()):
+            if now < ready_at:
                 continue
-            mounted_weapon = None
-            if config.mounted_weapon_id is not None:
-                mounted_weapon = self.content.weapons.get(config.mounted_weapon_id)
-            self.vehicles.spawn(config, spawn.x, spawn.y, spawn.z, mounted_weapon)
+            spawn = self._vehicle_spawn_for.pop(vehicle_id, None)
+            self._vehicle_respawn_at.pop(vehicle_id, None)
+            self.vehicles.vehicles.pop(vehicle_id, None)
+            if spawn is None:
+                continue
+            new_id = self._spawn_map_vehicle(spawn)
+            if new_id is not None:
+                self._pending_events.append(
+                    {
+                        "type": "vehicle_respawned",
+                        "vehicle_id": new_id,
+                        "vehicle_type": spawn.vehicle_id,
+                        "x": spawn.x,
+                        "y": spawn.y,
+                        "z": spawn.z,
+                    }
+                )
 
     async def _authenticate(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, channel: SecureChannel
@@ -408,22 +439,35 @@ class Server:
             return
         player_id, username = auth_result
 
-        selected = await await_map_selection(
-            reader,
-            writer,
-            channel,
-            {
-                self.map_id: map_display_name(
-                    self.map_id, self.world.map_data.name
-                )
-            },
-        )
-        if selected is None:
-            writer.close()
-            return
-        await self._serve_authenticated_client(
-            reader, writer, channel, player_id, username, peer=peer
-        )
+        while True:
+            selected = await await_map_selection(
+                reader,
+                writer,
+                channel,
+                {
+                    self.map_id: map_catalog_entry(
+                        self.map_id,
+                        self.world.map_data,
+                        self.content.vehicles,
+                        player_count=len(self.clients),
+                    )
+                },
+            )
+            if selected is None:
+                writer.close()
+                return
+            switch_requested = await self._serve_authenticated_client(
+                reader,
+                writer,
+                channel,
+                player_id,
+                username,
+                peer=peer,
+                close_writer=False,
+            )
+            if not switch_requested:
+                writer.close()
+                return
 
     async def _serve_authenticated_client(
         self,
@@ -434,19 +478,24 @@ class Server:
         username: str,
         *,
         peer: object = None,
-    ) -> None:
+        close_writer: bool = True,
+    ) -> bool:
         """Spawn an authenticated player in this map and own the connection."""
 
         entity = await self._open_session(player_id, username, SecureTcpConnection(writer, channel))
         log.info("player %s connected from %s as entity %d", player_id, peer, entity.entity_id)
         await send_secure_message(writer, self._welcome_announce(entity), channel)
 
+        switch_requested = False
         try:
             while True:
                 message = await read_secure_message(reader, channel)
                 if message is None:
                     break
                 if isinstance(message, Intent):
+                    if message.kind == "leave_map":
+                        switch_requested = True
+                        break
                     try:
                         await self.handle_intent(entity.entity_id, message)
                     except Exception:
@@ -463,7 +512,9 @@ class Server:
         finally:
             log.info("client disconnected: entity %d", entity.entity_id)
             await self._close_session(entity.entity_id)
-            writer.close()
+            if close_writer or not switch_requested:
+                writer.close()
+        return switch_requested
 
     def _welcome_announce(self, entity: Entity) -> Announce:
         current_xp = self.player_xp.get(entity.entity_id, 0)
@@ -2656,6 +2707,10 @@ class Server:
                 }
             )
             if destroyed:
+                if vehicle.vehicle_id in self._vehicle_spawn_for:
+                    self._vehicle_respawn_at[vehicle.vehicle_id] = (
+                        time.monotonic() + self.vehicle_respawn_delay
+                    )
                 self._pending_events.append(
                     {
                         "type": "vehicle_destroyed",
@@ -3203,6 +3258,7 @@ class Server:
             self._process_reloads()
             self._expire_smoke()
             self._process_respawns()
+            self._process_vehicle_respawns()
             if self.lootsim is not None:
                 self.lootsim.step()
             events, self._pending_events = self._pending_events, []

@@ -3,6 +3,8 @@
 // fight through the runway base, harbor, and radar station.
 
 mapname:Storm Archipelago
+description:Long-range air and naval combat between three islands, with a runway, harbor, and radar station.
+style:Air and naval operations
 maxx:640
 maxy:420
 maxz:90
