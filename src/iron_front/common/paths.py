@@ -20,4 +20,3 @@ def content_dir() -> Path:
 
 
 DEFAULT_CONTENT_DIR = content_dir()
-DEFAULT_MAP_PATH = DEFAULT_CONTENT_DIR / "maps" / "proving_ground.map"

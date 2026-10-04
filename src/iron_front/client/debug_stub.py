@@ -46,7 +46,9 @@ async def listen(reader: asyncio.StreamReader, channel: SecureChannel) -> None:
             return
 
 
-async def run(host: str, port: int, username: str | None, password: str) -> None:
+async def run(
+    host: str, port: int, username: str | None, password: str, map_id: str | None
+) -> None:
     reader, writer = await asyncio.open_connection(host, port)
     log.info("connected to %s:%d", host, port)
     channel = await perform_client_handshake(
@@ -61,6 +63,17 @@ async def run(host: str, port: int, username: str | None, password: str) -> None
             data={"username": username, "email": f"{username}@example.com", "password": password},
         ),
         channel,
+    )
+
+    catalog = await read_secure_message(reader, channel)
+    if not isinstance(catalog, Announce) or catalog.kind != "map_list":
+        raise RuntimeError(f"expected map list, got {catalog!r}")
+    maps = catalog.data.get("maps", [])
+    chosen = map_id or (str(maps[0]["id"]) if maps else "")
+    if not chosen or chosen not in {str(entry["id"]) for entry in maps}:
+        raise RuntimeError(f"map {chosen!r} is not available")
+    await send_secure_message(
+        writer, Intent(kind="select_map", data={"map_id": chosen}), channel
     )
 
     listen_task = asyncio.create_task(listen(reader, channel))
@@ -79,8 +92,9 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--username", default=None, help="defaults to a random guest name")
     parser.add_argument("--password", default="password")
+    parser.add_argument("--map", default=None, help="map id; defaults to the first available map")
     args = parser.parse_args()
-    asyncio.run(run(args.host, args.port, args.username, args.password))
+    asyncio.run(run(args.host, args.port, args.username, args.password, args.map))
 
 
 if __name__ == "__main__":

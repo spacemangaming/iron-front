@@ -574,7 +574,6 @@ The repository includes a comprehensive suite of utilities for simulation testin
 | :--- | :--- | :--- |
 | `IRON_FRONT_DATABASE_URL` | `postgresql+asyncpg://iron_front:iron_front@localhost:5432/iron_front` | PostgreSQL connection string for persistence |
 | `IRON_FRONT_CONTENT_DIR` | installed content or checkout `content/` | Override the data-driven content directory |
-| `IRON_FRONT_MAP_PATH` | `content/maps/proving_ground.map` | Path to active map file |
 | `IRON_FRONT_SOUNDS_DIR`| `sounds/` | Directory containing unpacked audio files (dev mode) |
 | `IRON_FRONT_SOUNDS_DAT`| `sounds.dat` | Path to sealed encrypted sound archive |
 | `IRON_FRONT_PACK_KEY` | *(None)* | Encryption passphrase for opening `sounds.dat` |
@@ -592,6 +591,10 @@ The repository includes a comprehensive suite of utilities for simulation testin
 | `IRON_FRONT_CONFIG_FILE` | per-machine configuration directory | Override the server settings file location |
 
 Production deployments must configure matching server signing and client public keys. Generate a seed with `python -c "from nacl.signing import SigningKey; k=SigningKey.generate(); print(k.encode().hex()); print(k.verify_key.encode().hex())"`. Network and IPC frames are size-limited and malformed oversized frames are rejected before allocation. Saved Windows client passwords are protected with the current user's DPAPI key rather than written as plaintext. Server configuration defaults to `%PROGRAMDATA%/SpacemanProductions/IronFront` on Windows and the user's XDG configuration directory elsewhere.
+
+After authentication, the server advertises every map under `content/maps/` and the client
+shows an accessible map-selection menu. The player is not spawned until the server validates
+their selection; there is no client-side active-map environment variable.
 
 ---
 

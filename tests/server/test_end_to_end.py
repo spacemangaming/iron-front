@@ -39,9 +39,24 @@ async def _register(port: int, username: str) -> tuple[
         ),
         channel,
     )
-    welcome = await asyncio.wait_for(read_secure_message(reader, channel), timeout=5)
+    welcome = await _select_first_map(reader, writer, channel)
     assert isinstance(welcome, Announce) and welcome.kind == "welcome"
     return reader, writer, channel, welcome
+
+
+async def _select_first_map(reader, writer, channel) -> Announce:
+    catalog = await asyncio.wait_for(read_secure_message(reader, channel), timeout=5)
+    assert isinstance(catalog, Announce) and catalog.kind == "map_list"
+    maps = catalog.data["maps"]
+    assert maps
+    await send_secure_message(
+        writer,
+        Intent(kind="select_map", data={"map_id": maps[0]["id"]}),
+        channel,
+    )
+    welcome = await asyncio.wait_for(read_secure_message(reader, channel), timeout=5)
+    assert isinstance(welcome, Announce)
+    return welcome
 
 
 async def test_register_move_receive_state_delta(running_server, db_session):
@@ -59,7 +74,7 @@ async def test_register_move_receive_state_delta(running_server, db_session):
             channel,
         )
 
-        welcome = await asyncio.wait_for(read_secure_message(reader, channel), timeout=5)
+        welcome = await _select_first_map(reader, writer, channel)
         assert isinstance(welcome, Announce)
         assert welcome.kind == "welcome"
         assert "entity_id" in welcome.data
@@ -154,6 +169,13 @@ async def test_duplicate_registration_gets_auth_error_then_can_retry_login(
 
         await send_secure_message(
             writer, Intent(kind="login", data={"username": username, "password": "correct"}), channel
+        )
+        catalog = await asyncio.wait_for(read_secure_message(reader, channel), timeout=5)
+        assert isinstance(catalog, Announce) and catalog.kind == "map_list"
+        await send_secure_message(
+            writer,
+            Intent(kind="select_map", data={"map_id": catalog.data["maps"][0]["id"]}),
+            channel,
         )
         second = await asyncio.wait_for(read_secure_message(reader, channel), timeout=5)
         assert isinstance(second, Announce) and second.kind == "welcome"

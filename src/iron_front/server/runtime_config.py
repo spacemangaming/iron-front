@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from iron_front.common.paths import DEFAULT_CONTENT_DIR, DEFAULT_MAP_PATH
+from iron_front.common.paths import DEFAULT_CONTENT_DIR
 
 TICK_HZ = 20
 DELTA_MAX_ENTITIES = 48
@@ -29,6 +29,5 @@ REPORT_CONTEXT_CHAT_LINES = 5
 REPORT_CONTEXT_BUFFER_SIZE = 200
 VEHICLE_ENTER_RANGE = 4.0
 
-MAP_PATH = Path(os.environ.get("IRON_FRONT_MAP_PATH", DEFAULT_MAP_PATH))
 CONTENT_DIR = Path(os.environ.get("IRON_FRONT_CONTENT_DIR", DEFAULT_CONTENT_DIR))
 DEFAULT_WEAPON_ID = os.environ.get("IRON_FRONT_DEFAULT_WEAPON", "grenner_p9")

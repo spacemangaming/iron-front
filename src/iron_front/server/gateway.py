@@ -32,6 +32,7 @@ from iron_front.common.ipc import (
 )
 from iron_front.common.protocol import Intent
 from iron_front.server.main import Server
+from iron_front.server.map_selection import await_map_selection, map_display_name
 from iron_front.server.region import RegionGrid
 from iron_front.server.worker import GATEWAY_NAME, ZoneWorker, worker_name_for_region
 
@@ -92,6 +93,22 @@ class Gateway:
             writer.close()
             return
         player_id, username = auth
+        selected = await await_map_selection(
+            reader,
+            writer,
+            channel,
+            {
+                self.auth_server.map_id: (
+                    map_display_name(
+                        self.auth_server.map_id,
+                        self.auth_server.world.map_data.name,
+                    )
+                )
+            },
+        )
+        if selected is None:
+            writer.close()
+            return
         key = str(player_id)
         self.clients[key] = (writer, channel)
         worker = self._worker_for(player_id)

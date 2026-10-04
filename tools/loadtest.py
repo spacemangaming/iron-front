@@ -70,6 +70,21 @@ class LoadClient:
                 Intent(kind="login", data={"username": self.username, "password": self.password}),
                 channel,
             )
+            catalog = await asyncio.wait_for(
+                read_secure_message(reader, channel), WELCOME_TIMEOUT_S
+            )
+            if not isinstance(catalog, Announce) or catalog.kind != "map_list":
+                self.error = "server did not offer a map list"
+                return
+            maps = catalog.data.get("maps", [])
+            if not maps:
+                self.error = "server offered no maps"
+                return
+            await send_secure_message(
+                writer,
+                Intent(kind="select_map", data={"map_id": maps[0]["id"]}),
+                channel,
+            )
             reader_task = asyncio.create_task(self._read_loop(reader, channel))
             if not await self._wait_welcome(stop):
                 self.error = "no welcome in time"

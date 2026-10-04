@@ -48,8 +48,7 @@ from iron_front.common.chat import (
 )
 from iron_front.common.crypto import SecureChannel, read_secure_message, send_secure_message
 from iron_front.common.i18n import IDENTITY, LanguageTable
-from iron_front.common.mapformat import MapData, parse_map_file
-from iron_front.common.paths import DEFAULT_MAP_PATH
+from iron_front.common.mapformat import MapData
 from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.common.smoke import occlusion_between
 from iron_front.common.soundmap import SoundRegistry
@@ -77,12 +76,6 @@ FRAME_RATE = 60
 WINDOW_SIZE = (480, 240)
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-MAP_PATH = Path(os.environ.get("IRON_FRONT_MAP_PATH", DEFAULT_MAP_PATH))
-"""Same env var the server uses. No per-connection map handshake yet --
-the client just assumes the same default the server does; multi-map
-support needs the server to tell the client which map to load, a
-follow-up once more than one map exists."""
-
 DEFAULT_SOUNDS_DIR = REPO_ROOT / "sounds"
 SOUNDS_DIR = Path(os.environ.get("IRON_FRONT_SOUNDS_DIR", DEFAULT_SOUNDS_DIR))
 """Raw sound assets aren't packed yet (README §7a) -- loaded directly
@@ -1892,11 +1885,12 @@ def run_game_session(
     start_x: float,
     start_y: float,
     start_z: float,
+    map_id: str,
     speech: SpeechEngine | None,
     keymap: KeyMap | None = None,
 ) -> None:
-    map_data = parse_map_file(str(MAP_PATH))
     content = ContentRegistry.load(DEFAULT_CONTENT_DIR)
+    map_data = content.map(map_id)
     session = GameSession(
         network=network,
         reader=reader,

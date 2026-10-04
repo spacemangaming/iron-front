@@ -63,6 +63,7 @@ from iron_front.server.entity import Entity, EntityState, World
 from iron_front.server.interest import InterestGrid
 from iron_front.server.inventory import Inventory
 from iron_front.server.loot import LootPile, LootSim
+from iron_front.server.map_selection import await_map_selection, map_display_name
 from iron_front.server.runtime_config import (
     ADMIN_HOST,
     ADMIN_PORT,
@@ -74,7 +75,6 @@ from iron_front.server.runtime_config import (
     DELTA_HEARTBEAT_S,
     DELTA_MAX_ENTITIES,
     HOST,
-    MAP_PATH,
     OWNER_USERNAMES,
     PORT,
     REPORT_CONTEXT_BUFFER_SIZE,
@@ -104,17 +104,22 @@ log = logging.getLogger("iron_front.server")
 class Server:
     def __init__(
         self,
-        map_path: Path = MAP_PATH,
+        map_path: Path | None = None,
         content_dir: Path = CONTENT_DIR,
         default_weapon_id: str = DEFAULT_WEAPON_ID,
         respawn_delay: float = RESPAWN_DELAY_SECONDS,
     ) -> None:
-        self.respawn_delay = respawn_delay
-        self.server_signing_key = server_signing_key_from_env()
-        self.world = World(map_data=parse_map_file(str(map_path)))
         # Validates the whole roster at startup (Phase 2.1) -- a bad
         # content file must fail here, not mid-fight.
         self.content = ContentRegistry.load(content_dir)
+        if map_path is None:
+            if not self.content.map_paths:
+                raise ValueError(f"no maps found in {content_dir / 'maps'}")
+            map_path = next(iter(sorted(self.content.map_paths.values())))
+        self.respawn_delay = respawn_delay
+        self.map_id = map_path.stem
+        self.server_signing_key = server_signing_key_from_env()
+        self.world = World(map_data=parse_map_file(str(map_path)))
         self.default_weapon = self.content.weapon(default_weapon_id)
         self.rank_ladder = self.content.ranks
         self.kill_xp = self.content.kill_xp
@@ -403,6 +408,35 @@ class Server:
             return
         player_id, username = auth_result
 
+        selected = await await_map_selection(
+            reader,
+            writer,
+            channel,
+            {
+                self.map_id: map_display_name(
+                    self.map_id, self.world.map_data.name
+                )
+            },
+        )
+        if selected is None:
+            writer.close()
+            return
+        await self._serve_authenticated_client(
+            reader, writer, channel, player_id, username, peer=peer
+        )
+
+    async def _serve_authenticated_client(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        channel: SecureChannel,
+        player_id: uuid.UUID,
+        username: str,
+        *,
+        peer: object = None,
+    ) -> None:
+        """Spawn an authenticated player in this map and own the connection."""
+
         entity = await self._open_session(player_id, username, SecureTcpConnection(writer, channel))
         log.info("player %s connected from %s as entity %d", player_id, peer, entity.entity_id)
         await send_secure_message(writer, self._welcome_announce(entity), channel)
@@ -440,6 +474,7 @@ class Server:
                 "x": entity.x,
                 "y": entity.y,
                 "z": entity.z,
+                "map_id": self.map_id,
                 "xp": current_xp,
                 "rank": (
                     self.rank_ladder.rank_for(current_xp).name
@@ -3374,7 +3409,9 @@ def main() -> None:
         applied = run_server_update_flow(config, narrate=lambda text: log.info("%s", text))
         if applied:
             return  # relaunch_process re-exec'd us with the new build
-    asyncio.run(Server().run())
+    from iron_front.server.lobby import MapLobby
+
+    asyncio.run(MapLobby().run())
 
 
 if __name__ == "__main__":

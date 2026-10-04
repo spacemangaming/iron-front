@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 
-from iron_front.client.ui.shell import NetworkThread, authenticate
+from iron_front.client.ui.shell import NetworkThread, authenticate, select_map
 from iron_front.common.protocol import Announce
 from iron_front.server.db.repo.players import PlayerRepo
 
@@ -38,8 +38,21 @@ async def test_authenticate_register_against_real_server(running_server, db_sess
         )
         _reader, writer, _channel, response = await asyncio.wrap_future(future)
         assert isinstance(response, Announce)
-        assert response.kind == "welcome"
-        assert "entity_id" in response.data
+        assert response.kind == "map_list"
+        assert response.data["maps"]
+        welcome = await asyncio.wrap_future(
+            network.submit(
+                select_map(
+                    _reader,
+                    writer,
+                    _channel,
+                    response.data["maps"][0]["id"],
+                )
+            )
+        )
+        assert welcome is not None and welcome.kind == "welcome"
+        assert "entity_id" in welcome.data
+        assert welcome.data["map_id"] == response.data["maps"][0]["id"]
         writer.close()
     finally:
         network.stop()

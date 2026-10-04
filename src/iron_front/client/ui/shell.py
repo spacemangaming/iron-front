@@ -59,7 +59,8 @@ async def authenticate(
     host: str, port: int, kind: str, username: str, password: str
 ) -> tuple[Any, Any, SecureChannel, Announce | None]:
     """kind is "login" or "register". Returns (reader, writer, channel,
-    response) -- caller owns the connection afterward on success. The
+    response) -- a successful response is the server's map catalog and
+    the caller owns the connection while the player chooses. The
     handshake runs before any protocol message, since register/login
     intents carry passwords in cleartext otherwise."""
     reader, writer = await asyncio.open_connection(host, port)
@@ -72,6 +73,17 @@ async def authenticate(
     await send_secure_message(writer, Intent(kind=kind, data=data), channel)
     response = await read_secure_message(reader, channel)
     return reader, writer, channel, response
+
+
+async def select_map(
+    reader: Any, writer: Any, channel: SecureChannel, map_id: str
+) -> Announce | None:
+    """Request a spawn on one server-advertised map."""
+    await send_secure_message(
+        writer, Intent(kind="select_map", data={"map_id": map_id}), channel
+    )
+    response = await read_secure_message(reader, channel)
+    return response if isinstance(response, Announce) else None
 
 
 async def send_appeal(
@@ -88,10 +100,10 @@ async def send_appeal(
     return response
 
 
-LoginSuccessCallback = Callable[[Any, Any, SecureChannel, int, float, float, float], None]
-"""Called with (reader, writer, channel, entity_id, x, y, z) once a
-login/register succeeds and the caller (main()) should take over -- e.g.
-to launch the game session."""
+LoginSuccessCallback = Callable[
+    [Any, Any, SecureChannel, int, float, float, float, str], None
+]
+"""Called after authentication and map selection, once spawning succeeds."""
 
 if WX_AVAILABLE:
 
@@ -103,6 +115,112 @@ if WX_AVAILABLE:
         "Settings",
         "Quit",
     ]
+
+    class MapSelectionFrame(wx.Frame):
+        """Accessible post-login map chooser backed by the server catalog."""
+
+        def __init__(
+            self,
+            network: NetworkThread,
+            speech: SpeechEngine | None,
+            reader: Any,
+            writer: Any,
+            channel: SecureChannel,
+            catalog: Announce,
+            on_success: LoginSuccessCallback | None,
+            parent_frame: wx.Frame | None = None,
+        ) -> None:
+            super().__init__(None, title="Iron Front - Choose Map")
+            self.network = network
+            self.speech = speech
+            self.reader = reader
+            self.writer = writer
+            self.channel = channel
+            self.on_success = on_success
+            self.parent_frame = parent_frame
+            self._pending = False
+            self.maps = [
+                entry
+                for entry in catalog.data.get("maps", [])
+                if isinstance(entry, dict) and entry.get("id") and entry.get("name")
+            ]
+
+            panel = wx.Panel(self)
+            sizer = wx.BoxSizer(wx.VERTICAL)
+            sizer.Add(wx.StaticText(panel, label="Choose a map to spawn on"), 0, wx.ALL, 5)
+            self.map_list = wx.ListBox(
+                panel, choices=[str(entry["name"]) for entry in self.maps]
+            )
+            self.spawn_button = wx.Button(panel, label="&Spawn")
+            self.back_button = wx.Button(panel, label="&Disconnect")
+            self.status_ctrl = wx.StaticText(panel, label="")
+            self.spawn_button.Bind(wx.EVT_BUTTON, lambda _event: self._spawn())
+            self.map_list.Bind(wx.EVT_LISTBOX_DCLICK, lambda _event: self._spawn())
+            self.back_button.Bind(wx.EVT_BUTTON, lambda _event: self._disconnect())
+            for control in (self.map_list, self.spawn_button, self.back_button, self.status_ctrl):
+                sizer.Add(control, 0, wx.ALL | wx.EXPAND, 5)
+            panel.SetSizer(sizer)
+            self.Fit()
+            if self.maps:
+                self.map_list.SetSelection(0)
+                self.map_list.SetFocus()
+                self._speak(
+                    "Choose a map to spawn on. "
+                    + ", ".join(str(entry["name"]) for entry in self.maps)
+                )
+            else:
+                self.spawn_button.Disable()
+                self._speak("The server has no maps available.")
+
+        def _spawn(self) -> None:
+            selection = self.map_list.GetSelection()
+            if self._pending or selection == wx.NOT_FOUND:
+                return
+            self._pending = True
+            self.spawn_button.Disable()
+            map_entry = self.maps[selection]
+            self.status_ctrl.SetLabel(f"Spawning on {map_entry['name']}...")
+            self._speak(f"Spawning on {map_entry['name']}...")
+            future = self.network.submit(
+                select_map(self.reader, self.writer, self.channel, str(map_entry["id"]))
+            )
+            future.add_done_callback(lambda result: wx.CallAfter(self._on_spawn_done, result))
+
+        def _on_spawn_done(self, future: asyncio.Future) -> None:
+            self._pending = False
+            self.spawn_button.Enable()
+            try:
+                response = future.result()
+            except OSError as exc:
+                self.status_ctrl.SetLabel(f"Spawn failed: {exc}")
+                self._speak(f"Spawn failed: {exc}")
+                return
+            if response is None or response.kind != "welcome":
+                reason = response.text if response is not None else "Connection closed"
+                self.status_ctrl.SetLabel(reason)
+                self._speak(reason)
+                return
+            if self.on_success is not None:
+                self.on_success(
+                    self.reader,
+                    self.writer,
+                    self.channel,
+                    response.data["entity_id"],
+                    response.data["x"],
+                    response.data["y"],
+                    response.data["z"],
+                    response.data["map_id"],
+                )
+
+        def _disconnect(self) -> None:
+            self.writer.close()
+            if self.parent_frame is not None:
+                self.parent_frame.Show()
+            self.Close()
+
+        def _speak(self, text: str) -> None:
+            if self.speech is not None:
+                self.speech.output(text, priority=Priority.NORMAL)
 
     class MainMenuFrame(wx.Frame):
         """First screen shown -- no connection is made until the player
@@ -131,6 +249,7 @@ if WX_AVAILABLE:
             self.allow_auto_login = allow_auto_login
             self._pending = False
             self.login_frame: LoginFrame | None = None
+            self.map_selection_frame: MapSelectionFrame | None = None
             self.set_account_frame: SetAccountFrame | None = None
             self.settings_frame: SettingsFrame | None = None
 
@@ -218,18 +337,9 @@ if WX_AVAILABLE:
                 self._open_login("login")
                 return
 
-            if isinstance(response, Announce) and response.kind == "welcome":
+            if isinstance(response, Announce) and response.kind == "map_list":
                 self._speak(f"Welcome back, {config.username}.")
-                if self.on_success is not None:
-                    self.on_success(
-                        reader,
-                        writer,
-                        channel,
-                        response.data["entity_id"],
-                        response.data["x"],
-                        response.data["y"],
-                        response.data["z"],
-                    )
+                self._open_map_selection(reader, writer, channel, response)
                 return
             if isinstance(response, Announce) and response.kind == "banned":
                 self._open_login("login")
@@ -242,6 +352,26 @@ if WX_AVAILABLE:
             reason = response.text if isinstance(response, Announce) else "Login failed"
             self._speak(f"Login failed: {reason}. Opening login screen.")
             self._open_login("login")
+
+        def _open_map_selection(
+            self,
+            reader: Any,
+            writer: Any,
+            channel: SecureChannel,
+            catalog: Announce,
+        ) -> None:
+            self.map_selection_frame = MapSelectionFrame(
+                self.network,
+                self.speech,
+                reader,
+                writer,
+                channel,
+                catalog,
+                self.on_success,
+                parent_frame=self,
+            )
+            self.map_selection_frame.Show()
+            self.Hide()
 
         def _open_login(self, mode: str) -> None:
             self.login_frame = LoginFrame(
@@ -459,6 +589,7 @@ if WX_AVAILABLE:
             self.reader = None
             self.writer = None
             self.channel: SecureChannel | None = None
+            self.map_selection_frame: MapSelectionFrame | None = None
             self._pending = False
             """Guards against a double-submit (e.g. a screen-reader user
             pressing Enter twice before hearing "...ing in") starting a
@@ -569,10 +700,10 @@ if WX_AVAILABLE:
                 # connection open so the appeal goes out on it.
                 self._show_banned(response)
                 return
-            if isinstance(response, Announce) and response.kind == "welcome":
+            if isinstance(response, Announce) and response.kind == "map_list":
                 self.reader, self.writer, self.channel = reader, writer, channel
-                self._set_status("Connected.")
-                self._speak("Connected. Welcome to Iron Front.")
+                self._set_status("Authenticated. Choose a map.")
+                self._speak("Connected. Choose a map to spawn on.")
                 # Save credentials / auto-login state
                 username = self.username_ctrl.GetValue().strip()
                 password = self.password_ctrl.GetValue()
@@ -580,16 +711,18 @@ if WX_AVAILABLE:
                 self.config.password = password
                 self.config.auto_login = self.auto_login_ctrl.IsChecked()
                 self.config.save()
-                if self.on_success is not None:
-                    self.on_success(
-                        reader,
-                        writer,
-                        channel,
-                        response.data["entity_id"],
-                        response.data["x"],
-                        response.data["y"],
-                        response.data["z"],
-                    )
+                self.map_selection_frame = MapSelectionFrame(
+                    self.network,
+                    self.speech,
+                    reader,
+                    writer,
+                    channel,
+                    response,
+                    self.on_success,
+                    parent_frame=self.main_menu,
+                )
+                self.map_selection_frame.Show()
+                self.Hide()
                 return
             self._request_failed("Unexpected server response.", None)
 
@@ -687,10 +820,18 @@ def main(
         speech = None
 
     login_result: dict[str, Any] = {}
+    startup_map_frame: MapSelectionFrame | None = None
 
-    def on_login_success(reader, writer, channel, entity_id, x, y, z) -> None:
+    def on_login_success(reader, writer, channel, entity_id, x, y, z, map_id) -> None:
         login_result.update(
-            reader=reader, writer=writer, channel=channel, entity_id=entity_id, x=x, y=y, z=z
+            reader=reader,
+            writer=writer,
+            channel=channel,
+            entity_id=entity_id,
+            x=x,
+            y=y,
+            z=z,
+            map_id=map_id,
         )
         wx.GetApp().ExitMainLoop()
 
@@ -708,18 +849,19 @@ def main(
                 authenticate(host, port, "login", config.username, config.password)
             )
             reader, writer, channel, response = future.result(timeout=10.0)
-            if isinstance(response, Announce) and response.kind == "welcome":
+            if isinstance(response, Announce) and response.kind == "map_list":
                 if speech is not None:
                     speech.output(f"Welcome back, {config.username}.", priority=Priority.NORMAL)
-                login_result.update(
+                startup_map_frame = MapSelectionFrame(
+                    network,
+                    speech,
                     reader=reader,
                     writer=writer,
                     channel=channel,
-                    entity_id=response.data["entity_id"],
-                    x=response.data["x"],
-                    y=response.data["y"],
-                    z=response.data["z"],
+                    catalog=response,
+                    on_success=on_login_success,
                 )
+                startup_map_frame.Show()
             elif isinstance(response, Announce) and response.kind == "banned":
                 if speech is not None:
                     speech.output(f"Account banned: {response.text}", priority=Priority.COMBAT)
@@ -736,7 +878,7 @@ def main(
                     f"Auto-login error: {exc}. Opening main menu.", priority=Priority.NORMAL
                 )
 
-    if not login_result:
+    if not login_result and startup_map_frame is None:
         frame = MainMenuFrame(
             network,
             speech,
@@ -751,6 +893,7 @@ def main(
             frame._on_select("Set Account")
         else:
             frame.Show()
+    if not login_result:
         app.MainLoop()
     # app.MainLoop() returns either because the player quit (login_result
     # stays empty) or a login succeeded (on_login_success populated it and
@@ -768,6 +911,7 @@ def main(
             login_result["x"],
             login_result["y"],
             login_result["z"],
+            login_result["map_id"],
             speech,
         )
 
