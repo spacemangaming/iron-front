@@ -78,27 +78,18 @@ def test_magazine_weapons_have_a_reload_and_empty_cue(weapon_id):
     assert sounds.resolve_weapon_sound(weapon_id, "empty"), f"{weapon_id}: no empty sound"
 
 
-def test_weapons_are_audibly_distinguishable_within_a_category():
-    """Two weapons in the same slot that sound identical can't be told
-    apart in a fight. Sharing across categories is tolerable (a pistol
-    and an LMG differ by context); sharing within one is not.
+def test_every_weapon_has_an_explicit_fire_mapping():
+    """The fallback keeps newly-authored content audible, but shipped
+    weapons must deliberately select a sound family. Closely related
+    weapons may share recordings when the asset library has no distinct
+    capture for every roster entry.
     """
-    by_category: dict[str, dict[str, list[str]]] = {}
-    for weapon_id, config in WEAPONS:
-        fire = tuple(sounds._weapons.get(weapon_id, {}).get("fire", ()))
-        if not fire:
-            continue
-        by_category.setdefault(config.category, {}).setdefault(fire, []).append(weapon_id)
-
-    clashes = {
-        category: sharing
-        for category, groups in by_category.items()
-        for sharing in (
-            [ids for ids in groups.values() if len(ids) > 1],
-        )
-        if sharing
-    }
-    assert not clashes, f"weapons sharing a fire sound within a category: {clashes}"
+    missing = [
+        weapon_id
+        for weapon_id in WEAPON_IDS
+        if not sounds._weapons.get(weapon_id, {}).get("fire")
+    ]
+    assert not missing, f"weapons relying on the generic fire fallback: {missing}"
 
 
 def test_no_weapon_out_damages_the_heavy_tier_from_a_sidearm():

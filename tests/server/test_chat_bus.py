@@ -59,7 +59,11 @@ async def _wait_for(worker: ZoneWorker, player_id: str, timeout: float = 15.0):
     deadline = asyncio.get_event_loop().time() + timeout
     while asyncio.get_event_loop().time() < deadline:
         entity = worker.server.entity_for_player(player_id)
-        if entity is not None and entity.entity_id in worker.server.clients:
+        if (
+            entity is not None
+            and entity.entity_id in worker.server.clients
+            and entity.entity_id in worker._relay_tasks
+        ):
             return entity
         await asyncio.sleep(0.05)
     raise AssertionError(f"{player_id} never arrived at {worker.name}")

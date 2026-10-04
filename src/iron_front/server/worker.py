@@ -90,13 +90,27 @@ class ZoneWorker:
 
     async def stop(self) -> None:
         self._running = False
-        for task in (self._inbound_task, self._boundary_task):
-            if task is not None:
-                task.cancel()
-        for task in self._relay_tasks.values():
+        tasks = [
+            task
+            for task in (
+                self._inbound_task,
+                self._boundary_task,
+                *self._relay_tasks.values(),
+                self.server._tick_task,
+                self.server._role_seed_task,
+            )
+            if task is not None
+        ]
+        for task in tasks:
             task.cancel()
-        if self.ipc._writer is not None:  # type: ignore[union-attr]
-            self.ipc._writer.close()  # type: ignore[union-attr]
+        if tasks:
+            done, pending = await asyncio.wait(tasks, timeout=1.0)
+            if done:
+                await asyncio.gather(*done, return_exceptions=True)
+            if pending:
+                log.warning("worker %s shutdown left %d task(s) cancelling", self.name, len(pending))
+        self._relay_tasks.clear()
+        await self.ipc.close()
 
     # -- attach / detach ---------------------------------------------------
 

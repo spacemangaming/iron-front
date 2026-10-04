@@ -95,6 +95,7 @@ if WX_AVAILABLE:
     MAIN_MENU_ITEMS = [
         "Log In",
         "Register",
+        "Set Account",
         "Ops Dashboard",
         "Settings",
         "Quit",
@@ -115,6 +116,7 @@ if WX_AVAILABLE:
             port: int = 8765,
             on_success: LoginSuccessCallback | None = None,
             game_name: str = "Iron Front",
+            allow_auto_login: bool = True,
         ) -> None:
             super().__init__(None, title=game_name)
             self.network = network
@@ -123,7 +125,11 @@ if WX_AVAILABLE:
             self.port = port
             self.on_success = on_success
             self.game_name = game_name
+            self.allow_auto_login = allow_auto_login
+            self._pending = False
             self.login_frame: LoginFrame | None = None
+            self.set_account_frame: SetAccountFrame | None = None
+            self.settings_frame: SettingsFrame | None = None
 
             panel = wx.Panel(self)
             sizer = wx.BoxSizer(wx.VERTICAL)
@@ -150,8 +156,25 @@ if WX_AVAILABLE:
             return handler
 
         def _on_select(self, label: str) -> None:
-            if label in ("Log In", "Register"):
-                self._open_login("login" if label == "Log In" else "register")
+            if label == "Log In":
+                from iron_front.client.config import ClientConfig
+
+                config = ClientConfig.load()
+                if (
+                    self.allow_auto_login
+                    and config.auto_login
+                    and config.username
+                    and config.password
+                ):
+                    self._do_auto_login(config)
+                else:
+                    self._open_login("login")
+            elif label == "Register":
+                self._open_login("register")
+            elif label == "Set Account":
+                self.set_account_frame = SetAccountFrame(self.speech, main_menu=self)
+                self.set_account_frame.Show()
+                self.Hide()
             elif label == "Ops Dashboard":
                 from iron_front.client.ui import ops_dashboard
 
@@ -169,6 +192,54 @@ if WX_AVAILABLE:
             elif label == "Quit":
                 self.Close()
 
+        def _do_auto_login(self, config: Any) -> None:
+            if self._pending:
+                return
+            self._pending = True
+            for btn in self.buttons:
+                btn.Disable()
+            self._speak(f"Logging in as {config.username}...")
+            future = self.network.submit(
+                authenticate(self.host, self.port, "login", config.username, config.password)
+            )
+            future.add_done_callback(lambda f: wx.CallAfter(self._on_auto_login_done, f, config))
+
+        def _on_auto_login_done(self, future: asyncio.Future, config: Any) -> None:
+            self._pending = False
+            for btn in self.buttons:
+                btn.Enable()
+            try:
+                reader, writer, channel, response = future.result()
+            except OSError as exc:
+                self._speak(f"Connection failed: {exc}. Opening login screen.")
+                self._open_login("login")
+                return
+
+            if isinstance(response, Announce) and response.kind == "welcome":
+                self._speak(f"Welcome back, {config.username}.")
+                if self.on_success is not None:
+                    self.on_success(
+                        reader,
+                        writer,
+                        channel,
+                        response.data["entity_id"],
+                        response.data["x"],
+                        response.data["y"],
+                        response.data["z"],
+                    )
+                return
+            if isinstance(response, Announce) and response.kind == "banned":
+                self._open_login("login")
+                if self.login_frame is not None:
+                    self.login_frame.reader = reader
+                    self.login_frame.writer = writer
+                    self.login_frame.channel = channel
+                    self.login_frame._show_banned(response)
+                return
+            reason = response.text if isinstance(response, Announce) else "Login failed"
+            self._speak(f"Login failed: {reason}. Opening login screen.")
+            self._open_login("login")
+
         def _open_login(self, mode: str) -> None:
             self.login_frame = LoginFrame(
                 self.network,
@@ -181,6 +252,80 @@ if WX_AVAILABLE:
             )
             self.login_frame.Show()
             self.Hide()
+
+        def _speak(self, text: str) -> None:
+            if self.speech is not None:
+                self.speech.output(text, priority=Priority.NORMAL)
+
+    class SetAccountFrame(wx.Frame):
+        """Configures saved account credentials and auto-login preference
+        without logging in or registering over the network."""
+
+        def __init__(
+            self,
+            speech: SpeechEngine | None,
+            main_menu: MainMenuFrame | None = None,
+        ) -> None:
+            super().__init__(None, title="Iron Front - Set Account")
+            self.speech = speech
+            self.main_menu = main_menu
+            from iron_front.client.config import ClientConfig
+
+            self.config = ClientConfig.load()
+
+            panel = wx.Panel(self)
+            self.panel = panel
+            sizer = wx.BoxSizer(wx.VERTICAL)
+
+            title = wx.StaticText(panel, label="Set Account Credentials")
+            sizer.Add(title, 0, wx.ALL, 5)
+
+            user_label = wx.StaticText(panel, label="&Username")
+            self.user_ctrl = wx.TextCtrl(panel, value=self.config.username)
+            sizer.Add(user_label, 0, wx.ALL | wx.EXPAND, 5)
+            sizer.Add(self.user_ctrl, 0, wx.ALL | wx.EXPAND, 5)
+
+            pass_label = wx.StaticText(panel, label="&Password")
+            self.pass_ctrl = wx.TextCtrl(panel, value=self.config.password, style=wx.TE_PASSWORD)
+            sizer.Add(pass_label, 0, wx.ALL | wx.EXPAND, 5)
+            sizer.Add(self.pass_ctrl, 0, wx.ALL | wx.EXPAND, 5)
+
+            self.auto_login_ctrl = wx.CheckBox(
+                panel, label="&Enable auto-login (log in immediately when pressing Log In)"
+            )
+            self.auto_login_ctrl.SetValue(self.config.auto_login)
+            sizer.Add(self.auto_login_ctrl, 0, wx.ALL | wx.EXPAND, 5)
+
+            self.save_button = wx.Button(panel, label="&Save Account")
+            self.back_button = wx.Button(panel, label="&Back to Main Menu")
+            self.status_ctrl = wx.StaticText(panel, label="")
+
+            self.save_button.Bind(wx.EVT_BUTTON, lambda evt: self._save())
+            self.back_button.Bind(wx.EVT_BUTTON, lambda evt: self._back())
+
+            sizer.Add(self.save_button, 0, wx.ALL | wx.EXPAND, 5)
+            sizer.Add(self.back_button, 0, wx.ALL | wx.EXPAND, 5)
+            sizer.Add(self.status_ctrl, 0, wx.ALL | wx.EXPAND, 5)
+
+            panel.SetSizer(sizer)
+            self.Fit()
+            self.user_ctrl.SetFocus()
+            self._speak("Set Account. Enter username and password.")
+
+        def _save(self) -> None:
+            self.config.username = self.user_ctrl.GetValue().strip()
+            self.config.password = self.pass_ctrl.GetValue()
+            self.config.auto_login = self.auto_login_ctrl.IsChecked()
+            self.config.save()
+            self.status_ctrl.SetLabel("Account credentials saved.")
+            self._speak("Account credentials saved.")
+            self._back()
+
+        def _back(self) -> None:
+            if self.main_menu is not None:
+                self.main_menu.Show()
+                self.main_menu.buttons[0].SetFocus()
+            self.Close()
 
         def _speak(self, text: str) -> None:
             if self.speech is not None:
@@ -429,12 +574,8 @@ if WX_AVAILABLE:
                 username = self.username_ctrl.GetValue().strip()
                 password = self.password_ctrl.GetValue()
                 self.config.username = username
-                if self.auto_login_ctrl.IsChecked():
-                    self.config.password = password
-                    self.config.auto_login = True
-                else:
-                    self.config.password = ""
-                    self.config.auto_login = False
+                self.config.password = password
+                self.config.auto_login = self.auto_login_ctrl.IsChecked()
                 self.config.save()
                 if self.on_success is not None:
                     self.on_success(
@@ -518,6 +659,8 @@ def main(
     port: int = 8765,
     game_name: str = "Iron Front",
     allow_auto_login: bool = True,
+    startup_auto_login: bool = False,
+    open_set_account: bool = False,
 ) -> None:
     if not WX_AVAILABLE:
         raise RuntimeError(
@@ -548,7 +691,13 @@ def main(
         )
         wx.GetApp().ExitMainLoop()
 
-    if allow_auto_login and config.auto_login and config.username and config.password:
+    if (
+        startup_auto_login
+        and allow_auto_login
+        and config.auto_login
+        and config.username
+        and config.password
+    ):
         if speech is not None:
             speech.output(f"Auto-logging in as {config.username}...", priority=Priority.NORMAL)
         try:
@@ -578,7 +727,7 @@ def main(
                         f"Auto-login failed: {reason}. Opening main menu.",
                         priority=Priority.NORMAL,
                     )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- UI boundary must restore the main menu
             if speech is not None:
                 speech.output(
                     f"Auto-login error: {exc}. Opening main menu.", priority=Priority.NORMAL
@@ -586,9 +735,19 @@ def main(
 
     if not login_result:
         frame = MainMenuFrame(
-            network, speech, host, port, on_success=on_login_success, game_name=game_name
+            network,
+            speech,
+            host,
+            port,
+            on_success=on_login_success,
+            game_name=game_name,
+            allow_auto_login=allow_auto_login,
         )
-        frame.Show()
+        if open_set_account:
+            frame.Show()
+            frame._on_select("Set Account")
+        else:
+            frame.Show()
         app.MainLoop()
     # app.MainLoop() returns either because the player quit (login_result
     # stays empty) or a login succeeded (on_login_success populated it and

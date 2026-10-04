@@ -1,11 +1,9 @@
 """Unit tests for client configuration, auto-login, and output device selection."""
 from __future__ import annotations
 
-import os
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
-
-import pytest
 
 from iron_front.client.config import (
     ClientConfig,
@@ -95,3 +93,105 @@ def test_resolve_output_device_driver_id_numeric_fallback():
 def test_resolve_output_device_driver_id_none_if_no_devices():
     cfg = ClientConfig(output_device_name="Any")
     assert resolve_output_device_driver_id(cfg, []) is None
+
+
+def test_main_cli_arguments():
+    from iron_front.client import main as client_main
+
+    # Test parser options exist and parse properly
+    with patch.object(
+        sys,
+        "argv",
+        [
+            "client",
+            "--auto-login",
+            "--set-account",
+            "--host",
+            "10.0.0.1",
+            "--port",
+            "9999",
+        ],
+    ), patch.object(client_main, "_maybe_update"), patch.object(
+        client_main, "_attribution_splash"
+    ), patch("iron_front.client.ui.shell.main") as mock_shell_main:
+        client_main.main()
+        mock_shell_main.assert_called_once_with(
+            "10.0.0.1",
+            9999,
+            game_name=client_main.GAME_NAME,
+            allow_auto_login=True,
+            startup_auto_login=True,
+            open_set_account=True,
+        )
+
+
+def test_main_menu_contains_set_account():
+    from iron_front.client.ui.shell import MAIN_MENU_ITEMS
+
+    assert "Set Account" in MAIN_MENU_ITEMS
+    assert "Log In" in MAIN_MENU_ITEMS
+    assert "Register" in MAIN_MENU_ITEMS
+
+
+def test_set_account_frame_saves_config(tmp_path, monkeypatch):
+    import wx
+
+    from iron_front.client.ui.shell import SetAccountFrame
+
+    config_file = tmp_path / "spacemanproductions" / "ironfront" / "config.json"
+    monkeypatch.setattr(
+        "iron_front.client.config.get_client_config_path", lambda: config_file
+    )
+
+    _app = wx.GetApp() or wx.App(False)
+    frame = SetAccountFrame(speech=None)
+
+    frame.user_ctrl.SetValue("valkyrie_pilot")
+    frame.pass_ctrl.SetValue("top_secret_pass")
+    frame.auto_login_ctrl.SetValue(True)
+
+    frame._save()
+
+    assert config_file.exists()
+    loaded = ClientConfig.load(config_file)
+    assert loaded.username == "valkyrie_pilot"
+    assert loaded.password == "top_secret_pass"
+    assert loaded.auto_login is True
+    frame.Destroy()
+def test_main_menu_log_in_button_auto_login(tmp_path, monkeypatch):
+    import wx
+
+    from iron_front.client.ui.shell import MainMenuFrame
+
+    config_file = tmp_path / "spacemanproductions" / "ironfront" / "config.json"
+    monkeypatch.setattr(
+        "iron_front.client.config.get_client_config_path", lambda: config_file
+    )
+
+    # 1. When auto_login is False: opens LoginFrame
+    cfg = ClientConfig(username="user1", password="pw1", auto_login=False)
+    cfg.save(config_file)
+
+    _app = wx.GetApp() or wx.App(False)
+    mock_network = MagicMock()
+    frame = MainMenuFrame(mock_network, speech=None, allow_auto_login=True)
+
+    with patch.object(frame, "_open_login") as mock_open_login, patch.object(
+        frame, "_do_auto_login"
+    ) as mock_auto_login:
+        frame._on_select("Log In")
+        mock_open_login.assert_called_once_with("login")
+        mock_auto_login.assert_not_called()
+
+    # 2. When auto_login is True: calls _do_auto_login
+    cfg.auto_login = True
+    cfg.save(config_file)
+
+    with patch.object(frame, "_open_login") as mock_open_login, patch.object(
+        frame, "_do_auto_login"
+    ) as mock_auto_login:
+        frame._on_select("Log In")
+        mock_auto_login.assert_called_once()
+        mock_open_login.assert_not_called()
+
+    frame.Destroy()

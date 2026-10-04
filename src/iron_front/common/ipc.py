@@ -85,6 +85,22 @@ class IpcHub:
         if self._server is not None:
             self._server.close()
             await self._server.wait_closed()
+            self._server = None
+        connections = list(self.connections.values())
+        self.connections.clear()
+        for connection in connections:
+            connection.writer.close()
+        if connections:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(
+                        *(connection.writer.wait_closed() for connection in connections),
+                        return_exceptions=True,
+                    ),
+                    timeout=1.0,
+                )
+            except TimeoutError:
+                log.warning("timed out closing %d IPC hub connection(s)", len(connections))
 
     async def _on_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         hello = await read_message(reader)
@@ -150,6 +166,18 @@ class IpcClient:
         if message is None:
             return None
         return message.get("payload")
+
+    async def close(self) -> None:
+        """Close the bus connection and release its stream deterministically."""
+        writer, self._writer = self._writer, None
+        self._reader = None
+        if writer is None:
+            return
+        writer.close()
+        try:
+            await asyncio.wait_for(writer.wait_closed(), timeout=1.0)
+        except (ConnectionError, RuntimeError, TimeoutError):
+            pass
 
 
 def encode_game_message(message) -> dict:

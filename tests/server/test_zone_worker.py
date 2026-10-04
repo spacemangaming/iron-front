@@ -151,7 +151,10 @@ async def test_boundary_handoff_moves_the_player_between_workers(hub):
         for _ in range(60):
             await asyncio.sleep(0.1)
             entity_b = worker_b.server.entity_for_player(str(player_id))
-            if entity_b is not None:
+            if (
+                entity_b is not None
+                and entity_b.entity_id in worker_b._relay_tasks
+            ):
                 break
         assert entity_b is not None, "handoff never arrived at worker B"
         assert entity_b.x == 150.0  # exact position -- no visible transition
@@ -172,8 +175,13 @@ async def test_client_lost_cleans_the_session(hub, running_worker):
         topic_for_worker(running_worker.name),
         {"type": "attach", "player_id": str(player_id), "username": "bob"},
     )
-    await asyncio.sleep(0.2)
-    assert running_worker.server.entity_for_player(str(player_id)) is not None
+    for _ in range(100):
+        await asyncio.sleep(0.05)
+        entity = running_worker.server.entity_for_player(str(player_id))
+        if entity is not None and entity.entity_id in running_worker._relay_tasks:
+            break
+    assert entity is not None
+    assert entity.entity_id in running_worker._relay_tasks
 
     await gateway.publish(
         topic_for_worker(running_worker.name),

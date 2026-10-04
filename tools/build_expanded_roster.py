@@ -4,7 +4,6 @@ maps all necessary audio keys, and validates content.
 """
 import json
 from pathlib import Path
-import sys
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONTENT_DIR = REPO_ROOT / "content"
@@ -1474,8 +1473,8 @@ NEW_WEAPONS = {
         "fire_interval": 250,
         "auto": False,
         "range": 16,
-        "min_damage": 65,
-        "max_damage": 130,
+        "min_damage": 50,
+        "max_damage": 100,
         "spread": 18.0,
         "mag_size": 2,
         "ammo_type": "12 gauge",

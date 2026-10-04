@@ -5,6 +5,12 @@
       "berettaM9fire2.ogg",
       "berettaM9fire3.ogg"
     ],
+    "reload": [
+      "m4reload.ogg"
+    ],
+    "empty": [
+      "gun-dry-firing-1-96426.ogg"
+    ],
     "explode": [
       "grenadeexplode.ogg"
     ],

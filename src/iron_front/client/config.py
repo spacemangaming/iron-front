@@ -14,7 +14,6 @@ import logging
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
 
 log = logging.getLogger("iron_front.client.config")
 
@@ -75,9 +74,10 @@ class ClientConfig:
 def get_available_audio_devices() -> list[tuple[int, str]]:
     """Return [(driver_id, name), ...] using FMOD if available, else empty list."""
     try:
+        import pyfmodex
+
         from iron_front.client.audio.engine import FMOD_AVAILABLE, FMOD_HEADER_VERSION
         from iron_front.client.dll_bootstrap import bootstrap
-        import pyfmodex
 
         if not FMOD_AVAILABLE:
             bootstrap()

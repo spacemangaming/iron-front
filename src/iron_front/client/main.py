@@ -26,9 +26,19 @@ def main() -> None:
     parser.add_argument("--host", default=NET_ADDRESS)
     parser.add_argument("--port", type=int, default=NET_PORT)
     parser.add_argument(
+        "--auto-login",
+        action="store_true",
+        help="Attempt auto-login immediately on launch instead of waiting for Log In button",
+    )
+    parser.add_argument(
         "--no-auto-login",
         action="store_true",
-        help="Skip auto-login and open main menu directly",
+        help="Skip auto-login and open login prompt when Log In is pressed",
+    )
+    parser.add_argument(
+        "--set-account",
+        action="store_true",
+        help="Configure saved credentials and auto-login setting without logging in or registering",
     )
     args = parser.parse_args()
 
@@ -42,6 +52,8 @@ def main() -> None:
         args.port,
         game_name=GAME_NAME,
         allow_auto_login=not args.no_auto_login,
+        startup_auto_login=args.auto_login and not args.no_auto_login,
+        open_set_account=args.set_account,
     )
 
 

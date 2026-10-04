@@ -255,6 +255,7 @@ async def test_get_update_config(server, client, db_session, monkeypatch):
 
 async def test_publish_update_flow(server, client, db_session):
     from unittest.mock import AsyncMock, patch
+
     from aiohttp import FormData
 
     client = await _logged_in_client(server, client, db_session)
