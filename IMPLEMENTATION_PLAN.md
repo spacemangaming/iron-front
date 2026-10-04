@@ -18,19 +18,17 @@ from the two reference codebases each piece is adapted from**.
 
 ## 1. Where the project stands today
 
-`src/iron_front/` is a milestone-1 stub, roughly 200 lines of real code:
+The project is now a substantial playable implementation: an authoritative
+20 Hz server, encrypted client transport, regional worker/gateway seams,
+interest-managed deltas, combat, vehicles, inventory, progression, squads,
+staff administration, accessible wx/Prism UI, FMOD audio, signed updates,
+and data-driven content. The shipped roster contains 120 weapons and 56
+vehicles. PostgreSQL repositories and four Alembic migrations back account,
+stats, inventory, skill, session, and staff state.
 
-| File | State |
-|---|---|
-| `common/protocol.py` | 4-byte length prefix + JSON body. Framing is right; codec is a placeholder |
-| `server/entity.py` | `Entity(id, x, y, hp)` + `World` dict. No z-axis, no facing, no collision, no map |
-| `server/main.py` | One asyncio TCP server, 20 Hz tick, **broadcasts the full world to everyone** (no interest management) |
-| `server/db/models.py` | Postgres schema: `players`, `player_stats`, `inventory`, `staff_actions`, `bans_mutes`, `sessions` — modelled, never queried |
-| `client/main.py` | Connects, sends one hardcoded move, logs received packets. No UI, no audio, no speech |
-| `migrations/` | Alembic wired up, `0001_initial_schema` present |
-
-So: the skeleton matches the README's architecture, and nothing gameplay-facing exists yet.
-Everything gameplay-facing already exists, working, in the two references.
+The cluster entry point still runs its workers in one asyncio process. The
+IPC and handoff boundaries are real and tested, but process-per-core
+deployment remains future scale-out work rather than a current claim.
 
 ## 2. What the references actually give us
 
@@ -347,18 +345,19 @@ unchecked until those sessions happen.
 
 ## 8. Immediate next actions
 
-Status as of 2026-09-12: **Phases 0, 1, 2 complete; Phase 4.1 (ranks/XP/
-stats) complete.** The content pipeline is closed out (31 weapons, 6
-vehicles incl. air, rank ladder); progression has a persisted spine and
-two spoken hotkeys. Both former §6 blockers under Phase 2 are decided and
-recorded.
+Status as of 2026-10-04: **Phases 0–2 and 4–7 are substantially complete.**
+The content pipeline ships 120 weapons, 56 vehicles, maps, ranks, loadouts,
+loot, skills, attachments, and staff roles. CI, complete wheel packaging,
+installed-runtime content discovery, signed server handshakes, bounded
+network frames, protected Windows credentials, and external server config
+storage are in place.
 
 Two items carry live-verification debt (same status as 2.3b's occlusion call
 at the time): the FMOD doppler path (2.5) and the `set_file_system` callback
 signatures against the vendored 2.3.14 DLL (2.7) — both need a real Windows
 box with the sound library; everything underneath them is unit-tested.
 
-Phase 4 is complete (4.1–4.7). Next up (in plan order): Phase 5 — the
-staff system, before any real playerbase. Phase 3 scale-out stays blocked
-on the target-player-count question, and the leaked ZHA server key is
-still only worth rotating if it's ever live anywhere (§7).
+The remaining architectural work is Phase 3's true process-per-core scale-out
+and continued decomposition of the large server and client-session
+orchestrators. The current in-process workers remain the supported topology
+until target concurrency and deployment constraints are fixed.

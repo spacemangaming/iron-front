@@ -5,15 +5,20 @@ import asyncio
 import pytest
 from nacl.exceptions import CryptoError
 from nacl.public import PublicKey
+from nacl.signing import SigningKey
 
 from iron_front.common.crypto import (
+    HEADER,
+    MAX_SEALED_FRAME_SIZE,
     SecureChannel,
     generate_keypair,
+    perform_client_handshake,
     perform_handshake,
+    perform_server_handshake,
     read_sealed_frame,
     seal_frame,
 )
-from iron_front.common.protocol import Intent, decode, encode
+from iron_front.common.protocol import FrameTooLargeError, Intent, decode, encode
 
 
 def test_generate_keypair_returns_fresh_distinct_keys():
@@ -107,6 +112,29 @@ class TestHandshakeAndSealedFrames:
         ciphertext = client_channel.seal(b"ping")
         assert server_channel.unseal(ciphertext) == b"ping"
 
+    async def test_authenticated_handshake_verifies_pinned_server(self, loopback_pair):
+        (c_reader, c_writer), (s_reader, s_writer) = loopback_pair
+        signing_key = SigningKey.generate()
+        client_channel, server_channel = await asyncio.gather(
+            perform_client_handshake(
+                c_reader, c_writer, generate_keypair(), signing_key.verify_key
+            ),
+            perform_server_handshake(s_reader, s_writer, generate_keypair(), signing_key),
+        )
+        assert server_channel.unseal(client_channel.seal(b"authenticated")) == b"authenticated"
+
+    async def test_authenticated_handshake_rejects_wrong_pin(self, loopback_pair):
+        (c_reader, c_writer), (s_reader, s_writer) = loopback_pair
+        server_key = SigningKey.generate()
+        results = await asyncio.gather(
+            perform_client_handshake(
+                c_reader, c_writer, generate_keypair(), SigningKey.generate().verify_key
+            ),
+            perform_server_handshake(s_reader, s_writer, generate_keypair(), server_key),
+            return_exceptions=True,
+        )
+        assert isinstance(results[0], CryptoError)
+
     async def test_sealed_protocol_message_round_trips(self, loopback_pair):
         (c_reader, c_writer), (s_reader, s_writer) = loopback_pair
         client_key, server_key = generate_keypair(), generate_keypair()
@@ -151,6 +179,18 @@ class TestHandshakeAndSealedFrames:
 
         result = await read_sealed_frame(s_reader, server_channel)
         assert result is None  # rejected, not raised -- caller sees a clean failure
+
+    async def test_read_sealed_frame_rejects_oversized_frame_before_buffering(
+        self, loopback_pair
+    ):
+        (c_reader, _), (_, s_writer) = loopback_pair
+        local_key, peer_key = generate_keypair(), generate_keypair()
+        channel = SecureChannel(local_key, peer_key.public_key)
+        s_writer.write(HEADER.pack(MAX_SEALED_FRAME_SIZE + 1))
+        await s_writer.drain()
+
+        with pytest.raises(FrameTooLargeError):
+            await read_sealed_frame(c_reader, channel)
 
 
 def test_public_key_is_32_bytes():

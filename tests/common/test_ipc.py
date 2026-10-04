@@ -2,9 +2,17 @@
 in-process sockets -- workers never mesh, the hub routes."""
 import asyncio
 
+import pytest
 import pytest_asyncio
 
-from iron_front.common.ipc import IpcClient, IpcHub, topic_for_worker, topic_for_zone
+from iron_front.common.ipc import (
+    MAX_IPC_FRAME_SIZE,
+    IpcClient,
+    IpcHub,
+    read_message,
+    topic_for_worker,
+    topic_for_zone,
+)
 
 
 @pytest_asyncio.fixture
@@ -71,3 +79,11 @@ async def test_worker_disconnect_cleans_up(hub):
     alice._writer.close()  # type: ignore[union-attr]
     await asyncio.sleep(0.05)
     assert "alice" not in hub_obj.connections
+
+
+async def test_read_message_rejects_oversized_frame_before_buffering():
+    reader = asyncio.StreamReader()
+    reader.feed_data((MAX_IPC_FRAME_SIZE + 1).to_bytes(4, "big"))
+
+    with pytest.raises(ValueError, match="IPC frame length"):
+        await read_message(reader)

@@ -12,14 +12,19 @@ carry passwords in cleartext otherwise.
 from __future__ import annotations
 
 import asyncio
+import os
 import struct
+from functools import lru_cache
 
-from nacl.exceptions import CryptoError
+from nacl.exceptions import BadSignatureError, CryptoError
 from nacl.public import Box, PrivateKey, PublicKey
+from nacl.signing import SigningKey, VerifyKey
 
-from iron_front.common.protocol import Message, decode, encode
+from iron_front.common.protocol import MAX_FRAME_SIZE, FrameTooLargeError, Message, decode, encode
 
 HEADER = struct.Struct(">I")
+MAX_SEALED_FRAME_SIZE = MAX_FRAME_SIZE + 128
+_SERVER_PROOF_CONTEXT = b"iron-front-server-v1\0"
 
 
 def generate_keypair() -> PrivateKey:
@@ -57,6 +62,74 @@ async def perform_handshake(
     return SecureChannel(my_private_key, PublicKey(their_public_bytes))
 
 
+@lru_cache(maxsize=1)
+def server_signing_key_from_env() -> SigningKey:
+    """Load the server identity seed, or create an ephemeral development identity."""
+    seed = os.environ.get("IRON_FRONT_SERVER_SIGNING_SEED", "").strip()
+    if seed:
+        try:
+            return SigningKey(bytes.fromhex(seed))
+        except ValueError as exc:
+            raise ValueError("IRON_FRONT_SERVER_SIGNING_SEED must be 64 hex characters") from exc
+    return SigningKey.generate()
+
+
+def trusted_server_key_from_env() -> VerifyKey | None:
+    value = os.environ.get("IRON_FRONT_SERVER_PUBKEY", "").strip()
+    if not value:
+        return None
+    try:
+        return VerifyKey(bytes.fromhex(value))
+    except ValueError as exc:
+        raise ValueError("IRON_FRONT_SERVER_PUBKEY must be 64 hex characters") from exc
+
+
+async def perform_server_handshake(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    my_private_key: PrivateKey,
+    signing_key: SigningKey,
+) -> SecureChannel:
+    """Create a channel and prove ownership of the configured server identity."""
+    client_public_bytes = await reader.readexactly(32)
+    server_public_bytes = bytes(my_private_key.public_key)
+    proof = signing_key.sign(
+        _SERVER_PROOF_CONTEXT + server_public_bytes + client_public_bytes
+    ).signature
+    writer.write(server_public_bytes + bytes(signing_key.verify_key) + proof)
+    await writer.drain()
+    return SecureChannel(my_private_key, PublicKey(client_public_bytes))
+
+
+async def perform_client_handshake(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    my_private_key: PrivateKey,
+    trusted_server_key: VerifyKey | None = None,
+) -> SecureChannel:
+    """Create a channel and verify the server's signed ephemeral key.
+
+    Production clients should set ``IRON_FRONT_SERVER_PUBKEY``. Passing
+    ``None`` accepts the presented identity for local development only.
+    """
+    client_public_bytes = bytes(my_private_key.public_key)
+    writer.write(client_public_bytes)
+    await writer.drain()
+    server_public_bytes = await reader.readexactly(32)
+    presented_key = VerifyKey(await reader.readexactly(32))
+    proof = await reader.readexactly(64)
+    if trusted_server_key is not None and bytes(presented_key) != bytes(trusted_server_key):
+        raise CryptoError("server identity does not match the pinned key")
+    try:
+        presented_key.verify(
+            _SERVER_PROOF_CONTEXT + server_public_bytes + client_public_bytes,
+            proof,
+        )
+    except BadSignatureError as exc:
+        raise CryptoError("server handshake signature is invalid") from exc
+    return SecureChannel(my_private_key, PublicKey(server_public_bytes))
+
+
 def seal_frame(plaintext_frame: bytes, channel: SecureChannel) -> bytes:
     """Encrypt an already-framed (length-prefixed) plaintext blob -- e.g.
     the output of common/protocol.encode() -- and re-frame the resulting
@@ -74,6 +147,10 @@ async def read_sealed_frame(
     try:
         header = await reader.readexactly(HEADER.size)
         (length,) = HEADER.unpack(header)
+        if length > MAX_SEALED_FRAME_SIZE:
+            raise FrameTooLargeError(
+                f"sealed frame length {length} exceeds {MAX_SEALED_FRAME_SIZE}"
+            )
         ciphertext = await reader.readexactly(length)
     except asyncio.IncompleteReadError:
         return None

@@ -22,9 +22,10 @@ from iron_front.client.speech.tts import Priority, SpeechEngine
 from iron_front.common.crypto import (
     SecureChannel,
     generate_keypair,
-    perform_handshake,
+    perform_client_handshake,
     read_secure_message,
     send_secure_message,
+    trusted_server_key_from_env,
 )
 from iron_front.common.protocol import Announce, Intent
 
@@ -62,7 +63,9 @@ async def authenticate(
     handshake runs before any protocol message, since register/login
     intents carry passwords in cleartext otherwise."""
     reader, writer = await asyncio.open_connection(host, port)
-    channel = await perform_handshake(reader, writer, generate_keypair())
+    channel = await perform_client_handshake(
+        reader, writer, generate_keypair(), trusted_server_key_from_env()
+    )
     data = {"username": username, "password": password}
     if kind == "register":
         data["email"] = f"{username}@example.com"

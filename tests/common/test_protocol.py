@@ -4,7 +4,17 @@ import asyncio
 
 import pytest
 
-from iron_front.common.protocol import Announce, Intent, StateDelta, decode, encode, read_message
+from iron_front.common.protocol import (
+    HEADER,
+    MAX_FRAME_SIZE,
+    Announce,
+    FrameTooLargeError,
+    Intent,
+    StateDelta,
+    decode,
+    encode,
+    read_message,
+)
 
 
 def test_encode_decode_intent_round_trip():
@@ -54,3 +64,12 @@ async def test_read_message_returns_none_on_eof():
 
     result = await read_message(reader)
     assert result is None
+
+
+@pytest.mark.asyncio
+async def test_read_message_rejects_oversized_frame_before_buffering():
+    reader = asyncio.StreamReader()
+    reader.feed_data(HEADER.pack(MAX_FRAME_SIZE + 1))
+
+    with pytest.raises(FrameTooLargeError):
+        await read_message(reader)

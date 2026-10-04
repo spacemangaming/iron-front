@@ -9,13 +9,64 @@ including:
 """
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 
 log = logging.getLogger("iron_front.client.config")
+
+
+def _protect_password(password: str) -> str:
+    """Protect a password with the current Windows user's DPAPI key."""
+    if not password:
+        return ""
+    if os.name != "nt":
+        log.warning("password persistence is disabled outside Windows")
+        return ""
+    import ctypes
+    from ctypes import wintypes
+
+    class DataBlob(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("data", ctypes.POINTER(ctypes.c_ubyte))]
+
+    raw = password.encode("utf-8")
+    buffer = ctypes.create_string_buffer(raw)
+    source = DataBlob(len(raw), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)))
+    protected = DataBlob()
+    if not ctypes.windll.crypt32.CryptProtectData(
+        ctypes.byref(source), None, None, None, None, 0, ctypes.byref(protected)
+    ):
+        raise ctypes.WinError()
+    try:
+        return base64.b64encode(ctypes.string_at(protected.data, protected.size)).decode("ascii")
+    finally:
+        ctypes.windll.kernel32.LocalFree(protected.data)
+
+
+def _unprotect_password(value: str) -> str:
+    if not value or os.name != "nt":
+        return ""
+    import ctypes
+    from ctypes import wintypes
+
+    class DataBlob(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("data", ctypes.POINTER(ctypes.c_ubyte))]
+
+    raw = base64.b64decode(value, validate=True)
+    buffer = ctypes.create_string_buffer(raw)
+    source = DataBlob(len(raw), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)))
+    plaintext = DataBlob()
+    if not ctypes.windll.crypt32.CryptUnprotectData(
+        ctypes.byref(source), None, None, None, None, 0, ctypes.byref(plaintext)
+    ):
+        raise ctypes.WinError()
+    try:
+        return ctypes.string_at(plaintext.data, plaintext.size).decode("utf-8")
+    finally:
+        ctypes.windll.kernel32.LocalFree(plaintext.data)
 
 
 def get_client_config_dir() -> Path:
@@ -49,7 +100,11 @@ class ClientConfig:
                 data = json.load(f)
             return cls(
                 username=str(data.get("username", "")),
-                password=str(data.get("password", "")),
+                password=(
+                    _unprotect_password(str(data.get("password_protected", "")))
+                    if data.get("password_protected")
+                    else str(data.get("password", ""))  # one-time legacy migration
+                ),
                 auto_login=bool(data.get("auto_login", False)),
                 output_device_name=data.get("output_device_name"),
                 output_device_id=data.get("output_device_id"),
@@ -63,8 +118,15 @@ class ClientConfig:
         try:
             config_path.parent.mkdir(parents=True, exist_ok=True)
             temp_path = config_path.with_suffix(".tmp")
+            data = {
+                "username": self.username,
+                "password_protected": _protect_password(self.password),
+                "auto_login": self.auto_login,
+                "output_device_name": self.output_device_name,
+                "output_device_id": self.output_device_id,
+            }
             with open(temp_path, "w", encoding="utf-8") as f:
-                json.dump(asdict(self), f, indent=2)
+                json.dump(data, f, indent=2)
             temp_path.replace(config_path)
             log.info("saved client config to %s", config_path)
         except Exception:

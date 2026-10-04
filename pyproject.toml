@@ -28,7 +28,23 @@ dev = [
 
 [tool.setuptools]
 package-dir = {"" = "src"}
-packages = ["iron_front", "iron_front.server", "iron_front.client", "iron_front.common"]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["iron_front*"]
+
+[tool.setuptools.package-data]
+"iron_front.client" = ["third_party/*.dll", "third_party/*.md"]
+"iron_front.server" = ["web_admin_static/*.html"]
+
+[tool.setuptools.data-files]
+"share/iron-front/content" = ["content/*.json"]
+"share/iron-front/content/lang" = ["content/lang/*.lng"]
+"share/iron-front/content/maps" = ["content/maps/*.map"]
+"share/iron-front/content/sounds" = ["content/sounds/*.json"]
+"share/iron-front/content/vehicles" = ["content/vehicles/*.json"]
+"share/iron-front/content/weapons" = ["content/weapons/*.json"]
 
 [build-system]
 requires = ["setuptools>=61.0.0"]
@@ -41,3 +57,6 @@ target-version = "py312"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+markers = [
+    "requires_sound_library: requires the separately distributed raw sound library",
+]

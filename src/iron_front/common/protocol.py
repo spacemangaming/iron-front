@@ -21,6 +21,11 @@ from typing import Any
 import msgpack
 
 HEADER = struct.Struct(">I")  # 4-byte big-endian length prefix
+MAX_FRAME_SIZE = 4 * 1024 * 1024
+
+
+class FrameTooLargeError(ValueError):
+    """A peer advertised a frame too large to safely buffer."""
 
 
 class Category(StrEnum):
@@ -96,6 +101,8 @@ async def read_message(reader: asyncio.StreamReader) -> Message | None:
     try:
         header = await reader.readexactly(HEADER.size)
         (length,) = HEADER.unpack(header)
+        if length > MAX_FRAME_SIZE:
+            raise FrameTooLargeError(f"frame length {length} exceeds {MAX_FRAME_SIZE}")
         body = await reader.readexactly(length)
     except asyncio.IncompleteReadError:
         return None

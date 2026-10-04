@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --all-groups
+      - run: uv run ruff check src tests tools scripts
+      - run: uv run pytest -q -m "not requires_sound_library"
+      - run: uv build --wheel
+      - name: Verify wheel payload
+        shell: pwsh
+        run: |
+          $wheel = Get-ChildItem dist/*.whl | Select-Object -First 1
+          uv run python -c "import zipfile; z=zipfile.ZipFile(r'$($wheel.FullName)'); n=set(z.namelist()); assert 'iron_front/server/db/repo/players.py' in n; assert any(x.endswith('share/iron-front/content/maps/proving_ground.map') for x in n); assert 'iron_front/client/third_party/fmod.dll' in n; print('wheel payload OK')"

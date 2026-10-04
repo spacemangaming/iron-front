@@ -25,10 +25,11 @@ import json
 import random
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_FOOTSTEPS_PATH = REPO_ROOT / "content" / "sounds" / "footsteps.json"
-DEFAULT_WEAPONS_PATH = REPO_ROOT / "content" / "sounds" / "weapons.json"
-DEFAULT_VEHICLES_PATH = REPO_ROOT / "content" / "sounds" / "vehicles.json"
+from iron_front.common.paths import DEFAULT_CONTENT_DIR
+
+DEFAULT_FOOTSTEPS_PATH = DEFAULT_CONTENT_DIR / "sounds" / "footsteps.json"
+DEFAULT_WEAPONS_PATH = DEFAULT_CONTENT_DIR / "sounds" / "weapons.json"
+DEFAULT_VEHICLES_PATH = DEFAULT_CONTENT_DIR / "sounds" / "vehicles.json"
 
 DEFAULT_WEAPON_KEY = "_default"
 """Fallback entry in weapons.json, used when a weapon has no mapping of

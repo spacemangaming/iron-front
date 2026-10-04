@@ -45,6 +45,9 @@ def test_client_config_save_and_load(tmp_path):
     cfg.save(config_file)
 
     assert config_file.exists()
+    serialized = config_file.read_text(encoding="utf-8")
+    assert "secret_password_123" not in serialized
+    assert "password_protected" in serialized
 
     loaded = ClientConfig.load(config_file)
     assert loaded.username == "commander_fox"

@@ -29,6 +29,7 @@ import msgpack
 log = logging.getLogger(__name__)
 
 _HEADER_SIZE = 4  # big-endian uint32 length
+MAX_IPC_FRAME_SIZE = 8 * 1024 * 1024
 
 
 def _pack(message: dict) -> bytes:
@@ -49,6 +50,8 @@ async def read_message(reader: asyncio.StreamReader) -> dict | None:
     try:
         header = await reader.readexactly(_HEADER_SIZE)
         length = int.from_bytes(header, "big")
+        if length > MAX_IPC_FRAME_SIZE:
+            raise ValueError(f"IPC frame length {length} exceeds {MAX_IPC_FRAME_SIZE}")
         data = await reader.readexactly(length)
     except (asyncio.IncompleteReadError, ConnectionError):
         return None

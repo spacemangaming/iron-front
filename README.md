@@ -564,7 +564,7 @@ The repository includes a comprehensive suite of utilities for simulation testin
   ```bash
   python tools/build_client.py --installer
   ```
-- **In-Game Weapon & Vehicle Editors (`src/iron_front/client/ui/weapon_editor.py`)**: Accessible wxPython frames for tuning weapon stats, inspecting damage profiles, testing motor layouts, and publishing changes directly to live zone workers.
+- **Web Administration (`iron_front.server.web_admin`)**: Localhost-only-by-default editor for validating, previewing, and publishing weapon, vehicle, update, and server configuration changes.
 
 ---
 
@@ -572,7 +572,8 @@ The repository includes a comprehensive suite of utilities for simulation testin
 
 | Variable Name | Default Value | Description |
 | :--- | :--- | :--- |
-| `DATABASE_URL` | `postgresql+asyncpg://user:pass@localhost/iron_front` | PostgreSQL connection string for persistence |
+| `IRON_FRONT_DATABASE_URL` | `postgresql+asyncpg://iron_front:iron_front@localhost:5432/iron_front` | PostgreSQL connection string for persistence |
+| `IRON_FRONT_CONTENT_DIR` | installed content or checkout `content/` | Override the data-driven content directory |
 | `IRON_FRONT_MAP_PATH` | `content/maps/proving_ground.map` | Path to active map file |
 | `IRON_FRONT_SOUNDS_DIR`| `sounds/` | Directory containing unpacked audio files (dev mode) |
 | `IRON_FRONT_SOUNDS_DAT`| `sounds.dat` | Path to sealed encrypted sound archive |
@@ -586,6 +587,11 @@ The repository includes a comprehensive suite of utilities for simulation testin
 | `IRON_FRONT_CHAT_SETTINGS` | `~/.iron_front/chat_verbosity.json` | Path where chat channel mutes are persisted |
 | `IRON_FRONT_TUTORIAL_SETTINGS`| `~/.iron_front/tutorial.json` | Path where onboarding tutorial progress is saved |
 | `IRON_FRONT_LOADTEST_AUTH` | `0` | Set to `1` to bypass database authentication for `lt-*` load-test bots |
+| `IRON_FRONT_SERVER_SIGNING_SEED` | ephemeral development identity | Server Ed25519 identity seed; production deployments must set this to 64 hex characters |
+| `IRON_FRONT_SERVER_PUBKEY` | accepts presented development identity | Pinned Ed25519 server public key used by clients; production clients must set this to 64 hex characters |
+| `IRON_FRONT_CONFIG_FILE` | per-machine configuration directory | Override the server settings file location |
+
+Production deployments must configure matching server signing and client public keys. Generate a seed with `python -c "from nacl.signing import SigningKey; k=SigningKey.generate(); print(k.encode().hex()); print(k.verify_key.encode().hex())"`. Network and IPC frames are size-limited and malformed oversized frames are rejected before allocation. Saved Windows client passwords are protected with the current user's DPAPI key rather than written as plaintext. Server configuration defaults to `%PROGRAMDATA%/SpacemanProductions/IronFront` on Windows and the user's XDG configuration directory elsewhere.
 
 ---
 
@@ -603,7 +609,7 @@ The repository includes a comprehensive suite of utilities for simulation testin
    ```bash
    git clone https://github.com/sadradaraby3233/iron-front.git
    cd iron-front
-   pip install -e .
+   uv sync --all-groups
    ```
 
 2. **Database Initialization**:
@@ -632,3 +638,7 @@ The repository includes a comprehensive suite of utilities for simulation testin
    - Select **Register** on first launch to create an account.
    - Upon connection, the **Onboarding Coach (`F10`)** automatically introduces movement and core mechanics.
    - Use `Up Arrow` to walk, `Q`/`E` to turn, `Control` to shoot, `F4` to check your location, and `F11` to customize keybindings.
+
+### Release verification
+
+`uv build --wheel` produces a wheel containing every nested package, the web-admin UI, FMOD runtime DLLs, and content under `share/iron-front/content`. CI runs Ruff, the test suite (excluding the separately distributed raw sound-library check), builds the wheel, and verifies its critical payload.

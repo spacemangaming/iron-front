@@ -20,14 +20,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from iron_front.common.mapformat import MapData, parse_map_file
+from iron_front.common.paths import DEFAULT_CONTENT_DIR
 from iron_front.common.ranks import Rank, RankLadder
 from iron_front.server.combat.weapon import WeaponConfig, weapon_config_from_dict
 from iron_front.server.skills import EFFECTS, SkillDef, SkillsConfig
 from iron_front.server.staff import RolesConfig, role_from_json
 from iron_front.server.vehicle import VehicleConfig, vehicle_config_from_dict
-
-REPO_ROOT = Path(__file__).resolve().parents[4]
-DEFAULT_CONTENT_DIR = REPO_ROOT / "content"
 
 CONSUMABLE_CATEGORIES = frozenset({"throwable", "deployable"})
 """Inventory-backed weapon categories (Phase 4.2): firing one spends a

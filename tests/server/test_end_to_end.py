@@ -11,7 +11,7 @@ import pytest
 from iron_front.common.crypto import (
     SecureChannel,
     generate_keypair,
-    perform_handshake,
+    perform_client_handshake,
     read_secure_message,
     send_secure_message,
 )
@@ -23,7 +23,7 @@ async def _connect(
     port: int,
 ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter, SecureChannel]:
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
-    channel = await perform_handshake(reader, writer, generate_keypair())
+    channel = await perform_client_handshake(reader, writer, generate_keypair())
     return reader, writer, channel
 
 

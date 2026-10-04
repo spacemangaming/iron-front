@@ -28,9 +28,10 @@ import time
 
 from iron_front.common.crypto import (
     generate_keypair,
-    perform_handshake,
+    perform_client_handshake,
     read_secure_message,
     send_secure_message,
+    trusted_server_key_from_env,
 )
 from iron_front.common.protocol import Announce, Intent, StateDelta
 
@@ -61,7 +62,9 @@ class LoadClient:
     async def run(self, host: str, port: int, stop: asyncio.Event) -> None:
         try:
             reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), 10.0)
-            channel = await perform_handshake(reader, writer, generate_keypair())
+            channel = await perform_client_handshake(
+                reader, writer, generate_keypair(), trusted_server_key_from_env()
+            )
             await send_secure_message(
                 writer,
                 Intent(kind="login", data={"username": self.username, "password": self.password}),

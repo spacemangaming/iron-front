@@ -32,9 +32,10 @@ from iron_front.common.chat import (
 from iron_front.common.crypto import (
     SecureChannel,
     generate_keypair,
-    perform_handshake,
+    perform_server_handshake,
     read_secure_message,
     send_secure_message,
+    server_signing_key_from_env,
 )
 from iron_front.common.mapformat import parse_map_file
 from iron_front.common.protocol import Announce, Intent, StateDelta
@@ -47,7 +48,6 @@ from iron_front.server.combat.projectile import DeployableSim, ProjectileSim
 from iron_front.server.combat.weapon import WeaponConfig, WeaponState, resolve_hitscan
 from iron_front.server.content.loader import (
     CONSUMABLE_CATEGORIES,
-    DEFAULT_CONTENT_DIR,
     AttachmentDef,
     ContentRegistry,
 )
@@ -63,6 +63,26 @@ from iron_front.server.entity import Entity, EntityState, World
 from iron_front.server.interest import InterestGrid
 from iron_front.server.inventory import Inventory
 from iron_front.server.loot import LootPile, LootSim
+from iron_front.server.runtime_config import (
+    ADMIN_HOST,
+    ADMIN_PORT,
+    ATTACHMENT_KEY_SEPARATOR,
+    CHAT_MAX_LENGTH,
+    CHAT_RATE_LIMIT_SECONDS,
+    CONTENT_DIR,
+    DEFAULT_WEAPON_ID,
+    DELTA_HEARTBEAT_S,
+    DELTA_MAX_ENTITIES,
+    HOST,
+    MAP_PATH,
+    OWNER_USERNAMES,
+    PORT,
+    REPORT_CONTEXT_BUFFER_SIZE,
+    REPORT_CONTEXT_CHAT_LINES,
+    RESPAWN_DELAY_SECONDS,
+    TICK_HZ,
+    VEHICLE_ENTER_RANGE,
+)
 from iron_front.server.skills import (
     SkillsConfig,
     SkillSet,
@@ -81,62 +101,6 @@ from iron_front.server.vehicle import VehicleSim
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("iron_front.server")
 
-TICK_HZ = 20
-DELTA_MAX_ENTITIES = 48
-"""Per-viewer cap on entities in one delta (Phase 3.5): past this many
-visible entities, the nearest DELTA_MAX_ENTITIES go out now and the
-overflow is deferred a tick (their cache slot is poisoned so the next
-tick re-sends them) -- the audio feed can't use more than a few dozen
-anyway, and the byte budget per viewer is what bounds the worker."""
-DELTA_HEARTBEAT_S = 1.0
-"""Idle suppression means a quiet viewer gets NO deltas at all; this
-forces a full refresh at least once a second, so a dropped packet
-self-heals and the client's entity map can't drift from the truth for
-long."""
-HOST = os.environ.get("IRON_FRONT_HOST", "0.0.0.0")
-PORT = int(os.environ.get("IRON_FRONT_PORT", "8765"))
-"""What Server.run() listens on by default -- matches the client's
-IRON_FRONT_NET_ADDRESS/IRON_FRONT_NET_PORT (client/main.py) so the pair
-can be repointed without touching either module's source."""
-ADMIN_HOST = os.environ.get("IRON_FRONT_ADMIN_HOST", "127.0.0.1")
-ADMIN_PORT = int(os.environ.get("IRON_FRONT_ADMIN_PORT", "8766"))
-"""The web content-admin panel (server/web_admin.py) -- localhost by
-default, unlike HOST above, so exposing it beyond this machine is an
-operator's deliberate choice (it's plain HTTP, no TLS)."""
-RESPAWN_DELAY_SECONDS = 3.0
-ATTACHMENT_KEY_SEPARATOR = "@"
-SILENCED_HEARING_RANGE = 15.0
-CHAT_RATE_LIMIT_SECONDS = 1.0
-"""One message per second (ZHA's chattimer rule) -- the only chat
-anti-spam a 20 Hz game needs; faster than that is a flood, slower is
-conversation."""
-CHAT_MAX_LENGTH = 300
-"""Characters. ZHA allowed 2000; this is a spoken game -- a 2000-character
-chat message read aloud is a denial-of-service attack on the listener."""
-OWNER_USERNAMES: frozenset[str] = frozenset(
-    u.strip() for u in os.environ.get("IRON_FRONT_OWNER_USERNAMES", "").split(",") if u.strip()
-)
-"""Bootstrap for the first staff account (§5.1): these usernames log in
-as Owner regardless of their DB role. Env-set once at first boot, the
-role is then assigned persistently with /setrole -- the env var is the
-match, not the wood."""
-REPORT_CONTEXT_CHAT_LINES = 5
-REPORT_CONTEXT_BUFFER_SIZE = 200
-SILENCED_HEARING_RANGE = 15.0
-"""World units. A suppressed gunshot is only broadcast to clients within
-this radius -- the attachment trades reach of the *sound*, which for an
-audio-first game is reach, period."""
-VEHICLE_ENTER_RANGE = 4.0
-"""World units. Close enough that "walk up to it" is unambiguous -- no
-separate interact key, entering reuses whatever's already at hand."""
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_MAP_PATH = REPO_ROOT / "content" / "maps" / "proving_ground.map"
-MAP_PATH = Path(os.environ.get("IRON_FRONT_MAP_PATH", DEFAULT_MAP_PATH))
-CONTENT_DIR = Path(os.environ.get("IRON_FRONT_CONTENT_DIR", DEFAULT_CONTENT_DIR))
-DEFAULT_WEAPON_ID = os.environ.get("IRON_FRONT_DEFAULT_WEAPON", "grenner_p9")
-
-
 class Server:
     def __init__(
         self,
@@ -146,6 +110,7 @@ class Server:
         respawn_delay: float = RESPAWN_DELAY_SECONDS,
     ) -> None:
         self.respawn_delay = respawn_delay
+        self.server_signing_key = server_signing_key_from_env()
         self.world = World(map_data=parse_map_file(str(map_path)))
         # Validates the whole roster at startup (Phase 2.1) -- a bad
         # content file must fail here, not mid-fight.
@@ -428,7 +393,9 @@ class Server:
         peer = writer.get_extra_info("peername")
         # Handshake first, before any protocol message -- register/login
         # intents carry passwords, so auth itself must be encrypted too.
-        channel = await perform_handshake(reader, writer, generate_keypair())
+        channel = await perform_server_handshake(
+            reader, writer, generate_keypair(), self.server_signing_key
+        )
 
         auth_result = await self._authenticate(reader, writer, channel)
         if auth_result is None:

@@ -19,7 +19,7 @@ import uuid
 
 from iron_front.common.crypto import (
     generate_keypair,
-    perform_handshake,
+    perform_server_handshake,
     read_secure_message,
     send_secure_message,
 )
@@ -81,7 +81,12 @@ class Gateway:
     async def _on_client(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        channel = await perform_handshake(reader, writer, generate_keypair())
+        channel = await perform_server_handshake(
+            reader,
+            writer,
+            generate_keypair(),
+            self.auth_server.server_signing_key,
+        )
         auth = await self.auth_server._authenticate(reader, writer, channel)
         if auth is None:
             writer.close()

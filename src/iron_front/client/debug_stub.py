@@ -23,9 +23,10 @@ bootstrap()  # must run before any ctypes-backed import (pyfmodex, SRAL)
 from iron_front.common.crypto import (
     SecureChannel,
     generate_keypair,
-    perform_handshake,
+    perform_client_handshake,
     read_secure_message,
     send_secure_message,
+    trusted_server_key_from_env,
 )
 from iron_front.common.protocol import Announce, Intent
 
@@ -48,7 +49,9 @@ async def listen(reader: asyncio.StreamReader, channel: SecureChannel) -> None:
 async def run(host: str, port: int, username: str | None, password: str) -> None:
     reader, writer = await asyncio.open_connection(host, port)
     log.info("connected to %s:%d", host, port)
-    channel = await perform_handshake(reader, writer, generate_keypair())
+    channel = await perform_client_handshake(
+        reader, writer, generate_keypair(), trusted_server_key_from_env()
+    )
 
     username = username or f"guest_{uuid.uuid4().hex[:8]}"
     await send_secure_message(

@@ -31,6 +31,7 @@ from iron_front.client.audio.ambience import sync_ambience
 from iron_front.client.audio.engine import AudioEngine, SoundCategory
 from iron_front.client.audio.pool import SoundPool
 from iron_front.client.audio.positioning import ENTITY_KEY_PREFIX, sync_entity_sounds
+from iron_front.client.game import preferences
 from iron_front.client.game.awareness import describe_location, location_to_speech, radar_probe
 from iron_front.client.game.onboarding import TutorialCoach
 from iron_front.client.game.pygame_keys import held_key_names, key_name_for_event
@@ -48,6 +49,7 @@ from iron_front.common.chat import (
 from iron_front.common.crypto import SecureChannel, read_secure_message, send_secure_message
 from iron_front.common.i18n import IDENTITY, LanguageTable
 from iron_front.common.mapformat import MapData, parse_map_file
+from iron_front.common.paths import DEFAULT_MAP_PATH
 from iron_front.common.protocol import Announce, Intent, StateDelta
 from iron_front.common.smoke import occlusion_between
 from iron_front.common.soundmap import SoundRegistry
@@ -75,7 +77,6 @@ FRAME_RATE = 60
 WINDOW_SIZE = (480, 240)
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-DEFAULT_MAP_PATH = REPO_ROOT / "content" / "maps" / "proving_ground.map"
 MAP_PATH = Path(os.environ.get("IRON_FRONT_MAP_PATH", DEFAULT_MAP_PATH))
 """Same env var the server uses. No per-connection map handshake yet --
 the client just assumes the same default the server does; multi-map
@@ -1882,53 +1883,6 @@ class GameSession:
         self.network.submit(_close())
 
 
-def _chat_settings_path() -> Path:
-    """Where the per-channel verbosity toggles persist. Override with
-    IRON_FRONT_CHAT_SETTINGS; a file that can't be read or written is
-    silently non-persistent, never fatal."""
-    override = os.environ.get("IRON_FRONT_CHAT_SETTINGS")
-    if override:
-        return Path(override)
-    return Path.home() / ".iron_front" / "chat_verbosity.json"
-
-
-def _audio_settings_path() -> Path:
-    override = os.environ.get("IRON_FRONT_AUDIO_SETTINGS")
-    if override:
-        return Path(override)
-    return Path.home() / ".iron_front" / "audio.json"
-
-
-def _keymap_path() -> Path:
-    """Where remapped bindings persist (Phase 8). Same override-and-degrade
-    rules as the chat settings file."""
-    override = os.environ.get("IRON_FRONT_KEYMAP_SETTINGS")
-    if override:
-        return Path(override)
-    return Path.home() / ".iron_front" / "keymap.json"
-
-
-def _tutorial_path() -> Path:
-    override = os.environ.get("IRON_FRONT_TUTORIAL_SETTINGS")
-    if override:
-        return Path(override)
-    return Path.home() / ".iron_front" / "tutorial.json"
-
-
-def _load_language_table() -> LanguageTable:
-    """IRON_FRONT_LANG names a content/lang/<name>.lng file; unset or
-    "en" means English, which never loads a table (identity). A missing
-    or broken file degrades to English -- a bad language selection must
-    never cost someone their HUD speech."""
-    lang = os.environ.get("IRON_FRONT_LANG", "en").strip()
-    if not lang or lang.lower() == "en":
-        return IDENTITY
-    table, errors = LanguageTable.load(DEFAULT_CONTENT_DIR / "lang" / f"{lang}.lng", lang)
-    for error in errors:
-        log.warning("%s", error)
-    return table
-
-
 def run_game_session(
     network: Any,
     reader: Any,
@@ -1958,13 +1912,13 @@ def run_game_session(
         weapon_registry=content.weapons,
         vehicle_registry=content.vehicles,
         loadouts=content.loadouts,
-        language_table=_load_language_table(),
+        language_table=preferences.load_language_table(),
     )
-    session._chat_settings_path = _chat_settings_path()
+    session._chat_settings_path = preferences.chat_settings_path()
     session.chat_verbosity = ChatVerbosity.load(session._chat_settings_path)
-    session._keymap_path = _keymap_path()
-    session._tutorial_path = _tutorial_path()
-    session._audio_settings_path = _audio_settings_path()
+    session._keymap_path = preferences.keymap_path()
+    session._tutorial_path = preferences.tutorial_path()
+    session._audio_settings_path = preferences.audio_settings_path()
     session.audio_verbosity = AudioVerbosity.load(session._audio_settings_path)
     session._apply_audio_verbosity()
     session.tutorial = TutorialCoach.load(session._tutorial_path)

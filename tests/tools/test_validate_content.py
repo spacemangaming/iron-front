@@ -52,6 +52,7 @@ def build_sounds(tmp_path: Path, filenames: list[str]) -> Path:
     return sounds
 
 
+@pytest.mark.requires_sound_library
 def test_shipped_content_passes():
     """The real content/ + sounds/ must always validate -- this is the
     check that runs in CI and before packing."""

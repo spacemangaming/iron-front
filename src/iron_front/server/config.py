@@ -22,8 +22,15 @@ from nacl.signing import SigningKey
 
 log = logging.getLogger(__name__)
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_CONFIG_PATH = REPO_ROOT / "server_config.json"
+def _default_config_path() -> Path:
+    if os.name == "nt":
+        root = Path(os.environ.get("PROGRAMDATA", Path.home() / "AppData" / "Local"))
+        return root / "SpacemanProductions" / "IronFront" / "server_config.json"
+    root = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return root / "iron-front" / "server_config.json"
+
+
+DEFAULT_CONFIG_PATH = _default_config_path()
 _HEX64 = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
 
 
