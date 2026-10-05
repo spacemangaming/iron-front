@@ -574,6 +574,7 @@ The repository includes a comprehensive suite of utilities for simulation testin
   python tools/build_client.py --installer
   ```
 - **Web Administration (`iron_front.server.web_admin`)**: Localhost-only-by-default editor for validating, previewing, and publishing weapon, vehicle, update, and server configuration changes.
+- **Public Website (`website/`)**: Responsive landing page and HTML field manual backed by a read-only live status API. It shows the MOTD, player and map populations, game information, and the latest signed download release. The standard multi-map server serves it at `http://127.0.0.1:8080` by default.
 
 ---
 
@@ -590,6 +591,14 @@ The repository includes a comprehensive suite of utilities for simulation testin
 | `IRON_FRONT_VISUAL_HUD`| `0` | Set to `1` to render the secondary 2D visual radar window |
 | `IRON_FRONT_NO_SPLASH` | *(Unset)* | Set to `1` to skip initial FMOD audio attribution splash |
 | `IRON_FRONT_UPDATE_URL`| *(Unset)* | Base URL for remote client auto-update manifests |
+| `IRON_FRONT_SITE_HOST` | `127.0.0.1` | Public website listener address; set explicitly or place behind a TLS reverse proxy for public deployment |
+| `IRON_FRONT_SITE_PORT` | `8080` | Public website listener port |
+| `IRON_FRONT_WEBSITE_DIR` | installed website or checkout `website/` | Override the public website asset directory |
+| `IRON_FRONT_MOTD` | welcome message | Message of the day displayed on the public website |
+| `IRON_FRONT_GAME_DESCRIPTION` | built-in public description | Public game description displayed on the website |
+| `IRON_FRONT_DOWNLOAD_URL` | *(Unset)* | Direct download fallback when no signed update manifest URL is configured |
+| `IRON_FRONT_DOWNLOAD_VERSION` | current application version | Version label for the direct download fallback |
+| `IRON_FRONT_DOWNLOAD_CHANGELOG` | *(Empty)* | Release summary for the direct download fallback |
 | `IRON_FRONT_KEYMAP_SETTINGS` | `~/.iron_front/keymap.json` | Path where custom keybindings are persisted |
 | `IRON_FRONT_AUDIO_SETTINGS` | `~/.iron_front/audio.json` | Path where audio bus volumes are persisted |
 | `IRON_FRONT_CHAT_SETTINGS` | `~/.iron_front/chat_verbosity.json` | Path where chat channel mutes are persisted |

@@ -45,6 +45,8 @@ include = ["iron_front*"]
 "share/iron-front/content/sounds" = ["content/sounds/*.json"]
 "share/iron-front/content/vehicles" = ["content/vehicles/*.json"]
 "share/iron-front/content/weapons" = ["content/weapons/*.json"]
+"share/iron-front/website" = ["website/*.html", "website/*.css", "website/*.js"]
+"share/iron-front/website/assets" = ["website/assets/*.png"]
 
 [build-system]
 requires = ["setuptools>=61.0.0"]

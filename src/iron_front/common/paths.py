@@ -20,3 +20,16 @@ def content_dir() -> Path:
 
 
 DEFAULT_CONTENT_DIR = content_dir()
+
+
+def website_dir() -> Path:
+    override = os.environ.get("IRON_FRONT_WEBSITE_DIR", "").strip()
+    if override:
+        return Path(override)
+    checkout = SOURCE_ROOT / "website"
+    if checkout.is_dir():
+        return checkout
+    return Path(sysconfig.get_path("data")) / "share" / "iron-front" / "website"
+
+
+DEFAULT_WEBSITE_DIR = website_dir()

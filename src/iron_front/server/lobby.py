@@ -13,7 +13,14 @@ from iron_front.common.protocol import Announce
 from iron_front.server.content.loader import ContentRegistry
 from iron_front.server.main import Server
 from iron_front.server.map_selection import await_map_selection, map_catalog_entry, map_display_name
-from iron_front.server.runtime_config import ADMIN_HOST, ADMIN_PORT, HOST, PORT
+from iron_front.server.runtime_config import (
+    ADMIN_HOST,
+    ADMIN_PORT,
+    HOST,
+    PORT,
+    SITE_HOST,
+    SITE_PORT,
+)
 
 log = logging.getLogger(__name__)
 
@@ -116,11 +123,15 @@ class MapLobby:
             await asyncio.gather(*tasks, return_exceptions=True)
 
     async def run(self, host: str = HOST, port: int = PORT) -> None:
+        from iron_front.server.public_site import start_public_site
+
         listener = await self.start(host, port)
         admin_runner = await self.auth_server.start_web_admin(ADMIN_HOST, ADMIN_PORT)
+        site_runner = await start_public_site(self, SITE_HOST, SITE_PORT)
         try:
             async with listener:
                 await listener.serve_forever()
         finally:
+            await site_runner.cleanup()
             await admin_runner.cleanup()
             await self.stop()

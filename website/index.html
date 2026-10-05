@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07090a">
+  <meta name="description" content="Iron Front — persistent, accessible, audio-first tactical combat.">
+  <title>Iron Front — Hear the Battlefield</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <div class="noise" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <a class="brand" href="#top" aria-label="Iron Front home">
+      <img src="/assets/iron-front-logo.png" alt="Iron Front">
+    </a>
+    <nav aria-label="Primary navigation">
+      <a href="#briefing">Briefing</a>
+      <a href="#fronts">Live fronts</a>
+      <a href="/readme.html">Field manual</a>
+      <a class="nav-download" href="#download">Download</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top" aria-labelledby="hero-title">
+      <div class="hero-grid" aria-hidden="true"></div>
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="pulse-dot"></span> Persistent warfare. Zero visual dependency.</p>
+        <h1 id="hero-title">Hear the<br><span>battlefield.</span></h1>
+        <p class="hero-lede" id="game-description">
+          Iron Front is a multiplayer, audio-first tactical combat simulator built for blind,
+          low-vision, and sighted players.
+        </p>
+        <div class="hero-actions">
+          <a class="button button-primary" id="hero-download" href="#download">Get Iron Front</a>
+          <a class="button button-ghost" href="#fronts">View live fronts</a>
+        </div>
+      </div>
+
+      <aside class="command-card" aria-label="Live server summary">
+        <div class="command-card-head">
+          <span>Command uplink</span>
+          <span class="connection-state" id="connection-state">Connecting</span>
+        </div>
+        <div class="radar" aria-hidden="true">
+          <div class="radar-sweep"></div>
+          <i class="blip blip-one"></i><i class="blip blip-two"></i><i class="blip blip-three"></i>
+        </div>
+        <dl class="live-stats">
+          <div><dt>Operators online</dt><dd id="online-count">—</dd></div>
+          <div><dt>Active fronts</dt><dd id="map-count">—</dd></div>
+          <div><dt>Network</dt><dd id="network-label">Stand by</dd></div>
+        </dl>
+      </aside>
+    </section>
+
+    <section class="motd-strip" aria-labelledby="motd-label">
+      <p id="motd-label">Message from command</p>
+      <blockquote id="motd" aria-live="polite">Establishing secure uplink…</blockquote>
+    </section>
+
+    <section class="briefing section" id="briefing" aria-labelledby="briefing-title">
+      <div>
+        <p class="section-kicker">Mission profile</p>
+        <h2 id="briefing-title">Combat designed<br>to be heard.</h2>
+      </div>
+      <div class="briefing-copy">
+        <p>Track footsteps through structures. Read distance from gunfire. Navigate by surface,
+          ambience, echo, and spatial landmarks. Every critical action has an audible language.</p>
+        <div class="feature-list">
+          <article><span>01</span><h3>Audio-first</h3><p>Full spatial combat and native screen-reader support.</p></article>
+          <article><span>02</span><h3>Persistent</h3><p>Always-on worlds with progression, squads, vehicles, and live operations.</p></article>
+          <article><span>03</span><h3>Combined arms</h3><p>Fight on foot, armor, watercraft, helicopters, and fixed-wing aircraft.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="fronts section" id="fronts" aria-labelledby="fronts-title">
+      <div class="section-heading">
+        <div><p class="section-kicker">Live deployment map</p><h2 id="fronts-title">Choose your front.</h2></div>
+        <p class="refresh-note">Live data refreshes automatically <span id="last-updated"></span></p>
+      </div>
+      <div class="map-grid" id="map-grid" aria-live="polite" aria-busy="true">
+        <article class="map-card skeleton"><div></div><div></div><div></div></article>
+        <article class="map-card skeleton"><div></div><div></div><div></div></article>
+        <article class="map-card skeleton"><div></div><div></div><div></div></article>
+      </div>
+    </section>
+
+    <section class="download section" id="download" aria-labelledby="download-title">
+      <div class="download-mark" aria-hidden="true">IF</div>
+      <div>
+        <p class="section-kicker">Deploy now</p>
+        <h2 id="download-title">Your front is waiting.</h2>
+        <p id="release-copy">Checking the latest secure release…</p>
+      </div>
+      <a class="button button-primary button-large is-disabled" id="download-link" aria-disabled="true">
+        Download unavailable
+      </a>
+    </section>
+  </main>
+
+  <footer>
+    <img src="/assets/iron-front-logo.png" alt="" aria-hidden="true">
+    <p>Built for the players who navigate by sound.</p>
+    <p><a href="/readme.html">Read the field manual</a> · <a href="https://t.me/spacegamer121">Contact</a></p>
+    <p class="footer-status"><span class="pulse-dot"></span><span id="footer-status">Contacting server</span></p>
+  </footer>
+</body>
+</html>

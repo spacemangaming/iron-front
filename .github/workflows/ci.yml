@@ -25,4 +25,4 @@ jobs:
         shell: pwsh
         run: |
           $wheel = Get-ChildItem dist/*.whl | Select-Object -First 1
-          uv run python -c "import zipfile; z=zipfile.ZipFile(r'$($wheel.FullName)'); n=set(z.namelist()); maps={'proving_ground.map','river_crossing.map','old_quarter.map','storm_archipelago.map'}; assert 'iron_front/server/db/repo/players.py' in n; assert maps <= {x.rsplit('/', 1)[-1] for x in n if '/share/iron-front/content/maps/' in x}; assert 'iron_front/client/third_party/fmod.dll' in n; print('wheel payload OK')"
+          uv run python -c "import zipfile; z=zipfile.ZipFile(r'$($wheel.FullName)'); n=set(z.namelist()); maps={'proving_ground.map','river_crossing.map','old_quarter.map','storm_archipelago.map'}; site={'index.html','readme.html','styles.css','app.js','iron-front-logo.png'}; assert 'iron_front/server/db/repo/players.py' in n; assert maps <= {x.rsplit('/', 1)[-1] for x in n if '/share/iron-front/content/maps/' in x}; assert site <= {x.rsplit('/', 1)[-1] for x in n if '/share/iron-front/website/' in x}; assert 'iron_front/client/third_party/fmod.dll' in n; print('wheel payload OK')"
