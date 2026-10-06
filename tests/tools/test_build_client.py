@@ -55,15 +55,20 @@ def test_dry_run_executes_nothing_but_prints_the_plan(capsys, monkeypatch):
     assert str(build.ENTRY) in out
 
 
-def test_staging_copies_runtime_files_without_caches(tmp_path):
+def test_staging_copies_runtime_files_without_loose_content(tmp_path):
     stage = tmp_path / "stage"
     stage.mkdir()
     (stage / "iron-front-client.bin").write_bytes(b"binary")
     sounds = tmp_path / "packed.dat"
     sounds.write_bytes(b"SOUND")
+    loose_content = stage / "content"
+    loose_content.mkdir()
+    (loose_content / "weapons.json").write_text("do not ship", encoding="utf-8")
     staged = build.stage_artifacts(stage, sounds, pack_key="test-pack-key-123")
     names = {p.name for p in staged}
-    assert "sounds.dat" in names and "iron-front-client.bin" in names and "content" in names
+    assert "sounds.dat" in names and "iron-front-client.bin" in names
+    assert "content" not in names
+    assert not loose_content.exists()
     assert (stage / "sounds.dat").read_bytes() == b"SOUND"
     assert (stage / "sound-pack.key").read_text(encoding="utf-8") == "test-pack-key-123"
 

@@ -11,12 +11,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from iron_front.common.soundpack import SoundPack
 
-REQUIRED_MAPS = {
-    "old_quarter.map",
-    "proving_ground.map",
-    "river_crossing.map",
-    "storm_archipelago.map",
-}
 REQUIRED_DLLS = {"fmod.dll", "fmodstudio.dll"}
 
 
@@ -35,6 +29,10 @@ def _require_pe(path: Path) -> None:
 def verify(stage: Path) -> None:
     stage = stage.resolve()
     _require(stage.is_dir(), f"stage directory does not exist: {stage}")
+    _require(
+        not (stage / "content").exists(),
+        "loose content directory must never ship in the client release",
+    )
 
     client = stage / "iron-front-client.exe"
     sound_pack = stage / "sounds.dat"
@@ -47,16 +45,11 @@ def verify(stage: Path) -> None:
     key = key_file.read_text(encoding="utf-8").strip()
     _require(len(key) >= 16, "sound-pack.key is empty or too short")
     _require(attribution.is_file(), "missing FMOD attribution")
-
     dll_dir = stage / "third_party"
     dll_names = {path.name for path in dll_dir.glob("*.dll")}
     _require(REQUIRED_DLLS <= dll_names, f"missing DLLs: {sorted(REQUIRED_DLLS - dll_names)}")
     for dll_name in REQUIRED_DLLS:
         _require_pe(dll_dir / dll_name)
-
-    maps_dir = stage / "content" / "maps"
-    map_names = {path.name for path in maps_dir.glob("*.map")}
-    _require(REQUIRED_MAPS <= map_names, f"missing maps: {sorted(REQUIRED_MAPS - map_names)}")
 
     with SoundPack(sound_pack, key) as archive:
         names = archive.names()
@@ -69,8 +62,8 @@ def verify(stage: Path) -> None:
     digest = hashlib.sha256(client.read_bytes()).hexdigest()
     print(f"OK client release: {client.stat().st_size:,} byte EXE, sha256:{digest}")
     print(
-        f"OK payload: {sound_count} sounds, {len(map_names)} maps, "
-        f"{len(dll_names)} native DLLs"
+        f"OK payload: {sound_count} sounds, {len(dll_names)} native DLLs, "
+        "no loose content"
     )
 
 

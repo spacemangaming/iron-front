@@ -14,9 +14,9 @@ Steps, in order, each skippable:
  3. compile           (Nuitka --onefile over src/iron_front/client/main.py;
     run on a real build box -- needs a C compiler and the GUI/audio stack;
     this sandbox reports it missing rather than pretending)
- 4. stage             (dist/client/: binary + sounds.dat + content/ +
-    third_party/ FMOD DLLs + ATTRIBUTION.txt -- exactly what a client
-    needs at runtime, nothing else)
+ 4. stage             (dist/client/: binary + sounds.dat + third_party/
+    FMOD DLLs + ATTRIBUTION.txt -- exactly what a client needs at runtime,
+    nothing else; runtime content is embedded in the one-file executable)
  5. --installer       (writes an NSIS script for dist/client and runs
     makensis when the build box has it; without it the staged folder is
     already a working portable install)
@@ -172,12 +172,13 @@ def stage_artifacts(
     attribution = stage / "ATTRIBUTION.txt"
     attribution.write_text(FMOD_ATTRIBUTION, encoding="utf-8")
     staged.append(attribution)
-    if CONTENT_DIR.exists():
-        target = stage / "content"
-        if target.exists():
-            shutil.rmtree(target)
-        shutil.copytree(CONTENT_DIR, target, ignore=shutil.ignore_patterns("__pycache__"))
-        staged.append(target)
+    # Nuitka embeds runtime content into the one-file executable above.
+    # Never copy the source content tree beside the executable: besides
+    # duplicating the payload, that exposes server-authored configuration
+    # (weapons, loadouts, vehicles, and progression) as loose files.
+    loose_content = stage / "content"
+    if loose_content.exists():
+        shutil.rmtree(loose_content)
     staged.extend(stage.glob("iron-front-client*"))
     return staged
 
