@@ -620,7 +620,8 @@ The Windows release workflow expects these repository settings:
 | :--- | :--- | :--- |
 | `IRON_FRONT_UPDATE_SEED` | Actions secret | 64-character Ed25519 private seed whose verify key equals `RELEASE_PUBKEY` |
 | `IRON_FRONT_PACK_KEY` | Actions secret | Key used to open the encrypted `sounds.dat` archive |
-| `IRON_FRONT_SOUND_PACK_URL` | Actions variable or secret | Direct HTTPS URL for the versioned `sounds.dat` build input |
+| `IRON_FRONT_SOUND_PACK_TAG` | Actions variable or secret | Preferred: tag of a release in this repository containing `sounds.dat` |
+| `IRON_FRONT_SOUND_PACK_URL` | Actions variable or secret | Fallback direct HTTPS URL for the versioned `sounds.dat` build input |
 
 An Ed25519 private seed cannot be recovered from its public key. If the original seed is lost,
 generate a new keypair, replace `RELEASE_PUBKEY` with the printed verify key, and store the seed as

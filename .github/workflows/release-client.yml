@@ -32,6 +32,7 @@ jobs:
       IRON_FRONT_PACK_KEY: ${{ secrets.IRON_FRONT_PACK_KEY }}
       IRON_FRONT_UPDATE_SEED: ${{ secrets.IRON_FRONT_UPDATE_SEED }}
       SOUND_PACK_URL: ${{ secrets.IRON_FRONT_SOUND_PACK_URL || vars.IRON_FRONT_SOUND_PACK_URL }}
+      SOUND_PACK_TAG: ${{ secrets.IRON_FRONT_SOUND_PACK_TAG || vars.IRON_FRONT_SOUND_PACK_TAG }}
       GH_TOKEN: ${{ github.token }}
 
     steps:
@@ -88,10 +89,20 @@ jobs:
       - name: Download and verify sealed sound pack
         shell: pwsh
         run: |
-          if (-not $env:SOUND_PACK_URL) { throw "Configure IRON_FRONT_SOUND_PACK_URL as a repository variable or secret" }
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (-not $env:SOUND_PACK_TAG -and -not $env:SOUND_PACK_URL) {
+            throw "Configure IRON_FRONT_SOUND_PACK_TAG or IRON_FRONT_SOUND_PACK_URL"
+          }
           if (-not $env:IRON_FRONT_PACK_KEY) { throw "Configure the IRON_FRONT_PACK_KEY repository secret" }
           New-Item -ItemType Directory -Path dist/client -Force | Out-Null
-          curl.exe --location --fail --retry 4 --retry-delay 10 --output dist/client/sounds.dat $env:SOUND_PACK_URL
+          if ($env:SOUND_PACK_TAG) {
+            gh release download $env:SOUND_PACK_TAG --pattern sounds.dat --dir dist/client
+          } else {
+            curl.exe --location --fail --retry 4 --retry-delay 10 `
+              --header "Authorization: Bearer $env:GH_TOKEN" `
+              --output dist/client/sounds.dat $env:SOUND_PACK_URL
+          }
           [System.IO.File]::WriteAllText(
             (Join-Path $PWD 'dist/client/sound-pack.key'),
             $env:IRON_FRONT_PACK_KEY,
