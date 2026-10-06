@@ -287,9 +287,13 @@ class PackWriter:
         if not files:
             raise SoundPackError(f"{source}: no files to pack")
         names = [path.relative_to(source).as_posix() for path in files]
-        bodies: list[bytes] = []
+        metadata: list[tuple[int, int]] = []
         for path in files:
-            bodies.append(path.read_bytes())
+            crc = 0
+            with path.open("rb") as source_file:
+                while chunk := source_file.read(_CHUNK):
+                    crc = zlib.crc32(chunk, crc)
+            metadata.append((path.stat().st_size, crc))
 
         # Index first: sizes don't depend on bodies, so body offsets are
         # computable up front.
@@ -298,9 +302,9 @@ class PackWriter:
         )
         offset = index_size
         entries = []
-        for name, body in zip(names, bodies):
-            entries.append((name, offset, len(body), zlib.crc32(body)))
-            offset += len(body)
+        for name, (length, crc) in zip(names, metadata):
+            entries.append((name, offset, length, crc))
+            offset += length
 
         with open(out_path, "wb") as out:
             out.write(
@@ -320,11 +324,13 @@ class PackWriter:
                 )
             out.write(_crypt(self._key, self._salt, index, 0))
             payload_position = index_size
-            for body in bodies:
-                for chunk_start in range(0, len(body), _CHUNK):
-                    chunk = body[chunk_start : chunk_start + _CHUNK]
-                    out.write(_crypt(self._key, self._salt, chunk, payload_position))
-                    payload_position += len(chunk)
+            for path in files:
+                with path.open("rb") as source_file:
+                    chunk = source_file.read(_CHUNK)
+                    while chunk:
+                        out.write(_crypt(self._key, self._salt, chunk, payload_position))
+                        payload_position += len(chunk)
+                        chunk = source_file.read(_CHUNK)
         return len(entries)
 
 

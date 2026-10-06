@@ -22,13 +22,16 @@ def test_commands_target_the_real_entry_and_ride_along_data(tmp_path):
     stage.mkdir()
     cmd = build.nuitka_command(stage, ["--lto=no"])
     assert cmd[-1] == str(build.ENTRY)
-    assert "--onefile" in cmd and "--include-package=wx" in cmd
-    assert f"{build.CONTENT_DIR}=content" in cmd
-    # sounds.dat rides along only once it exists in the stage
+    assert "--onefile" in cmd
+    assert not any(part.startswith("--include-package=") for part in cmd)
+    assert f"--output-dir={stage}" in cmd
+    assert "--output-filename=iron-front-client.exe" in cmd
+    assert f"--include-data-dir={build.CONTENT_DIR}=content" in cmd
+    # sounds.dat stays external so it can update independently.
     assert not any("sounds.dat" in part for part in cmd)
     (stage / "sounds.dat").write_bytes(b"x")
     cmd = build.nuitka_command(stage, [])
-    assert any("sounds.dat" in part for part in cmd)
+    assert not any("sounds.dat" in part for part in cmd)
 
     sign = build.sign_command(stage, "1.2.3", None)
     assert any("publish_release.py" in part for part in sign)
@@ -58,10 +61,22 @@ def test_staging_copies_runtime_files_without_caches(tmp_path):
     (stage / "iron-front-client.bin").write_bytes(b"binary")
     sounds = tmp_path / "packed.dat"
     sounds.write_bytes(b"SOUND")
-    staged = build.stage_artifacts(stage, sounds)
+    staged = build.stage_artifacts(stage, sounds, pack_key="test-pack-key-123")
     names = {p.name for p in staged}
     assert "sounds.dat" in names and "iron-front-client.bin" in names and "content" in names
     assert (stage / "sounds.dat").read_bytes() == b"SOUND"
+    assert (stage / "sound-pack.key").read_text(encoding="utf-8") == "test-pack-key-123"
+
+
+def test_staging_sound_pack_in_place(tmp_path):
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    sounds = stage / "sounds.dat"
+    sounds.write_bytes(b"SOUND")
+
+    build.stage_artifacts(stage, sounds, pack_key="test-pack-key-456")
+
+    assert sounds.read_bytes() == b"SOUND"
 
 
 def test_sign_refuses_without_a_seed(monkeypatch, tmp_path):

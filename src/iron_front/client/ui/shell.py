@@ -836,8 +836,8 @@ if WX_AVAILABLE:
 
 
 def main(
-    host: str = "127.0.0.1",
-    port: int = 8765,
+    host: str = "spacemangaming.vineyard.haus",
+    port: int = 5029,
     game_name: str = "Iron Front",
     allow_auto_login: bool = True,
     startup_auto_login: bool = False,

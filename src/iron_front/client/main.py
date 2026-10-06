@@ -9,14 +9,16 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
+from pathlib import Path
 
 GAME_NAME = os.environ.get("IRON_FRONT_GAME_NAME", "Iron Front")
 """Shown on the main menu window/title and spoken in its opening
 announcement -- override for a reskin/whitelabel build without touching
 shell.py itself."""
 
-NET_ADDRESS = os.environ.get("IRON_FRONT_NET_ADDRESS", "127.0.0.1")
-NET_PORT = int(os.environ.get("IRON_FRONT_NET_PORT", "8765"))
+NET_ADDRESS = os.environ.get("IRON_FRONT_NET_ADDRESS", "spacemangaming.vineyard.haus")
+NET_PORT = int(os.environ.get("IRON_FRONT_NET_PORT", "5029"))
 """What the client connects to by default -- a `--host`/`--port` flag on
 the command line still overrides these, same as before."""
 
@@ -42,6 +44,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    _configure_bundled_sound_pack()
     _maybe_update()
     _attribution_splash()
 
@@ -55,6 +58,22 @@ def main() -> None:
         startup_auto_login=args.auto_login and not args.no_auto_login,
         open_set_account=args.set_account,
     )
+
+
+def _configure_bundled_sound_pack() -> None:
+    """Use the release's external sound archive without manual setup."""
+    release_dir = Path(sys.argv[0]).resolve().parent
+    pack_path = release_dir / "sounds.dat"
+    key_path = release_dir / "sound-pack.key"
+    if not pack_path.is_file() or not key_path.is_file():
+        return
+    try:
+        key = key_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return
+    if key:
+        os.environ.setdefault("IRON_FRONT_SOUNDS_DAT", str(pack_path))
+        os.environ.setdefault("IRON_FRONT_PACK_KEY", key)
 
 
 def _attribution_splash() -> None:

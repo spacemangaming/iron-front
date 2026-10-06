@@ -1,6 +1,7 @@
 """Unit tests for client configuration, auto-login, and output device selection."""
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -126,6 +127,30 @@ def test_main_cli_arguments():
             startup_auto_login=True,
             open_set_account=True,
         )
+
+
+def test_main_uses_public_server_by_default():
+    from iron_front.client import main as client_main
+
+    assert client_main.NET_ADDRESS == "spacemangaming.vineyard.haus"
+    assert client_main.NET_PORT == 5029
+
+
+def test_main_configures_bundled_sound_pack(tmp_path, monkeypatch):
+    from iron_front.client import main as client_main
+
+    executable = tmp_path / "iron-front-client.exe"
+    executable.write_bytes(b"")
+    (tmp_path / "sounds.dat").write_bytes(b"packed")
+    (tmp_path / "sound-pack.key").write_text("release-key", encoding="utf-8")
+    monkeypatch.setattr(client_main.sys, "argv", [str(executable)])
+    monkeypatch.delenv("IRON_FRONT_SOUNDS_DAT", raising=False)
+    monkeypatch.delenv("IRON_FRONT_PACK_KEY", raising=False)
+
+    client_main._configure_bundled_sound_pack()
+
+    assert os.environ["IRON_FRONT_SOUNDS_DAT"] == str(tmp_path / "sounds.dat")
+    assert os.environ["IRON_FRONT_PACK_KEY"] == "release-key"
 
 
 def test_main_menu_contains_set_account():

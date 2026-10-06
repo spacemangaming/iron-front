@@ -88,8 +88,8 @@ async def run(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Iron Front bare debug/dev client")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--host", default="spacemangaming.vineyard.haus")
+    parser.add_argument("--port", type=int, default=5029)
     parser.add_argument("--username", default=None, help="defaults to a random guest name")
     parser.add_argument("--password", default="password")
     parser.add_argument("--map", default=None, help="map id; defaults to the first available map")

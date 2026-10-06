@@ -19,6 +19,6 @@ update host itself is compromised.
 """
 APP_VERSION = "0.1.0"
 
-RELEASE_PUBKEY = "c7483f567c41f36ebbb4238e77881996723055ab019a54d53b5059e947da4ddc"
+RELEASE_PUBKEY = "8d29d1d18b498e55ad3fcc62514f3a49d0b34f0da81c1a8ce239ad5e8ce74704"
 """Ed25519 verify key (hex). Pinned: the client refuses a manifest whose
 signature this key can't verify, regardless of where it came from."""

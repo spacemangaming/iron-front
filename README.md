@@ -573,6 +573,7 @@ The repository includes a comprehensive suite of utilities for simulation testin
   ```bash
   python tools/build_client.py --installer
   ```
+- **GitHub Windows Release (`.github/workflows/release-client.yml`)**: Compiles the one-file client on `windows-latest`, downloads and verifies the sealed sound archive, audits the EXE/DLL/map payload, builds the NSIS installer and portable updater ZIP, signs the update manifest, and publishes every artifact to a GitHub Release. Push a tag matching `v<APP_VERSION>` or run **Build Windows client release** manually from the Actions page.
 - **Web Administration (`iron_front.server.web_admin`)**: Localhost-only-by-default editor for validating, previewing, and publishing weapon, vehicle, update, and server configuration changes.
 - **Public Website (`website/`)**: Responsive landing page and HTML field manual backed by a read-only live status API. It shows the MOTD, player and map populations, game information, and the latest signed download release. The standard multi-map server serves it at `http://127.0.0.1:8080` by default.
 
@@ -610,6 +611,21 @@ The repository includes a comprehensive suite of utilities for simulation testin
 | `IRON_FRONT_VEHICLE_RESPAWN_SECONDS` | `90` | Seconds before a destroyed authored map vehicle returns at its home spawn |
 
 Production deployments must configure matching server signing and client public keys. Generate a seed with `python -c "from nacl.signing import SigningKey; k=SigningKey.generate(); print(k.encode().hex()); print(k.verify_key.encode().hex())"`. Network and IPC frames are size-limited and malformed oversized frames are rejected before allocation. Saved Windows client passwords are protected with the current user's DPAPI key rather than written as plaintext. Server configuration defaults to `%PROGRAMDATA%/SpacemanProductions/IronFront` on Windows and the user's XDG configuration directory elsewhere.
+
+### GitHub release configuration
+
+The Windows release workflow expects these repository settings:
+
+| Setting | Kind | Purpose |
+| :--- | :--- | :--- |
+| `IRON_FRONT_UPDATE_SEED` | Actions secret | 64-character Ed25519 private seed whose verify key equals `RELEASE_PUBKEY` |
+| `IRON_FRONT_PACK_KEY` | Actions secret | Key used to open the encrypted `sounds.dat` archive |
+| `IRON_FRONT_SOUND_PACK_URL` | Actions variable or secret | Direct HTTPS URL for the versioned `sounds.dat` build input |
+
+An Ed25519 private seed cannot be recovered from its public key. If the original seed is lost,
+generate a new keypair, replace `RELEASE_PUBKEY` with the printed verify key, and store the seed as
+`IRON_FRONT_UPDATE_SEED`. Existing clients must receive that public-key rotation through a trusted
+release before they can verify manifests signed by the replacement key. Never commit either secret.
 
 After authentication, the server advertises every map under `content/maps/` and the client
 shows an accessible map-selection menu with live population and gameplay metadata. The player
@@ -651,11 +667,11 @@ environment variable.
 4. **Launch the Game Client**:
    - **Windows GUI Shell (Recommended)**:
      ```bash
-     python -m iron_front.client.main --host 127.0.0.1 --port 8765
+     python -m iron_front.client.main --host spacemangaming.vineyard.haus --port 5029
      ```
    - **Headless Dev / Linux Debug Client**:
      ```bash
-     python -m iron_front.client.debug_stub --host 127.0.0.1 --port 8765
+     python -m iron_front.client.debug_stub --host spacemangaming.vineyard.haus --port 5029
      ```
 
 5. **Starting Your First Session**:
