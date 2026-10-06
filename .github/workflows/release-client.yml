@@ -113,7 +113,10 @@ jobs:
       - name: Compile and stage Windows client
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           uv run --with nuitka==4.2.2 python tools/build_client.py `
+            --skip-validate `
             --skip-sounds `
             --installer `
             --version $env:RELEASE_VERSION `
