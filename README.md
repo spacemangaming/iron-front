@@ -673,8 +673,8 @@ backup directories, installs Python 3.12 and the server dependencies, initialize
 runs migrations, and manages both services:
 
 ```bash
-chmod +x scripts/ironfront-manager.sh
-./scripts/ironfront-manager.sh
+chmod +x scripts/manager.sh scripts/ironfront-manager.sh
+./scripts/manager.sh
 ```
 
 Choose **Initial setup / repair installation** on the first run. Setup installs a convenience
@@ -703,7 +703,7 @@ a user-local CMake 3.31/Ninja toolchain and applies the CMake compatibility poli
 Prismatoid's downloaded dependencies:
 
 ```bash
-IRON_FRONT_WITH_CLIENT_DEPS=1 ./scripts/ironfront-manager.sh setup
+IRON_FRONT_WITH_CLIENT_DEPS=1 ./scripts/manager.sh setup
 ```
 
 4. **Launch the Game Client**:

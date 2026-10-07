@@ -5,17 +5,24 @@
 #   ./scripts/ironfront-manager.sh
 #
 # Start the game server after setup:
-#   nohup ./scripts/vineyard.sh run >"$HOME/iron-front.log" 2>&1 &
+#   ./scripts/ironfront-manager.sh start
 #
 # Optional full client dependency install (not needed by the server):
 #   IRON_FRONT_WITH_CLIENT_DEPS=1 ./scripts/ironfront-manager.sh setup
+#
+# Resolve configuration paths before enabling nounset. This also keeps the
+# manager compatible with older Bash releases and deliberately sparse login
+# environments used by shared shell hosts.
+: "${HOME:?HOME must be set to run Iron Front Manager}"
+CONFIG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}/iron-front"
+MANAGER_ENV="$CONFIG_ROOT/manager.env"
+
 set -Eeuo pipefail
 
 umask 077
 export PATH="$HOME/.local/bin:$PATH"
 
-readonly CONFIG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}/iron-front"
-readonly MANAGER_ENV="$CONFIG_ROOT/manager.env"
+readonly CONFIG_ROOT MANAGER_ENV
 if [[ -f "$MANAGER_ENV" ]]; then
     # This is a manager-generated file owned by the current account.
     # shellcheck disable=SC1090

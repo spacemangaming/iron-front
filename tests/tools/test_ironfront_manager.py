@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "ironfront-manager.sh"
+COMPAT_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "manager.sh"
 
 
 def test_vineyard_script_is_sudo_less_and_local_only():
@@ -18,6 +19,9 @@ def test_vineyard_script_is_sudo_less_and_local_only():
     assert 'install -d -m 700' in source
     assert 'chmod 600 "$DATABASE_ENV"' in source
     assert 'chmod 600 "$PGPASS_FILE"' in source
+    assert source.index('MANAGER_ENV="$CONFIG_ROOT/manager.env"') < source.index(
+        "set -Eeuo pipefail"
+    )
 
 
 def test_vineyard_script_handles_prismatoid_builds_and_server_only_installs():
@@ -66,3 +70,9 @@ def test_vineyard_script_provides_an_interactive_manager():
     assert '"$confirmation" == "RESTORE"' in source
     assert 'git pull --ff-only' in source
     assert 'ironfront-manager' in source
+
+
+def test_short_manager_entry_point_delegates_to_canonical_script():
+    source = COMPAT_SCRIPT.read_text(encoding="utf-8")
+
+    assert 'exec "$script_dir/ironfront-manager.sh" "$@"' in source
