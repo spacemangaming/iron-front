@@ -44,6 +44,7 @@ ENTRY = REPO_ROOT / "src" / "iron_front" / "client" / "main.py"
 CONTENT_DIR = REPO_ROOT / "content"
 MAPS_DIR = CONTENT_DIR / "maps"
 THIRD_PARTY_DIR = REPO_ROOT / "src" / "iron_front" / "client" / "third_party"
+NUITKA_PACKAGE_CONFIG = REPO_ROOT / "tools" / "nuitka-package.config.yml"
 DEFAULT_STAGE = REPO_ROOT / "dist" / "client"
 PACK_KEY_ENV = "IRON_FRONT_PACK_KEY"
 SEED_ENV = "IRON_FRONT_UPDATE_SEED"
@@ -82,6 +83,8 @@ def nuitka_command(stage: Path, extra: list[str]) -> list[str]:
         "--assume-yes-for-downloads",
         f"--output-dir={stage}",
         "--output-filename=iron-front-client.exe",
+        "--include-package=prism",
+        f"--user-package-configuration-file={NUITKA_PACKAGE_CONFIG}",
         f"--include-data-dir={CONTENT_DIR}=content",
     ]
     # sounds.dat remains beside the executable. Keeping the 1-2 GB archive

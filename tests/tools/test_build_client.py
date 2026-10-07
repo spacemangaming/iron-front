@@ -23,9 +23,13 @@ def test_commands_target_the_real_entry_and_ride_along_data(tmp_path):
     cmd = build.nuitka_command(stage, ["--lto=no"])
     assert cmd[-1] == str(build.ENTRY)
     assert "--onefile" in cmd
-    assert not any(part.startswith("--include-package=") for part in cmd)
+    assert [part for part in cmd if part.startswith("--include-package=")] == [
+        "--include-package=prism"
+    ]
     assert f"--output-dir={stage}" in cmd
     assert "--output-filename=iron-front-client.exe" in cmd
+    assert "--include-package=prism" in cmd
+    assert f"--user-package-configuration-file={build.NUITKA_PACKAGE_CONFIG}" in cmd
     assert f"--include-data-dir={build.CONTENT_DIR}=content" in cmd
     # sounds.dat stays external so it can update independently.
     assert not any("sounds.dat" in part for part in cmd)
@@ -36,6 +40,14 @@ def test_commands_target_the_real_entry_and_ride_along_data(tmp_path):
     sign = build.sign_command(stage, "1.2.3", None)
     assert any("publish_release.py" in part for part in sign)
     assert "1.2.3" in sign
+
+
+def test_prism_native_backend_is_declared_for_nuitka():
+    config = build.NUITKA_PACKAGE_CONFIG.read_text(encoding="utf-8")
+
+    assert '"site-packages/prism/_native"' in config
+    assert '"prism._prism_cffi"' in config
+    assert 'dest_path: "prism/_native"' in config
 
 
 def test_dry_run_executes_nothing_but_prints_the_plan(capsys, monkeypatch):

@@ -1,0 +1,18 @@
+# Prism extends its package path at runtime to load this CFFI module from
+# prism/_native. Static import analysis cannot see that path mutation, so
+# expose that directory to Nuitka so it can package the extension as
+# prism._prism_cffi, while keeping its companion DLL where Prism registers it.
+---
+- module-name: "prism"
+  import-hacks:
+    - package-dirs:
+        - "site-packages/prism/_native"
+  implicit-imports:
+    - depends:
+        - "prism._prism_cffi"
+  dlls:
+    - from_filenames:
+        relative_path: "_native"
+        prefixes:
+          - "prism"
+      dest_path: "prism/_native"
