@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import traceback
 from pathlib import Path
 
 GAME_NAME = os.environ.get("IRON_FRONT_GAME_NAME", "Iron Front")
@@ -42,9 +43,17 @@ def main() -> None:
         action="store_true",
         help="Configure saved credentials and auto-login setting without logging in or registering",
     )
+    parser.add_argument(
+        "--startup-check",
+        action="store_true",
+        help=argparse.SUPPRESS,
+    )
     args = parser.parse_args()
 
     _configure_bundled_sound_pack()
+    if args.startup_check:
+        _startup_check()
+        return
     _maybe_update()
     _attribution_splash()
 
@@ -58,6 +67,44 @@ def main() -> None:
         startup_auto_login=args.auto_login and not args.no_auto_login,
         open_set_account=args.set_account,
     )
+
+
+def _startup_check() -> None:
+    """Exercise installed runtime dependencies without entering a UI loop."""
+    from iron_front.client.dll_bootstrap import bootstrap
+
+    dll_dirs = bootstrap()
+    if not dll_dirs:
+        raise RuntimeError("no bundled third_party DLL directory found")
+
+    from iron_front.client.audio.engine import FMOD_AVAILABLE
+    from iron_front.client.ui import shell
+    from iron_front.common.paths import DEFAULT_CONTENT_DIR
+    from iron_front.server.content.loader import ContentRegistry
+
+    if not shell.WX_AVAILABLE:
+        raise RuntimeError("wxPython is unavailable in the packaged client")
+    if not FMOD_AVAILABLE:
+        raise RuntimeError("FMOD is unavailable in the packaged client")
+    content = ContentRegistry.load(DEFAULT_CONTENT_DIR)
+    if not content.map_paths:
+        raise RuntimeError(f"packaged content has no maps at {DEFAULT_CONTENT_DIR}")
+
+
+def _write_crash_log() -> Path | None:
+    """Persist otherwise-invisible failures from the windowed executable."""
+    override = os.environ.get("IRON_FRONT_CRASH_LOG", "").strip()
+    if override:
+        path = Path(override)
+    else:
+        root = Path(os.environ.get("LOCALAPPDATA", Path.home()))
+        path = root / "IronFront" / "crash.log"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(traceback.format_exc(), encoding="utf-8")
+    except OSError:
+        return None
+    return path
 
 
 def _configure_bundled_sound_pack() -> None:
@@ -124,4 +171,21 @@ def _maybe_update() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        crash_log = _write_crash_log()
+        if sys.platform == "win32":
+            try:
+                import ctypes
+
+                detail = f"\n\nDetails were written to:\n{crash_log}" if crash_log else ""
+                ctypes.windll.user32.MessageBoxW(
+                    0,
+                    f"Iron Front could not start.{detail}",
+                    "Iron Front startup error",
+                    0x10,
+                )
+            except Exception:  # noqa: BLE001, S110 -- last-resort crash reporting
+                pass
+        raise

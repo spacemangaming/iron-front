@@ -17,7 +17,7 @@ overrides at runtime for self-hosted installs that sign with their own
 key -- pinning is what makes a forged manifest fail closed even if the
 update host itself is compromised.
 """
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.1.1"
 
 RELEASE_PUBKEY = "8d29d1d18b498e55ad3fcc62514f3a49d0b34f0da81c1a8ce239ad5e8ce74704"
 """Ed25519 verify key (hex). Pinned: the client refuses a manifest whose

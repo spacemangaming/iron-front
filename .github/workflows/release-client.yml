@@ -127,6 +127,38 @@ jobs:
             throw "NSIS installer was not created"
           }
 
+      - name: Install and smoke-test packaged client
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $installDir = Join-Path $env:RUNNER_TEMP 'IronFrontSmoke'
+          $installer = Resolve-Path "dist/iron-front-$env:RELEASE_VERSION-setup.exe"
+          $install = Start-Process `
+            -FilePath $installer `
+            -ArgumentList '/S', "/D=$installDir" `
+            -Wait `
+            -PassThru
+          if ($install.ExitCode -ne 0) {
+            throw "silent installer failed with exit code $($install.ExitCode)"
+          }
+          if (Test-Path (Join-Path $installDir 'content')) {
+            throw 'installed client contains a loose content directory'
+          }
+          $env:IRON_FRONT_CRASH_LOG = Join-Path $env:RUNNER_TEMP 'iron-front-startup.log'
+          $client = Join-Path $installDir 'iron-front-client.exe'
+          $smoke = Start-Process `
+            -FilePath $client `
+            -ArgumentList '--startup-check' `
+            -Wait `
+            -PassThru
+          if ($smoke.ExitCode -ne 0) {
+            if (Test-Path $env:IRON_FRONT_CRASH_LOG) {
+              Get-Content $env:IRON_FRONT_CRASH_LOG
+            }
+            throw "installed client startup check failed with exit code $($smoke.ExitCode)"
+          }
+
       - name: Package and sign updater release
         shell: pwsh
         run: |
