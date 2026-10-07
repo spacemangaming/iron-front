@@ -575,7 +575,7 @@ The repository includes a comprehensive suite of utilities for simulation testin
   ```
 - **GitHub Windows Release (`.github/workflows/release-client.yml`)**: Compiles the one-file client on `windows-latest`, downloads and verifies the sealed sound archive, audits the EXE/DLL/map payload, builds the NSIS installer and portable updater ZIP, signs the update manifest, and publishes every artifact to a GitHub Release. Push a tag matching `v<APP_VERSION>` or run **Build Windows client release** manually from the Actions page.
 - **Web Administration (`iron_front.server.web_admin`)**: Localhost-only-by-default editor for validating, previewing, and publishing weapon, vehicle, update, and server configuration changes.
-- **Public Website (`website/`)**: Responsive landing page and HTML field manual backed by a read-only live status API. It shows the MOTD, player and map populations, game information, and the latest signed download release. The standard multi-map server serves it at `http://127.0.0.1:8080` by default.
+- **Public Website (`website/`)**: Responsive landing page and HTML field manual backed by a read-only live status API. It shows the MOTD, player and map populations, game information, and the latest signed download release. The standard multi-map server serves it at `http://127.0.0.1:1920` by default.
 
 ---
 
@@ -593,7 +593,7 @@ The repository includes a comprehensive suite of utilities for simulation testin
 | `IRON_FRONT_NO_SPLASH` | *(Unset)* | Set to `1` to skip initial FMOD audio attribution splash |
 | `IRON_FRONT_UPDATE_URL`| *(Unset)* | Base URL for remote client auto-update manifests |
 | `IRON_FRONT_SITE_HOST` | `127.0.0.1` | Public website listener address; set explicitly or place behind a TLS reverse proxy for public deployment |
-| `IRON_FRONT_SITE_PORT` | `8080` | Public website listener port |
+| `IRON_FRONT_SITE_PORT` | `1920` | Public website listener port |
 | `IRON_FRONT_WEBSITE_DIR` | installed website or checkout `website/` | Override the public website asset directory |
 | `IRON_FRONT_MOTD` | welcome message | Message of the day displayed on the public website |
 | `IRON_FRONT_GAME_DESCRIPTION` | built-in public description | Public game description displayed on the website |

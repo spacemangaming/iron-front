@@ -16,7 +16,7 @@ PORT = int(os.environ.get("IRON_FRONT_PORT", "8765"))
 ADMIN_HOST = os.environ.get("IRON_FRONT_ADMIN_HOST", "127.0.0.1")
 ADMIN_PORT = int(os.environ.get("IRON_FRONT_ADMIN_PORT", "8766"))
 SITE_HOST = os.environ.get("IRON_FRONT_SITE_HOST", "127.0.0.1")
-SITE_PORT = int(os.environ.get("IRON_FRONT_SITE_PORT", "8080"))
+SITE_PORT = int(os.environ.get("IRON_FRONT_SITE_PORT", "1920"))
 
 RESPAWN_DELAY_SECONDS = 3.0
 VEHICLE_RESPAWN_SECONDS = float(os.environ.get("IRON_FRONT_VEHICLE_RESPAWN_SECONDS", "90"))
