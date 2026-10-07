@@ -85,7 +85,7 @@ def nuitka_command(stage: Path, extra: list[str]) -> list[str]:
         "--output-filename=iron-front-client.exe",
         "--include-package=prism",
         f"--user-package-configuration-file={NUITKA_PACKAGE_CONFIG}",
-        f"--include-data-dir={CONTENT_DIR}=content",
+        f"--include-data-dir={CONTENT_DIR}=share/iron-front/content",
     ]
     # sounds.dat remains beside the executable. Keeping the 1-2 GB archive
     # outside the onefile payload avoids duplicating it and allows atomic

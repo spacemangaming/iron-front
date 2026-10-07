@@ -30,7 +30,7 @@ def test_commands_target_the_real_entry_and_ride_along_data(tmp_path):
     assert "--output-filename=iron-front-client.exe" in cmd
     assert "--include-package=prism" in cmd
     assert f"--user-package-configuration-file={build.NUITKA_PACKAGE_CONFIG}" in cmd
-    assert f"--include-data-dir={build.CONTENT_DIR}=content" in cmd
+    assert f"--include-data-dir={build.CONTENT_DIR}=share/iron-front/content" in cmd
     # sounds.dat stays external so it can update independently.
     assert not any("sounds.dat" in part for part in cmd)
     (stage / "sounds.dat").write_bytes(b"x")
