@@ -665,6 +665,47 @@ environment variable.
    python -m iron_front.server.cluster --regions 4 --port 8765
    ```
 
+### Vineyard Iron Front Manager
+
+Vineyard deployments do not need root access or a separately hosted database. The interactive
+manager builds PostgreSQL into the account's home directory, creates private state/config/log/
+backup directories, installs Python 3.12 and the server dependencies, initializes the database,
+runs migrations, and manages both services:
+
+```bash
+chmod +x scripts/ironfront-manager.sh
+./scripts/ironfront-manager.sh
+```
+
+Choose **Initial setup / repair installation** on the first run. Setup installs a convenience
+command at `~/.local/bin/ironfront-manager`. Reopen the menu later with:
+
+```bash
+ironfront-manager
+```
+
+The menu can start, stop, and restart the game; update it with a fast-forward-only Git pull;
+follow game or PostgreSQL logs; run migrations; create, list, and restore guarded database
+backups; open a database console; change the game port and worker count; and run diagnostics.
+Every operation is also available as a command for automation, for example:
+
+```bash
+ironfront-manager start
+ironfront-manager status
+ironfront-manager backup
+ironfront-manager doctor
+```
+
+The default headless-server install intentionally omits Prismatoid, pygame, and FMOD because
+they are client-only dependencies. This prevents old Linux hosts from trying to compile the
+Prism audio/screen-reader library. If client dependencies are explicitly needed, setup installs
+a user-local CMake 3.31/Ninja toolchain and applies the CMake compatibility policy required by
+Prismatoid's downloaded dependencies:
+
+```bash
+IRON_FRONT_WITH_CLIENT_DEPS=1 ./scripts/ironfront-manager.sh setup
+```
+
 4. **Launch the Game Client**:
    - **Windows GUI Shell (Recommended)**:
      ```bash
