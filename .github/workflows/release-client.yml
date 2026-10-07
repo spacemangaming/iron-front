@@ -146,12 +146,22 @@ jobs:
             throw 'installed client contains a loose content directory'
           }
           $env:IRON_FRONT_CRASH_LOG = Join-Path $env:RUNNER_TEMP 'iron-front-startup.log'
+          $env:IRON_FRONT_NO_ERROR_DIALOG = '1'
           $client = Join-Path $installDir 'iron-front-client.exe'
           $smoke = Start-Process `
             -FilePath $client `
             -ArgumentList '--startup-check' `
-            -Wait `
             -PassThru
+          try {
+            $smoke | Wait-Process -Timeout 120 -ErrorAction Stop
+          } catch {
+            Stop-Process -Id $smoke.Id -Force -ErrorAction SilentlyContinue
+            if (Test-Path $env:IRON_FRONT_CRASH_LOG) {
+              Get-Content $env:IRON_FRONT_CRASH_LOG
+            }
+            throw 'installed client startup check timed out after 120 seconds'
+          }
+          $smoke.Refresh()
           if ($smoke.ExitCode -ne 0) {
             if (Test-Path $env:IRON_FRONT_CRASH_LOG) {
               Get-Content $env:IRON_FRONT_CRASH_LOG

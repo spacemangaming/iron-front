@@ -175,7 +175,7 @@ if __name__ == "__main__":
         main()
     except Exception:
         crash_log = _write_crash_log()
-        if sys.platform == "win32":
+        if sys.platform == "win32" and not os.environ.get("IRON_FRONT_NO_ERROR_DIALOG"):
             try:
                 import ctypes
 
