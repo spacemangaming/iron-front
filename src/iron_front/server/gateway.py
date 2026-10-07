@@ -11,6 +11,7 @@ For the load-test milestone the gateway and one worker can run
 in-process (`serve_cluster`); the split is along these seams when a
 real multi-process deployment is warranted.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -34,6 +35,12 @@ from iron_front.common.protocol import Intent
 from iron_front.server.main import Server
 from iron_front.server.map_selection import await_map_selection, map_catalog_entry
 from iron_front.server.region import RegionGrid
+from iron_front.server.runtime_config import (
+    ADMIN_HOST,
+    ADMIN_PORT,
+    SITE_HOST,
+    SITE_PORT,
+)
 from iron_front.server.worker import GATEWAY_NAME, ZoneWorker, worker_name_for_region
 
 log = logging.getLogger(__name__)
@@ -79,9 +86,7 @@ class Gateway:
         if self.ipc._writer is not None:  # type: ignore[union-attr]
             self.ipc._writer.close()  # type: ignore[union-attr]
 
-    async def _on_client(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-    ) -> None:
+    async def _on_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         channel = await perform_server_handshake(
             reader,
             writer,
@@ -101,14 +106,7 @@ class Gateway:
                     reader,
                     writer,
                     channel,
-                    {
-                        self.auth_server.map_id: map_catalog_entry(
-                            self.auth_server.map_id,
-                            self.auth_server.world.map_data,
-                            self.auth_server.content.vehicles,
-                            player_count=len(self.clients),
-                        )
-                    },
+                    self.map_catalog(),
                 )
                 if selected is None:
                     return
@@ -157,6 +155,17 @@ class Gateway:
             self.routes.pop(key, None)
             writer.close()
 
+    def map_catalog(self) -> dict[str, dict[str, object]]:
+        """Expose live cluster status to map selection and the public site."""
+        return {
+            self.auth_server.map_id: map_catalog_entry(
+                self.auth_server.map_id,
+                self.auth_server.world.map_data,
+                self.auth_server.content.vehicles,
+                player_count=len(self.clients),
+            )
+        }
+
     def _worker_for(self, player_id: uuid.UUID) -> ZoneWorker:
         """New players go to the worker owning the default spawn area --
         spawn position is the worker's business, so drift from it is
@@ -184,7 +193,16 @@ class Gateway:
                 pass
 
 
-async def serve_cluster(host: str = "127.0.0.1", port: int = 8765, regions: int = 1) -> None:
+async def serve_cluster(
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    regions: int = 1,
+    *,
+    admin_host: str = ADMIN_HOST,
+    admin_port: int = ADMIN_PORT,
+    site_host: str = SITE_HOST,
+    site_port: int = SITE_PORT,
+) -> None:
     """The README's topology in one process (dev default): a gateway, an
     IPC hub, and `regions` zone workers, each owning a strip of the
     map. Splitting into real processes later is moving these classes,
@@ -199,14 +217,29 @@ async def serve_cluster(host: str = "127.0.0.1", port: int = 8765, regions: int 
         for region_id in range(regions)
     ]
     gateway = Gateway(auth_server, grid, hub, workers)
-    await gateway.start(host, port, "127.0.0.1", hub_port)
-    for worker in workers:
-        await worker.start("127.0.0.1", hub_port)
-    log.info("cluster up: gateway on %s:%d, %d worker(s)", host, port, regions)
+    started_workers: list[ZoneWorker] = []
+    admin_runner = None
+    site_runner = None
     try:
+        await gateway.start(host, port, "127.0.0.1", hub_port)
+        for worker in workers:
+            await worker.start("127.0.0.1", hub_port)
+            started_workers.append(worker)
+
+        # The production manager runs this cluster entry point rather than
+        # MapLobby.run(), so the auxiliary HTTP listeners must be owned here.
+        from iron_front.server.public_site import start_public_site
+
+        admin_runner = await auth_server.start_web_admin(admin_host, admin_port)
+        site_runner = await start_public_site(gateway, site_host, site_port)
+        log.info("cluster up: gateway on %s:%d, %d worker(s)", host, port, regions)
         await asyncio.Event().wait()  # run until cancelled
     finally:
-        for worker in workers:
+        if site_runner is not None:
+            await site_runner.cleanup()
+        if admin_runner is not None:
+            await admin_runner.cleanup()
+        for worker in reversed(started_workers):
             await worker.stop()
         await gateway.stop()
         await hub.stop()
