@@ -75,4 +75,13 @@ def test_vineyard_script_provides_an_interactive_manager():
 def test_short_manager_entry_point_delegates_to_canonical_script():
     source = COMPAT_SCRIPT.read_text(encoding="utf-8")
 
-    assert 'exec "$script_dir/ironfront-manager.sh" "$@"' in source
+    assert source.startswith("#!/bin/sh\n")
+    assert 'exec bash "$script_dir/ironfront-manager.sh" "$@"' in source
+
+
+def test_manager_reexecutes_with_bash_when_launched_through_sh():
+    source = SCRIPT.read_text(encoding="utf-8")
+
+    assert source.startswith("#!/bin/sh\n")
+    assert 'if [ -z "${BASH_VERSION:-}" ]; then' in source
+    assert 'exec bash "$0" "$@"' in source

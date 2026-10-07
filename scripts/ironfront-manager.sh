@@ -1,4 +1,16 @@
-#!/usr/bin/env bash
+#!/bin/sh
+# shellcheck shell=bash
+# Some shared-shell users invoke scripts with `sh`, which ignores the shebang.
+# Keep this prelude POSIX-compatible and re-exec the manager with Bash before
+# any Bash-only syntax or strict-mode options are parsed.
+if [ -z "${BASH_VERSION:-}" ]; then
+    if command -v bash >/dev/null 2>&1; then
+        exec bash "$0" "$@"
+    fi
+    printf '%s\n' 'Iron Front Manager requires Bash, but bash was not found.' >&2
+    exit 1
+fi
+
 # Interactive Iron Front Manager for a sudo-less Vineyard shell account.
 #
 # Interactive manager:
@@ -23,7 +35,7 @@ umask 077
 export PATH="$HOME/.local/bin:$PATH"
 
 readonly CONFIG_ROOT MANAGER_ENV
-if [[ -f "$MANAGER_ENV" ]]; then
+if [ -f "$MANAGER_ENV" ]; then
     # This is a manager-generated file owned by the current account.
     # shellcheck disable=SC1090
     source "$MANAGER_ENV"
