@@ -3,9 +3,12 @@ logic against plain values, plus the ctypes-facing FMOD wrappers driven
 with real ctypes pointers -- everything except the live FMOD call
 itself, which needs Windows + the vendored DLLs (verified separately).
 """
+
 from __future__ import annotations
 
 import ctypes
+import gc
+import weakref
 
 import pytest
 
@@ -79,9 +82,7 @@ def test_fmod_open_serves_size_and_handle(pack):
     server = PackFileServer(pack)
     filesize = ctypes.pointer(ctypes.c_uint(0))
     handle = ctypes.pointer(ctypes.c_void_p(0))
-    result = server.fmod_open(
-        b"ifp://heli.ogg", filesize, 0, handle, None
-    )
+    result = server.fmod_open(b"ifp://heli.ogg", filesize, 0, handle, None)
     assert result == FMOD_OK
     assert filesize[0] == len(ENTRY_BODY)
     assert handle[0] is not None and handle[0] > 0  # a nonzero int handle
@@ -91,7 +92,9 @@ def test_fmod_open_reports_not_found_for_unknown_names(pack):
     server = PackFileServer(pack)
     filesize = ctypes.pointer(ctypes.c_uint(0))
     handle = ctypes.pointer(ctypes.c_void_p(0))
-    assert server.fmod_open(b"ifp://missing.ogg", filesize, 0, handle, None) == FMOD_ERR_FILE_NOTFOUND
+    assert (
+        server.fmod_open(b"ifp://missing.ogg", filesize, 0, handle, None) == FMOD_ERR_FILE_NOTFOUND
+    )
 
 
 def test_fmod_read_writes_bytes_into_the_target_buffer(pack):
@@ -132,11 +135,25 @@ def test_attach_wires_all_four_callbacks(pack):
 
     system = FakeSystem()
     server.attach(system)
-    assert system.args == (
-        server.fmod_open,
-        server.fmod_close,
-        server.fmod_read,
-        server.fmod_seek,
-        None,
-        None,
-    )
+    assert len(system.args) == 6
+    assert all(isinstance(address, int) and address > 0 for address in system.args[:4])
+    assert system.args[4:] == (0, 0)
+    assert server._fmod_callbacks is not None
+    for callback, address in zip(server._fmod_callbacks, system.args[:4], strict=True):
+        # This is what pyfmodex does internally. Passing the retained callback
+        # itself would create a short-lived second trampoline; its integer
+        # address instead resolves back to the retained trampoline.
+        rewrapped = type(callback)(address)
+        assert ctypes.cast(rewrapped, ctypes.c_void_p).value == address
+
+    # ctypes rejects None for these function-pointer arguments on Python 3.12,
+    # which was the packaged-client crash. Integer zero is a valid null pointer.
+    null_callback_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)
+    null_callback_type(system.args[4])
+    null_callback_type(system.args[5])
+
+    # FMOD retains callback addresses after set_file_system returns, so the
+    # owning PackFileServer must keep the ctypes trampolines alive.
+    callback_ref = weakref.ref(server._fmod_callbacks[0])
+    gc.collect()
+    assert callback_ref() is not None

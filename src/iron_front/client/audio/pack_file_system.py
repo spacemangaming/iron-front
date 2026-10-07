@@ -18,6 +18,7 @@ on a box with no FMOD DLL; the wrappers are thin translations of the
 callback signatures (pyfmodex.callback_prototypes) and are only exercised
 by a live FMOD -- same split as the rest of the audio stack.
 """
+
 from __future__ import annotations
 
 import ctypes
@@ -40,6 +41,34 @@ FMOD_ERR_FILE_EOF = 16
 FMOD_ERR_FILE_NOTFOUND = 18
 
 
+# pyfmodex wraps every value passed to System.set_file_system in one of these
+# ctypes callback types.  In particular, it does not accept ``None`` for an
+# unused callback on Python 3.12; a null function address must be passed as 0.
+# Keep our own callback objects alive as well, because FMOD retains their
+# addresses after set_file_system returns.
+_CALLBACK_FACTORY = ctypes.WINFUNCTYPE if os.name == "nt" else ctypes.CFUNCTYPE
+_FILE_OPEN_CALLBACK = _CALLBACK_FACTORY(
+    ctypes.c_int,
+    ctypes.c_char_p,
+    ctypes.POINTER(ctypes.c_uint),
+    ctypes.c_uint,
+    ctypes.POINTER(ctypes.c_void_p),
+    ctypes.c_void_p,
+)
+_FILE_CLOSE_CALLBACK = _CALLBACK_FACTORY(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+_FILE_READ_CALLBACK = _CALLBACK_FACTORY(
+    ctypes.c_int,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+    ctypes.c_uint,
+    ctypes.POINTER(ctypes.c_uint),
+    ctypes.c_void_p,
+)
+_FILE_SEEK_CALLBACK = _CALLBACK_FACTORY(
+    ctypes.c_int, ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p
+)
+
+
 class PackFileServer:
     """One archive attached to one audio engine."""
 
@@ -47,6 +76,7 @@ class PackFileServer:
         self.pack = pack
         self._streams: dict[int, PackFileStream | _DiskFileStream] = {}
         self._next_handle = itertools.count(1)
+        self._fmod_callbacks: tuple[object, ...] | None = None
 
     # -- pure routing (unit-testable without FMOD) -----------------------
 
@@ -121,9 +151,25 @@ class PackFileServer:
     def attach(self, system: object) -> None:
         """Route this engine's file I/O through the pack. Blocking I/O
         configuration (pyfmodex set_file_system config #1): open/close/
-        read/seek set, async pair None."""
+        read/seek set, async pair null."""
+        callbacks = (
+            _FILE_OPEN_CALLBACK(self.fmod_open),
+            _FILE_CLOSE_CALLBACK(self.fmod_close),
+            _FILE_READ_CALLBACK(self.fmod_read),
+            _FILE_SEEK_CALLBACK(self.fmod_seek),
+        )
+
+        # FMOD calls these long after this method returns.  Retain the ctypes
+        # objects on the server and give pyfmodex their integer addresses so
+        # its own temporary wrappers point at the retained trampolines.
+        self._fmod_callbacks = callbacks
+        callback_addresses = tuple(
+            ctypes.cast(callback, ctypes.c_void_p).value for callback in callbacks
+        )
         system.set_file_system(
-            self.fmod_open, self.fmod_close, self.fmod_read, self.fmod_seek, None, None
+            *callback_addresses,
+            0,
+            0,
         )
 
 
