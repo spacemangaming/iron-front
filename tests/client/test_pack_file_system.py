@@ -82,7 +82,7 @@ def test_fmod_open_serves_size_and_handle(pack):
     server = PackFileServer(pack)
     filesize = ctypes.pointer(ctypes.c_uint(0))
     handle = ctypes.pointer(ctypes.c_void_p(0))
-    result = server.fmod_open(b"ifp://heli.ogg", filesize, 0, handle, None)
+    result = server.fmod_open(b"ifp://heli.ogg", filesize, handle, None)
     assert result == FMOD_OK
     assert filesize[0] == len(ENTRY_BODY)
     assert handle[0] is not None and handle[0] > 0  # a nonzero int handle
@@ -92,16 +92,14 @@ def test_fmod_open_reports_not_found_for_unknown_names(pack):
     server = PackFileServer(pack)
     filesize = ctypes.pointer(ctypes.c_uint(0))
     handle = ctypes.pointer(ctypes.c_void_p(0))
-    assert (
-        server.fmod_open(b"ifp://missing.ogg", filesize, 0, handle, None) == FMOD_ERR_FILE_NOTFOUND
-    )
+    assert server.fmod_open(b"ifp://missing.ogg", filesize, handle, None) == FMOD_ERR_FILE_NOTFOUND
 
 
 def test_fmod_read_writes_bytes_into_the_target_buffer(pack):
     server = PackFileServer(pack)
     handle_ptr = ctypes.pointer(ctypes.c_void_p(0))
     filesize = ctypes.pointer(ctypes.c_uint(0))
-    server.fmod_open(b"ifp://heli.ogg", filesize, 0, handle_ptr, None)
+    server.fmod_open(b"ifp://heli.ogg", filesize, handle_ptr, None)
     fm_handle = handle_ptr[0]
 
     buffer = ctypes.create_string_buffer(8)
@@ -111,7 +109,14 @@ def test_fmod_read_writes_bytes_into_the_target_buffer(pack):
     assert bytesread[0] == 8
     assert buffer.raw == ENTRY_BODY[:8]
 
-    # A short read at end-of-file reports EOF with zero bytes read.
+    # A short read reports its bytes and EOF, as required by FMOD.
+    server.fmod_seek(fm_handle, len(ENTRY_BODY) - 4, None)
+    result = server.fmod_read(fm_handle, buffer, 8, bytesread, None)
+    assert bytesread[0] == 4
+    assert buffer.raw[:4] == ENTRY_BODY[-4:]
+    assert result != FMOD_OK
+
+    # A read at end-of-file reports EOF with zero bytes read.
     server.fmod_seek(fm_handle, len(ENTRY_BODY), None)
     result = server.fmod_read(fm_handle, buffer, 8, bytesread, None)
     assert bytesread[0] == 0
@@ -128,29 +133,23 @@ def test_attach_wires_all_four_callbacks(pack):
 
     class FakeSystem:
         def __init__(self) -> None:
+            self.name = None
             self.args = None
 
-        def set_file_system(self, *args) -> None:
+        def _call_fmod(self, name, *args) -> None:
+            self.name = name
             self.args = args
 
     system = FakeSystem()
     server.attach(system)
-    assert len(system.args) == 6
-    assert all(isinstance(address, int) and address > 0 for address in system.args[:4])
-    assert system.args[4:] == (0, 0)
+    assert system.name == "FMOD_System_SetFileSystem"
+    assert len(system.args) == 7
+    assert all(callable(callback) for callback in system.args[:4])
+    assert not system.args[4].value
+    assert not system.args[5].value
+    assert system.args[6] == -1
     assert server._fmod_callbacks is not None
-    for callback, address in zip(server._fmod_callbacks, system.args[:4], strict=True):
-        # This is what pyfmodex does internally. Passing the retained callback
-        # itself would create a short-lived second trampoline; its integer
-        # address instead resolves back to the retained trampoline.
-        rewrapped = type(callback)(address)
-        assert ctypes.cast(rewrapped, ctypes.c_void_p).value == address
-
-    # ctypes rejects None for these function-pointer arguments on Python 3.12,
-    # which was the packaged-client crash. Integer zero is a valid null pointer.
-    null_callback_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)
-    null_callback_type(system.args[4])
-    null_callback_type(system.args[5])
+    assert system.args[:4] == server._fmod_callbacks
 
     # FMOD retains callback addresses after set_file_system returns, so the
     # owning PackFileServer must keep the ctypes trampolines alive.

@@ -41,17 +41,18 @@ FMOD_ERR_FILE_EOF = 16
 FMOD_ERR_FILE_NOTFOUND = 18
 
 
-# pyfmodex wraps every value passed to System.set_file_system in one of these
-# ctypes callback types.  In particular, it does not accept ``None`` for an
-# unused callback on Python 3.12; a null function address must be passed as 0.
-# Keep our own callback objects alive as well, because FMOD retains their
-# addresses after set_file_system returns.
+# Keep these definitions aligned with FMOD 2.03's C API.  pyfmodex 0.7.2's
+# FILE_OPEN_CALLBACK incorrectly inserts a uint between ``filesize`` and
+# ``handle``; using System.set_file_system therefore shifts the last arguments,
+# gives our callback a null handle pointer, and makes every packed sound fail
+# with FMOD_ERR_FILE_BAD.  attach() calls the native function through
+# FmodObject._call_fmod so the broken pyfmodex callback wrapper is bypassed.
+# The callback objects are retained because FMOD stores their addresses.
 _CALLBACK_FACTORY = ctypes.WINFUNCTYPE if os.name == "nt" else ctypes.CFUNCTYPE
 _FILE_OPEN_CALLBACK = _CALLBACK_FACTORY(
     ctypes.c_int,
     ctypes.c_char_p,
     ctypes.POINTER(ctypes.c_uint),
-    ctypes.c_uint,
     ctypes.POINTER(ctypes.c_void_p),
     ctypes.c_void_p,
 )
@@ -109,13 +110,13 @@ class PackFileServer:
         self._streams.pop(handle, None)
 
     # -- FMOD callback wrappers (thin; exercised only by a live FMOD) ----
-    # Signatures mirror pyfmodex.callback_prototypes' FILE_* types:
-    #   open:  (name: bytes, filesize*, file_type: int, handle**, userdata)
+    # Signatures mirror FMOD 2.03's FILE_* callback types:
+    #   open:  (name: bytes, filesize*, handle**, userdata)
     #   close: (handle, userdata)
     #   read:  (handle, buffer, sizebytes, bytesread*, userdata)
     #   seek:  (handle, pos, userdata)
 
-    def fmod_open(self, name, filesize, _file_type, handle, _userdata) -> int:
+    def fmod_open(self, name, filesize, handle, _userdata) -> int:
         try:
             opened_name = name.decode("utf-8", "surrogateescape")
             fm_handle, size = self.open_entry(opened_name)
@@ -133,13 +134,17 @@ class PackFileServer:
         return FMOD_OK
 
     def fmod_read(self, handle, buffer, sizebytes, bytesread, _userdata) -> int:
-        data = self.read_handle(handle, sizebytes)
+        try:
+            data = self.read_handle(handle, sizebytes)
+        except SoundPackError:
+            bytesread[0] = 0
+            return FMOD_ERR_FILE_BAD
         if not data:
             bytesread[0] = 0
             return FMOD_ERR_FILE_EOF
         ctypes.memmove(buffer, data, len(data))
         bytesread[0] = len(data)
-        return FMOD_OK
+        return FMOD_ERR_FILE_EOF if len(data) < sizebytes else FMOD_OK
 
     def fmod_seek(self, handle, pos, _userdata) -> int:
         try:
@@ -150,8 +155,7 @@ class PackFileServer:
 
     def attach(self, system: object) -> None:
         """Route this engine's file I/O through the pack. Blocking I/O
-        configuration (pyfmodex set_file_system config #1): open/close/
-        read/seek set, async pair null."""
+        configuration: open/close/read/seek set, async pair null."""
         callbacks = (
             _FILE_OPEN_CALLBACK(self.fmod_open),
             _FILE_CLOSE_CALLBACK(self.fmod_close),
@@ -159,17 +163,15 @@ class PackFileServer:
             _FILE_SEEK_CALLBACK(self.fmod_seek),
         )
 
-        # FMOD calls these long after this method returns.  Retain the ctypes
-        # objects on the server and give pyfmodex their integer addresses so
-        # its own temporary wrappers point at the retained trampolines.
+        # FMOD calls these long after this method returns. Retain the ctypes
+        # trampolines on the server for the full audio-engine lifetime.
         self._fmod_callbacks = callbacks
-        callback_addresses = tuple(
-            ctypes.cast(callback, ctypes.c_void_p).value for callback in callbacks
-        )
-        system.set_file_system(
-            *callback_addresses,
-            0,
-            0,
+        system._call_fmod(
+            "FMOD_System_SetFileSystem",
+            *callbacks,
+            ctypes.c_void_p(),
+            ctypes.c_void_p(),
+            -1,
         )
 
 
