@@ -111,10 +111,29 @@ def _focus_game_window() -> None:
         if not window:
             return
         user32 = ctypes.windll.user32
-        user32.ShowWindow(window, 5)  # SW_SHOW
-        user32.BringWindowToTop(window)
-        user32.SetForegroundWindow(window)
-        user32.SetFocus(window)
+        kernel32 = ctypes.windll.kernel32
+        foreground = user32.GetForegroundWindow()
+        current_thread = kernel32.GetCurrentThreadId()
+        foreground_thread = user32.GetWindowThreadProcessId(foreground, None)
+        attached = bool(
+            foreground
+            and foreground_thread
+            and foreground_thread != current_thread
+            and user32.AttachThreadInput(current_thread, foreground_thread, True)
+        )
+        try:
+            # Windows normally refuses SetForegroundWindow when focus belongs
+            # to a different GUI thread. Temporarily joining that thread's
+            # input queue makes this an explicit focus handoff rather than a
+            # prohibited background focus steal.
+            user32.ShowWindow(window, 9)  # SW_RESTORE
+            user32.BringWindowToTop(window)
+            user32.SetForegroundWindow(window)
+            user32.SetActiveWindow(window)
+            user32.SetFocus(window)
+        finally:
+            if attached:
+                user32.AttachThreadInput(current_thread, foreground_thread, False)
     except (AttributeError, OSError):
         log.warning("could not focus the gameplay window", exc_info=True)
 
