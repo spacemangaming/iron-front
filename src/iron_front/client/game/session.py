@@ -12,6 +12,7 @@ box instead). process_message()/_handle_event()/_handle_keydown() are
 the actual logic and are fully unit-testable via dependency injection
 (fake engine/pool/speech/network), independent of a real pygame window.
 """
+
 from __future__ import annotations
 
 import logging
@@ -93,6 +94,31 @@ tank's idle loop at full channel volume was uncomfortably loud to ride;
 this is a flat per-vehicle cut, not a rolloff change, since rolloff can't
 help a sound whose source and listener are the same point."""
 
+
+def _focus_game_window() -> None:
+    """Give pygame keyboard focus after the wx map selector closes.
+
+    Windows can leave focus on the now-hidden wx frame when pygame creates
+    its separate SDL window. In that state the game loop runs normally but
+    receives no keyboard input, which feels exactly like a frozen player.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        window = pygame.display.get_wm_info().get("window")
+        if not window:
+            return
+        user32 = ctypes.windll.user32
+        user32.ShowWindow(window, 5)  # SW_SHOW
+        user32.BringWindowToTop(window)
+        user32.SetForegroundWindow(window)
+        user32.SetFocus(window)
+    except (AttributeError, OSError):
+        log.warning("could not focus the gameplay window", exc_info=True)
+
+
 ENGINE_PITCH_IDLE = 1.0
 ENGINE_PITCH_MOVING_MAX = 1.3
 """Engine pitch scales with how fast a vehicle is actually covering
@@ -146,6 +172,7 @@ _COMPOSE_PROMPTS: dict[ChatMode, str] = {
     "Enter to send, Escape to cancel.",
     ChatMode.COMPOSE_SQUAD: "Squad chat. Type your message, Enter to send, Escape to cancel.",
 }
+
 
 def _event_position(event: dict) -> tuple[float, float, float] | None:
     """The world position an event carries, if any. Explosions, landings
@@ -348,9 +375,7 @@ class GameSession:
 
     def _remap_speak_current(self) -> None:
         action = self._remap_actions[self._remap_index]
-        self._speak(
-            f"{action.value} is {self.keymap.key_for_action(action)}.", Priority.NORMAL
-        )
+        self._speak(f"{action.value} is {self.keymap.key_for_action(action)}.", Priority.NORMAL)
 
     def _handle_remap_pick_key(self, pg_key: int) -> None:
         if pg_key == pygame.K_RETURN:
@@ -410,8 +435,7 @@ class GameSession:
         self._speak(
             "Audio settings. Up and down to browse categories, left and "
             "right to adjust, Enter to mute or restore, Escape to save "
-            "and close. "
-            + self._audio_category_line(self._audio_categories[0]),
+            "and close. " + self._audio_category_line(self._audio_categories[0]),
             Priority.NORMAL,
         )
 
@@ -433,7 +457,9 @@ class GameSession:
             return
         for category in self._audio_categories:
             if hasattr(engine, "set_category_volume"):
-                engine.set_category_volume(category, self.audio_verbosity.volume_for(category.value))
+                engine.set_category_volume(
+                    category, self.audio_verbosity.volume_for(category.value)
+                )
 
     def _handle_audio_settings_key(self, pg_key: int) -> None:
         if pg_key == pygame.K_RETURN:
@@ -451,10 +477,16 @@ class GameSession:
         category = self._audio_categories[self._audio_index]
         if key_name == "up":
             self._audio_index = (self._audio_index - 1) % len(self._audio_categories)
-            self._speak(self._audio_category_line(self._audio_categories[self._audio_index]), Priority.NORMAL)
+            self._speak(
+                self._audio_category_line(self._audio_categories[self._audio_index]),
+                Priority.NORMAL,
+            )
         elif key_name == "down":
             self._audio_index = (self._audio_index + 1) % len(self._audio_categories)
-            self._speak(self._audio_category_line(self._audio_categories[self._audio_index]), Priority.NORMAL)
+            self._speak(
+                self._audio_category_line(self._audio_categories[self._audio_index]),
+                Priority.NORMAL,
+            )
         elif key_name == "left":
             volume = self.audio_verbosity.adjust(category.value, -VOLUME_STEP)
             self._apply_audio_verbosity()
@@ -621,9 +653,7 @@ class GameSession:
         if event.get("silenced"):
             import math as _math
 
-            distance = _math.hypot(
-                shooter["x"] - self.own.x, shooter["y"] - self.own.y
-            )
+            distance = _math.hypot(shooter["x"] - self.own.x, shooter["y"] - self.own.y)
             if distance > self.SILENCED_GUNSHOT_RANGE:
                 return
         weapon_id = event.get("weapon_id") or "default"
@@ -638,16 +668,12 @@ class GameSession:
             "gunshot",
         )
 
-    def _apply_smoke_occlusion(
-        self, channel: Any, position: tuple[float, float, float]
-    ) -> None:
+    def _apply_smoke_occlusion(self, channel: Any, position: tuple[float, float, float]) -> None:
         """Muffle a sound by however much smoke sits between it and the
         listener. Never total -- see common/smoke.py for why."""
         if not self.smoke or channel is None:
             return
-        amount = occlusion_between(
-            (self.own.x, self.own.y, self.own.z), position, self.smoke
-        )
+        amount = occlusion_between((self.own.x, self.own.y, self.own.z), position, self.smoke)
         if amount <= 0:
             return
         try:
@@ -946,9 +972,7 @@ class GameSession:
         near_ids: set[int] = set()
         for pile in loot:
             pile_id = pile["loot_id"]
-            distance = math.hypot(
-                pile["x"] - self.own.x, pile["y"] - self.own.y
-            )
+            distance = math.hypot(pile["x"] - self.own.x, pile["y"] - self.own.y)
             if distance > self.LOOT_NOTICE_RANGE:
                 continue
             near_ids.add(pile_id)
@@ -956,9 +980,7 @@ class GameSession:
                 continue
             self._seen_loot.add(pile_id)
             label = self._weapon_label(pile["item"])
-            self._speak(
-                f"Supplies nearby: {label} x{pile['amount']}, {distance:.0f} meters."
-            )
+            self._speak(f"Supplies nearby: {label} x{pile['amount']}, {distance:.0f} meters.")
         # A pile that left the delta (picked up or walked away from)
         # forgets its announcement, so coming back re-cues it.
         self._seen_loot &= {p["loot_id"] for p in loot}
@@ -1192,6 +1214,11 @@ class GameSession:
                 self._handle_switch_seat_key()
             return
 
+        movement_intent = move_intent_for_held_keys({key_name}, self.keymap, self.own.facing)
+        if movement_intent is not None:
+            self.send_intent(movement_intent)
+            return
+
         intent = intent_for_key_press(key_name, self.keymap, self.own.facing)
         if intent is not None:
             self.send_intent(intent)
@@ -1286,7 +1313,9 @@ class GameSession:
             self._submit_staff_command(text[len("/st") :].strip())
             return
         self.send_intent(
-            Intent(kind="chat", data={"scope": "global", "channel": self.chat_channel, "text": text})
+            Intent(
+                kind="chat", data={"scope": "global", "channel": self.chat_channel, "text": text}
+            )
         )
 
     def _submit_staff_command(self, rest: str) -> None:
@@ -1298,10 +1327,15 @@ class GameSession:
         command = parts[0].lower() if parts else ""
         if command in ("kick", "warn", "mute", "freeze", "unfreeze", "goto", "bring", "report"):
             if len(parts) < 2:
-                self._speak(f"Format: /st {command} player" + (" reason" if command in ("kick", "warn", "report") else ""))
+                self._speak(
+                    f"Format: /st {command} player"
+                    + (" reason" if command in ("kick", "warn", "report") else "")
+                )
                 return
-            data = {"action": {"goto": "teleport", "unfreeze": "freeze"}.get(command, command),
-                    "target": parts[1]}
+            data = {
+                "action": {"goto": "teleport", "unfreeze": "freeze"}.get(command, command),
+                "target": parts[1],
+            }
             if command in ("kick", "warn", "report"):
                 data["reason"] = rest.split(None, 2)[2] if len(parts) > 2 else ""
             if command == "mute" and len(parts) > 2 and parts[2].isdigit():
@@ -1456,14 +1490,10 @@ class GameSession:
             self.chat_mode = ChatMode.NONE
             self._speak(f"Channel set to {LANGUAGE_CHANNELS[self.chat_channel]}.")
         elif pg_key == pygame.K_UP:
-            self._channel_select_index = (self._channel_select_index - 1) % len(
-                self._channel_codes
-            )
+            self._channel_select_index = (self._channel_select_index - 1) % len(self._channel_codes)
             self._speak(LANGUAGE_CHANNELS[self._channel_codes[self._channel_select_index]])
         elif pg_key == pygame.K_DOWN:
-            self._channel_select_index = (self._channel_select_index + 1) % len(
-                self._channel_codes
-            )
+            self._channel_select_index = (self._channel_select_index + 1) % len(self._channel_codes)
             self._speak(LANGUAGE_CHANNELS[self._channel_codes[self._channel_select_index]])
 
     def _sorted_weapon_ids(self) -> list[str]:
@@ -1542,7 +1572,9 @@ class GameSession:
         elif pg_key == pygame.K_RETURN:
             self.current_weapon_id = weapon_ids[self._weapon_select_index]
             self.chat_mode = ChatMode.NONE
-            self.send_intent(Intent(kind="switch_weapon", data={"weapon_id": self.current_weapon_id}))
+            self.send_intent(
+                Intent(kind="switch_weapon", data={"weapon_id": self.current_weapon_id})
+            )
             self._speak(f"Equipped {self._weapon_label(self.current_weapon_id)}.")
         elif pg_key == pygame.K_UP:
             self._weapon_select_index = (self._weapon_select_index - 1) % len(weapon_ids)
@@ -1552,9 +1584,7 @@ class GameSession:
             self._speak(self._weapon_label(weapon_ids[self._weapon_select_index]))
 
     def _sorted_loadout_ids(self) -> list[str]:
-        return sorted(
-            self.loadouts, key=lambda p: (self.loadouts[p].display_name.lower(), p)
-        )
+        return sorted(self.loadouts, key=lambda p: (self.loadouts[p].display_name.lower(), p))
 
     def _start_loadout_select(self) -> None:
         preset_ids = self._sorted_loadout_ids()
@@ -1615,16 +1645,12 @@ class GameSession:
         parts = []
         if prompt:
             points = self.skill_state.get("points", 0)
-            parts.append(
-                "Skill tree. Arrows to browse, Enter to buy or activate, Escape to close."
-            )
+            parts.append("Skill tree. Arrows to browse, Enter to buy or activate, Escape to close.")
         parts.append(f"{entry['name']}, level {entry['level']} of {entry['max_level']}.")
         parts.append(entry["description"])
         if entry["next_cost"] is not None:
             points = self.skill_state.get("points", 0)
-            parts.append(
-                f"Next level costs {entry['next_cost']}. You have {points} skill points."
-            )
+            parts.append(f"Next level costs {entry['next_cost']}. You have {points} skill points.")
         else:
             parts.append("Fully mastered.")
         if not entry["unlocked"]:
@@ -1682,9 +1708,7 @@ class GameSession:
             self._speak(f"{entry['name']}, doesn't fit this weapon.")
         else:
             points = self.attachment_state.get("points", 0)
-            self._speak(
-                f"{entry['name']}, costs {entry['cost']} points, you have {points}."
-            )
+            self._speak(f"{entry['name']}, costs {entry['cost']} points, you have {points}.")
 
     def _handle_attachment_select_key(self, pg_key: int) -> None:
         entries = self._attachment_entries()
@@ -1703,22 +1727,16 @@ class GameSession:
         elif pg_key == pygame.K_RETURN:
             entry = entries[self._attachment_select_index % len(entries)]
             if entry["owned"] or not entry["fits"]:
-                self._speak(
-                    "Already attached." if entry["owned"] else "Doesn't fit this weapon."
-                )
+                self._speak("Already attached." if entry["owned"] else "Doesn't fit this weapon.")
                 return
-            self.send_intent(
-                Intent(kind="attachment", data={"action": "buy", "name": entry["id"]})
-            )
+            self.send_intent(Intent(kind="attachment", data={"action": "buy", "name": entry["id"]}))
 
     # -- chat settings menu (Phase 4.6) -----------------------------------
 
     def _start_chat_settings(self) -> None:
         self.chat_mode = ChatMode.CHAT_SETTINGS
         self._chat_settings_index = 0
-        self._speak(
-            "Chat settings. Arrows to choose a stream, Enter to toggle, Escape to close."
-        )
+        self._speak("Chat settings. Arrows to choose a stream, Enter to toggle, Escape to close.")
         self._speak_chat_settings_row()
 
     def _speak_chat_settings_row(self) -> None:
@@ -1755,6 +1773,8 @@ class GameSession:
         pygame.init()
         pygame.display.set_mode(WINDOW_SIZE)
         pygame.display.set_caption("Iron Front")
+        pygame.event.pump()
+        _focus_game_window()
 
         # Optional visual HUD (Phase 8): a second window for sighted
         # players. Off by default -- this is an audio-first game.
@@ -1850,8 +1870,13 @@ class GameSession:
                 if self.visual_hud is not None:
                     try:
                         self.visual_hud.draw(
-                            {"id": self.entity_id, "x": self.own.x, "y": self.own.y,
-                             "facing": self.own.facing, "hp": self.own.hp},
+                            {
+                                "id": self.entity_id,
+                                "x": self.own.x,
+                                "y": self.own.y,
+                                "facing": self.own.facing,
+                                "hp": self.own.hp,
+                            },
                             self.entities,
                             self.vehicles,
                         )

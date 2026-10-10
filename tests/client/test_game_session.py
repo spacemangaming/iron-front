@@ -3,6 +3,7 @@
 audio device, or live server. The blocking run() loop itself isn't
 exercised here (same as Server.run()); verified by hand instead.
 """
+
 from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
@@ -155,13 +156,19 @@ def session(tmp_path):
 
 
 def test_state_delta_updates_own_position_and_facing(session):
-    state = StateDelta(entities=[{"id": 1, "x": 9.0, "y": 3.0, "z": 0.0, "facing": 90.0, "hp": 100.0, "state": "alive"}])
+    state = StateDelta(
+        entities=[
+            {"id": 1, "x": 9.0, "y": 3.0, "z": 0.0, "facing": 90.0, "hp": 100.0, "state": "alive"}
+        ]
+    )
     session.process_message(state)
     assert (session.own.x, session.own.y, session.own.facing) == (9.0, 3.0, 90.0)
 
 
 def test_state_delta_does_not_crash_if_own_entity_missing(session):
-    state = StateDelta(entities=[{"id": 999, "x": 0, "y": 0, "z": 0, "facing": 0, "hp": 100, "state": "alive"}])
+    state = StateDelta(
+        entities=[{"id": 999, "x": 0, "y": 0, "z": 0, "facing": 0, "hp": 100, "state": "alive"}]
+    )
     session.process_message(state)  # own entity_id=1 not present -- should just not update
     assert session.own.x == 5.0
 
@@ -169,7 +176,9 @@ def test_state_delta_does_not_crash_if_own_entity_missing(session):
 def test_footstep_event_plays_positioned_sound(session):
     session.engine = MagicMock()
     state = StateDelta(
-        entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}],
+        entities=[
+            {"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}
+        ],
         events=[{"type": "footstep", "entity_id": 1, "tiletype": "grass"}],
     )
     session.process_message(state)
@@ -183,7 +192,9 @@ def test_footstep_event_plays_positioned_sound(session):
 
 def test_footstep_for_unknown_entity_is_ignored(session):
     session.engine = MagicMock()
-    state = StateDelta(entities=[], events=[{"type": "footstep", "entity_id": 42, "tiletype": "grass"}])
+    state = StateDelta(
+        entities=[], events=[{"type": "footstep", "entity_id": 42, "tiletype": "grass"}]
+    )
     session.process_message(state)
     session.engine.play.assert_not_called()
 
@@ -192,7 +203,9 @@ def test_footstep_playback_error_does_not_raise(session):
     session.engine = MagicMock()
     session.engine.play.side_effect = RuntimeError("fmod exploded")
     state = StateDelta(
-        entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}],
+        entities=[
+            {"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}
+        ],
         events=[{"type": "footstep", "entity_id": 1, "tiletype": "grass"}],
     )
     session.process_message(state)  # must not raise
@@ -201,7 +214,9 @@ def test_footstep_playback_error_does_not_raise(session):
 def test_footstep_with_unmapped_tiletype_is_silently_skipped(session):
     session.engine = MagicMock()
     state = StateDelta(
-        entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}],
+        entities=[
+            {"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}
+        ],
         events=[{"type": "footstep", "entity_id": 1, "tiletype": "lava"}],
     )
     session.process_message(state)  # not in the fake registry -- no crash, no play() call
@@ -219,7 +234,17 @@ def test_footstep_sound_is_consistent_across_repeated_steps_on_the_same_tiletype
     )
     for _ in range(3):
         state = StateDelta(
-            entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}],
+            entities=[
+                {
+                    "id": 1,
+                    "x": 5.0,
+                    "y": 5.0,
+                    "z": 0.0,
+                    "facing": 0.0,
+                    "hp": 100.0,
+                    "state": "alive",
+                }
+            ],
             events=[{"type": "footstep", "entity_id": 1, "tiletype": "grass"}],
         )
         session.process_message(state)
@@ -258,7 +283,17 @@ class TestGunshotAudio:
     def test_shot_fired_plays_positioned_gunshot(self, session):
         session.engine = MagicMock()
         state = StateDelta(
-            entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}],
+            entities=[
+                {
+                    "id": 1,
+                    "x": 5.0,
+                    "y": 5.0,
+                    "z": 0.0,
+                    "facing": 0.0,
+                    "hp": 100.0,
+                    "state": "alive",
+                }
+            ],
             events=[{"type": "shot_fired", "entity_id": 1, "weapon_id": "grenner_p9"}],
         )
         session.process_message(state)
@@ -271,7 +306,9 @@ class TestGunshotAudio:
 
     def test_shot_fired_for_unknown_shooter_is_ignored(self, session):
         session.engine = MagicMock()
-        state = StateDelta(entities=[], events=[{"type": "shot_fired", "entity_id": 99, "weapon_id": "x"}])
+        state = StateDelta(
+            entities=[], events=[{"type": "shot_fired", "entity_id": 99, "weapon_id": "x"}]
+        )
         session.process_message(state)
         session.engine.play.assert_not_called()
 
@@ -325,7 +362,9 @@ class TestExplosionAndDeployableAudio:
         session.engine = MagicMock()
         state = StateDelta(
             entities=[],
-            events=[{"type": "explosion", "weapon_id": "draeger_rpg7", "x": 1.0, "y": 1.0, "z": 0.0}],
+            events=[
+                {"type": "explosion", "weapon_id": "draeger_rpg7", "x": 1.0, "y": 1.0, "z": 0.0}
+            ],
         )
         session.process_message(state)
         session.engine.play.assert_called_once()
@@ -388,7 +427,9 @@ class TestDamageFeedback:
         session.engine = MagicMock()
         state = StateDelta(
             entities=[],
-            events=[{"type": "damage", "entity_id": 1, "shooter_id": 2, "damage": 22.0, "hp": 78.0}],
+            events=[
+                {"type": "damage", "entity_id": 1, "shooter_id": 2, "damage": 22.0, "hp": 78.0}
+            ],
         )
         session.process_message(state)
         session.engine.play.assert_called_once_with(
@@ -402,7 +443,9 @@ class TestDamageFeedback:
         session.engine = MagicMock()
         state = StateDelta(
             entities=[],
-            events=[{"type": "damage", "entity_id": 1, "shooter_id": 2, "damage": 80.0, "hp": 20.0}],
+            events=[
+                {"type": "damage", "entity_id": 1, "shooter_id": 2, "damage": 80.0, "hp": 20.0}
+            ],
         )
         session.process_message(state)
         session.speech.output.assert_called_once()
@@ -413,7 +456,9 @@ class TestDamageFeedback:
         for hp in (20.0, 15.0, 10.0):
             state = StateDelta(
                 entities=[],
-                events=[{"type": "damage", "entity_id": 1, "shooter_id": 2, "damage": 5.0, "hp": hp}],
+                events=[
+                    {"type": "damage", "entity_id": 1, "shooter_id": 2, "damage": 5.0, "hp": hp}
+                ],
             )
             session.process_message(state)
         session.speech.output.assert_called_once()  # only the first crossing spoke
@@ -422,7 +467,9 @@ class TestDamageFeedback:
         session.engine = MagicMock()
         low = StateDelta(
             entities=[],
-            events=[{"type": "damage", "entity_id": 1, "shooter_id": 2, "damage": 80.0, "hp": 20.0}],
+            events=[
+                {"type": "damage", "entity_id": 1, "shooter_id": 2, "damage": 80.0, "hp": 20.0}
+            ],
         )
         session.process_message(low)
         # health recovers above the threshold via a normal state snapshot (e.g. a heal/respawn)
@@ -432,7 +479,9 @@ class TestDamageFeedback:
         session.process_message(recovered)
         low_again = StateDelta(
             entities=[],
-            events=[{"type": "damage", "entity_id": 1, "shooter_id": 2, "damage": 80.0, "hp": 15.0}],
+            events=[
+                {"type": "damage", "entity_id": 1, "shooter_id": 2, "damage": 80.0, "hp": 15.0}
+            ],
         )
         session.process_message(low_again)
         assert session.speech.output.call_count == 2
@@ -441,7 +490,9 @@ class TestDamageFeedback:
         session.engine = MagicMock()
         state = StateDelta(
             entities=[],
-            events=[{"type": "damage", "entity_id": 2, "shooter_id": 1, "damage": 20.0, "hp": 80.0}],
+            events=[
+                {"type": "damage", "entity_id": 2, "shooter_id": 1, "damage": 20.0, "hp": 80.0}
+            ],
         )
         session.process_message(state)
         session.engine.play.assert_called_once_with(
@@ -455,7 +506,9 @@ class TestDamageFeedback:
         session.engine = MagicMock()
         state = StateDelta(
             entities=[],
-            events=[{"type": "damage", "entity_id": 2, "shooter_id": 3, "damage": 10.0, "hp": 90.0}],
+            events=[
+                {"type": "damage", "entity_id": 2, "shooter_id": 3, "damage": 10.0, "hp": 90.0}
+            ],
         )
         session.process_message(state)
         session.speech.output.assert_not_called()
@@ -466,7 +519,9 @@ class TestDamageFeedback:
         session.engine.play.side_effect = RuntimeError("boom")
         state = StateDelta(
             entities=[],
-            events=[{"type": "damage", "entity_id": 2, "shooter_id": 1, "damage": 10.0, "hp": 90.0}],
+            events=[
+                {"type": "damage", "entity_id": 2, "shooter_id": 1, "damage": 10.0, "hp": 90.0}
+            ],
         )
         session.process_message(state)  # must not raise
 
@@ -556,8 +611,16 @@ def test_pong_announce_without_sent_at_is_a_no_op(session):
 
 def test_speak_is_a_no_op_with_no_speech_engine():
     session = GameSession(
-        network=FakeNetwork(), reader=MagicMock(), writer=MagicMock(), channel=MagicMock(),
-        entity_id=1, start_x=0, start_y=0, start_z=0, keymap=KeyMap(), speech=None,
+        network=FakeNetwork(),
+        reader=MagicMock(),
+        writer=MagicMock(),
+        channel=MagicMock(),
+        entity_id=1,
+        start_x=0,
+        start_y=0,
+        start_z=0,
+        keymap=KeyMap(),
+        speech=None,
         map_data=parse_map(MAP_TEXT),
     )
     session._speak("hello")  # must not raise
@@ -607,6 +670,10 @@ class _DefaultFalseDict(dict):
 
 
 class TestMovementPolling:
+    def test_forward_keydown_sends_an_immediate_move_intent(self, session):
+        session.handle_keydown(pygame.K_UP)
+        assert len(session.network.submitted) == 1
+
     def test_held_forward_key_sends_move_intent(self, session):
         pressed = _DefaultFalseDict({pygame.K_UP: True})
         session.poll_and_send_movement(pressed)
@@ -1027,14 +1094,18 @@ class TestVehicles:
         monkeypatch.setattr("iron_front.client.game.session.time.monotonic", lambda: next(times))
         session.process_message(
             StateDelta(
-                vehicles=[{"id": 9, "vehicle_type": "voss_scout_buggy", "x": 0.0, "y": 0.0, "z": 0.0}]
+                vehicles=[
+                    {"id": 9, "vehicle_type": "voss_scout_buggy", "x": 0.0, "y": 0.0, "z": 0.0}
+                ]
             )
         )
         # voss_scout_buggy's config speed is 10.0 -- moving 10 units in 1
         # second is exactly top speed, so fraction=1.0 -> max pitch.
         session.process_message(
             StateDelta(
-                vehicles=[{"id": 9, "vehicle_type": "voss_scout_buggy", "x": 0.0, "y": 10.0, "z": 0.0}]
+                vehicles=[
+                    {"id": 9, "vehicle_type": "voss_scout_buggy", "x": 0.0, "y": 10.0, "z": 0.0}
+                ]
             )
         )
         assert session._vehicle_pitch[9] == pytest.approx(ENGINE_PITCH_MOVING_MAX)
@@ -1048,48 +1119,76 @@ class TestVehicles:
         assert session._vehicle_pitch[9] == ENGINE_PITCH_IDLE
 
     def test_sound_for_vehicle_resolves_the_engine_loop(self, session):
-        sound = session._sound_for_vehicle(
-            {"vehicle_type": "voss_scout_buggy", "destroyed": False}
-        )
+        sound = session._sound_for_vehicle({"vehicle_type": "voss_scout_buggy", "destroyed": False})
         assert sound == (str(session.sounds_dir / "buggy_engine.wav"), SoundCategory.VEHICLE)
 
     def test_sound_for_vehicle_is_silent_once_destroyed(self, session):
-        sound = session._sound_for_vehicle(
-            {"vehicle_type": "voss_scout_buggy", "destroyed": True}
-        )
+        sound = session._sound_for_vehicle({"vehicle_type": "voss_scout_buggy", "destroyed": True})
         assert sound is None
 
     def test_took_off_for_own_vehicle_is_spoken(self, session):
         session.own.vehicle_id = 9
         session.process_message(
-            StateDelta(entities=[], events=[{"type": "took_off", "vehicle_id": 9, "x": 5.0, "y": 5.0, "z": 4.0}])
+            StateDelta(
+                entities=[],
+                events=[{"type": "took_off", "vehicle_id": 9, "x": 5.0, "y": 5.0, "z": 4.0}],
+            )
         )
         spoken = session.speech.output.call_args[0][0]
         assert spoken == "Airborne."
 
     def test_took_off_for_someone_elses_vehicle_is_not_spoken(self, session):
         session.process_message(
-            StateDelta(entities=[], events=[{"type": "took_off", "vehicle_id": 3, "x": 50.0, "y": 50.0, "z": 4.0}])
+            StateDelta(
+                entities=[],
+                events=[{"type": "took_off", "vehicle_id": 3, "x": 50.0, "y": 50.0, "z": 4.0}],
+            )
         )
         session.speech.output.assert_not_called()
 
     def test_landing_is_spoken(self, session):
         session.own.vehicle_id = 9
         session.process_message(
-            StateDelta(entities=[], events=[{"type": "landed", "vehicle_id": 9, "x": 5.0, "y": 5.0, "z": 0.0}])
+            StateDelta(
+                entities=[],
+                events=[{"type": "landed", "vehicle_id": 9, "x": 5.0, "y": 5.0, "z": 0.0}],
+            )
         )
         assert session.speech.output.call_args[0][0] == "Landed."
 
     def test_engine_pitch_estimates_velocity_between_deltas(self, session):
         first = StateDelta(
-            entities=[], vehicles=[{"id": 9, "vehicle_type": "voss_scout_buggy", "x": 0.0, "y": 0.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "destroyed": False}]
+            entities=[],
+            vehicles=[
+                {
+                    "id": 9,
+                    "vehicle_type": "voss_scout_buggy",
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0,
+                    "facing": 0.0,
+                    "hp": 100.0,
+                    "destroyed": False,
+                }
+            ],
         )
         session.process_message(first)
         assert session._vehicle_velocity[9] == (0.0, 0.0, 0.0)  # no previous position yet
         session.process_message(
             StateDelta(
                 entities=[],
-                vehicles=[{"id": 9, "vehicle_type": "voss_scout_buggy", "x": 3.0, "y": 4.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "destroyed": False}],
+                vehicles=[
+                    {
+                        "id": 9,
+                        "vehicle_type": "voss_scout_buggy",
+                        "x": 3.0,
+                        "y": 4.0,
+                        "z": 0.0,
+                        "facing": 0.0,
+                        "hp": 100.0,
+                        "destroyed": False,
+                    }
+                ],
             )
         )
         vx, vy, vz = session._vehicle_velocity[9]
@@ -1098,9 +1197,37 @@ class TestVehicles:
         assert vy > 0 and vx > 0 and vz == 0
 
     def test_own_velocity_estimates_from_state_deltas(self, session):
-        session.process_message(StateDelta(entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}]))
+        session.process_message(
+            StateDelta(
+                entities=[
+                    {
+                        "id": 1,
+                        "x": 5.0,
+                        "y": 5.0,
+                        "z": 0.0,
+                        "facing": 0.0,
+                        "hp": 100.0,
+                        "state": "alive",
+                    }
+                ]
+            )
+        )
         assert session._own_velocity == (0.0, 0.0, 0.0)
-        session.process_message(StateDelta(entities=[{"id": 1, "x": 5.0, "y": 9.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}]))
+        session.process_message(
+            StateDelta(
+                entities=[
+                    {
+                        "id": 1,
+                        "x": 5.0,
+                        "y": 9.0,
+                        "z": 0.0,
+                        "facing": 0.0,
+                        "hp": 100.0,
+                        "state": "alive",
+                    }
+                ]
+            )
+        )
         assert session._own_velocity[1] > 0  # moved north (+y)
 
     def test_sound_path_uses_the_pack_when_one_is_attached(self, session):
@@ -1389,10 +1516,8 @@ def test_explosion_playback_error_does_not_raise(session):
 
 def test_took_off_plays_the_mapped_start_sound_for_everyone(session):
     session.engine = MagicMock()
-    session.sound_registry.resolve_vehicle_sound = (
-        lambda vehicle_id, event, rng=None: "heli_start.ogg"
-        if (vehicle_id, event) == ("voss_attack_helicopter", "start")
-        else None
+    session.sound_registry.resolve_vehicle_sound = lambda vehicle_id, event, rng=None: (
+        "heli_start.ogg" if (vehicle_id, event) == ("voss_attack_helicopter", "start") else None
     )
     session.vehicles = {
         9: {"id": 9, "vehicle_type": "voss_attack_helicopter", "x": 5.0, "y": 5.0, "z": 0.0}
@@ -1414,7 +1539,10 @@ def test_took_off_without_a_start_mapping_stays_quiet_but_speaks_to_the_pilot(se
     session.engine = MagicMock()
     session.own.vehicle_id = 9
     session.process_message(
-        StateDelta(entities=[], events=[{"type": "took_off", "vehicle_id": 9, "x": 5.0, "y": 5.0, "z": 4.0}])
+        StateDelta(
+            entities=[],
+            events=[{"type": "took_off", "vehicle_id": 9, "x": 5.0, "y": 5.0, "z": 4.0}],
+        )
     )
     session.engine.play.assert_not_called()  # buggy maps no start sound
     assert session.speech.output.call_args[0][0] == "Airborne."
@@ -1472,8 +1600,12 @@ def test_inventory_key_sends_the_readout_intent(session):
 
 def _loot_delta(loot_id: int, x: float, y: float):
     return StateDelta(
-        entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}],
-        loot=[{"loot_id": loot_id, "item": "ostmark_m67_frag", "amount": 2, "x": x, "y": y, "z": 0.0}],
+        entities=[
+            {"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}
+        ],
+        loot=[
+            {"loot_id": loot_id, "item": "ostmark_m67_frag", "amount": 2, "x": x, "y": y, "z": 0.0}
+        ],
     )
 
 
@@ -1500,7 +1632,21 @@ def test_picked_up_pile_stops_announcing(session):
     session.speech.output.reset_mock()
     session.process_message(_loot_delta(1, 7.0, 5.0))
     # the pile despawns (picked up by someone)
-    session.process_message(StateDelta(entities=[{"id": 1, "x": 5.0, "y": 5.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}]))
+    session.process_message(
+        StateDelta(
+            entities=[
+                {
+                    "id": 1,
+                    "x": 5.0,
+                    "y": 5.0,
+                    "z": 0.0,
+                    "facing": 0.0,
+                    "hp": 100.0,
+                    "state": "alive",
+                }
+            ]
+        )
+    )
     session.process_message(_loot_delta(1, 7.0, 5.0))
     # the pile never re-entered view between deltas... it did: absent then
     # present again means re-cue. Assert it re-announced (player came back).
@@ -1554,7 +1700,9 @@ def test_z_opens_the_menu_from_the_server_snapshot(session):
 def test_snapshot_announce_opens_and_speaks_the_prompt(session):
     session.handle_keydown(pygame.K_z)
     session.speech.output.reset_mock()
-    session.process_message(Announce(kind="skills", text="4 skill points available.", data=SKILL_SNAPSHOT))
+    session.process_message(
+        Announce(kind="skills", text="4 skill points available.", data=SKILL_SNAPSHOT)
+    )
     spoken = session.speech.output.call_args[0][0]
     assert "Skill tree" in spoken
     assert "Quick Reload, level 1 of 3" in spoken
@@ -1645,7 +1793,15 @@ def test_suppressed_shots_are_not_heard_from_afar(session):
     from iron_front.common.protocol import StateDelta
 
     session.engine = MagicMock()
-    distant = {"id": 2, "x": 100.0, "y": 100.0, "z": 0.0, "facing": 0.0, "hp": 100.0, "state": "alive"}
+    distant = {
+        "id": 2,
+        "x": 100.0,
+        "y": 100.0,
+        "z": 0.0,
+        "facing": 0.0,
+        "hp": 100.0,
+        "state": "alive",
+    }
     close = dict(distant, x=10.0, y=5.0)  # 5m from own (5,5)
     loud = {"type": "shot_fired", "entity_id": 2, "weapon_id": "grenner_p9", "silenced": False}
     quiet = {"type": "shot_fired", "entity_id": 2, "weapon_id": "grenner_p9", "silenced": True}
@@ -1682,7 +1838,9 @@ def test_chat_settings_toggle_mutes_the_stream(session):
 def test_muted_chat_is_not_spoken_and_plays_no_cue(session):
     session.chat_verbosity.audible["global"] = False
     session.process_message(
-        Announce(kind="chat", text="Global en bob: hello", data={"scope": "global", "sender": "bob"})
+        Announce(
+            kind="chat", text="Global en bob: hello", data={"scope": "global", "sender": "bob"}
+        )
     )
     session.speech.output.assert_not_called()
 
@@ -1700,9 +1858,7 @@ def test_muting_the_kill_feed_hides_only_other_deaths(session):
     session.chat_verbosity.audible["kill_feed"] = False
     stranger_down = {"type": "death", "entity_id": 9, "killer_id": 8}
     session.process_message(StateDelta(entities=[], events=[stranger_down]))
-    assert not any(
-        "eliminated" in str(c) for c in session.speech.output.call_args_list
-    )
+    assert not any("eliminated" in str(c) for c in session.speech.output.call_args_list)
     session.speech.output.reset_mock()
     own_down = {"type": "death", "entity_id": 1, "killer_id": 9}
     session.process_message(StateDelta(entities=[], events=[own_down]))
@@ -1728,4 +1884,3 @@ def test_server_restart_announce_triggers_relaunch(session):
         assert session._running is False
         mock_relaunch.assert_called_once()
         assert "Server restarting" in session.speech.output.call_args[0][0]
-
